@@ -112,16 +112,20 @@ test('the install dialog keeps one colored status block with consistent typograp
 }) => {
   const { dialog, control } = await openInstallation(page)
   await dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }).tap()
+  await expect.poll(() => control.traces.length).toBeGreaterThan(0)
+  const copyTrace = control.traces[0]!
+  expect(copyTrace).toMatch(/^[a-z0-9]{7}$/)
   await page.clock.runFor(11_000)
-  expect(control.traces).toHaveLength(0)
   await expect(dialog.locator('.install-feedback')).toHaveCount(0)
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
   const install = dialog.getByRole('link', { name: 'Установить', exact: true })
   await install.tap()
-  await expect.poll(() => control.traces.length).toBeGreaterThan(0)
+  await expect.poll(() => control.traces.at(-1)).not.toBe(copyTrace)
   const link = new URL((await install.getAttribute('href'))!)
   const trace = new URL(link.searchParams.get('url')!).searchParams.get('trace_id')!
   expect(trace).toMatch(/^[a-z0-9]{7}$/)
-  expect(control.traces[0]).toBe(trace)
+  expect(trace).not.toBe(copyTrace)
+  expect(control.traces.at(-1)).toBe(trace)
   await expect(dialog).not.toContainText(trace)
   await expect(dialog.getByRole('status')).toContainText('Подтвердите установку')
   await expectStatusBlock(page, dialog, 'info')

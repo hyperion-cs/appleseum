@@ -37,6 +37,12 @@ func New(s *db.Db, fetchArtwork func(context.Context, string) ([]byte, error), r
 	}
 }
 
+// LockFilesRead acquires a shared lock over library package files until the returned function is called.
+func (s *Service) LockFilesRead() func() {
+	s.files.RLock()
+	return s.files.RUnlock
+}
+
 // Track registers a running transfer so Cancel can stop it; untrack when it ends.
 func (s *Service) Track(id string, cancel context.CancelFunc) (untrack func()) {
 	s.mu.Lock()
@@ -74,7 +80,7 @@ func (s *Service) Cancel(ctx context.Context, scope db.Scope, id string) error {
 
 // Delete removes the selected files and cancels selected transfers. Another
 // owner's file fails an explicit selection and is skipped by a select-all.
-func (s *Service) Delete(ctx context.Context, scope db.Scope, input wire.Selection) error {
+func (s *Service) Delete(ctx context.Context, scope, shareScope db.Scope, input wire.Selection, stopShares bool) error {
 	all := input.Filter != nil
 	entries, err := s.db.LibrarySelection(ctx, scope, input, !all)
 	if err != nil {
@@ -97,7 +103,7 @@ func (s *Service) Delete(ctx context.Context, scope db.Scope, input wire.Selecti
 		return fault.FilesInUse
 	}
 	defer s.files.Unlock()
-	if err = s.db.DeletePackages(ctx, ready); err != nil {
+	if err = s.db.DeletePackages(ctx, shareScope, ready, stopShares); err != nil {
 		return err
 	}
 	for _, id := range transfers {

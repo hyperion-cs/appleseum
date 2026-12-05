@@ -1,6 +1,7 @@
 package storekit
 
 import (
+	"cmp"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -21,17 +22,29 @@ import (
 // Separate prepared transfers may run concurrently, even after ForgetSecrets.
 type Download func(context.Context, string, func(DownloadProgress), DownloadOptions) (string, error)
 
+type SinfEntry struct {
+	Path string
+	Raw  []byte
+}
+
 type DownloadOptions struct {
-	MaxBytes    int64
-	IdleTimeout time.Duration
-	BeforeWrite func(total int64) error
-	CheckSpace  func() error
+	MaxBytes     int64
+	IdleTimeout  time.Duration
+	BeforeWrite  func(total int64) error
+	CheckSpace   func() error
+	PrepareSinfs func(ctx context.Context, srcZipPath string, sinfs []SinfEntry) ([]byte, error)
+}
+
+type DownloadInfo struct {
+	VersionId string
+	Version   string
+	Build     string
 }
 
 var ErrDownloadTooLarge = fmt.Errorf("download exceeds size limit")
 
 func (s *Session) Download(ctx context.Context, id int64, versionId, path string, progress func(DownloadProgress)) (string, error) {
-	transfer, err := s.PrepareDownload(ctx, id, versionId)
+	transfer, _, err := s.PrepareDownload(ctx, id, versionId)
 	if err != nil {
 		return "", err
 	}
@@ -39,34 +52,41 @@ func (s *Session) Download(ctx context.Context, id int64, versionId, path string
 }
 
 // PrepareDownload resolves the license while the caller owns the session.
-func (s *Session) PrepareDownload(ctx context.Context, id int64, versionId string) (Download, error) {
+func (s *Session) PrepareDownload(ctx context.Context, id int64, versionId string) (Download, DownloadInfo, error) {
 	kb, err := s.kbsync(ctx)
 	if err != nil {
-		return nil, err
+		return nil, DownloadInfo{}, err
 	}
 	item, err := s.resolveDownload(ctx, id, kb, versionId, versionId != "")
 	if err != nil {
-		return nil, err
+		return nil, DownloadInfo{}, err
 	}
 	if versionId == "" {
 		_, latest, err := versionIdentifiers(item)
 		if err != nil {
-			return nil, err
+			return nil, DownloadInfo{}, err
 		}
+		versionId = latest
 		meta, _ := item["metadata"].(map[string]any)
 		// An inferred version list alone cannot identify the returned asset's version.
 		if numToString(meta["softwareVersionExternalIdentifier"]) != latest || asString(item["URL"]) == "" || len(extractSinfs(item)) == 0 {
 			item, err = s.resolveDownload(ctx, id, kb, latest, true)
 			if err != nil {
-				return nil, err
+				return nil, DownloadInfo{}, err
 			}
 		}
+	}
+	meta, _ := item["metadata"].(map[string]any)
+	info := DownloadInfo{
+		VersionId: cmp.Or(numToString(meta["softwareVersionExternalIdentifier"]), versionId),
+		Version:   asString(meta["bundleShortVersionString"]),
+		Build:     asString(meta["bundleVersion"]),
 	}
 	// Preserve the private cookie jar before the session drops its credentials.
 	client := &http.Client{Transport: s.Client.Transport, Jar: s.Client.Jar}
 	return func(ctx context.Context, path string, progress func(DownloadProgress), options DownloadOptions) (string, error) {
 		return (&Session{Client: client}).downloadItemWithOptions(ctx, item, path, progress, options)
-	}, nil
+	}, info, nil
 }
 
 func (s *Session) downloadItem(ctx context.Context, item map[string]any, outPath string, progress func(DownloadProgress)) (string, error) {
@@ -125,7 +145,7 @@ func (s *Session) fetchToFileWithOptions(ctx context.Context, url, path, expecte
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", DefaultDownloadUserAgent)
+	req.Header.Set("User-Agent", DefDownloadUserAgent)
 	// A redirect-following client (the session client suppresses redirects for login).
 	client := &http.Client{Transport: s.Client.Transport, Jar: s.Client.Jar}
 	resp, err := client.Do(req)

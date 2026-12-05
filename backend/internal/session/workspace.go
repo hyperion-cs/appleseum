@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -37,12 +38,14 @@ type Workspace struct {
 	// Admitted requests and background work; release waits for both.
 	wg sync.WaitGroup
 	// One Apple operation at a time: sign-in, refresh, versions, download licensing, device changes.
-	apple   lock
-	wake    chan struct{}
-	Exports library.Exports
+	apple        lock
+	oneTimeLock  lock
+	drmWriteMu   sync.Mutex
+	wake         chan struct{}
+	Exports      library.Exports
 
-	mu      sync.Mutex
-	service bool
+	mu            sync.Mutex
+	service       bool
 	// identity is the signed-in account; nil when signed out.
 	identity *db.Identity
 	// accountCtx ends when the account leaves: sign-out, another sign-in, expiry or a replaced device.
@@ -50,6 +53,10 @@ type Workspace struct {
 	accountCancel context.CancelFunc
 	login         loginState
 	catalog       catalogState
+	drm           drmState
+	oneTime       oneTimeDrmState
+	oneTimeEpoch  uint64
+	oneTimeCancel context.CancelFunc
 	device        *db.Device
 	auth          *applekit.Authenticator
 	// key unlocks the sealed session while a request or background work leases it.
@@ -155,7 +162,7 @@ func (w *Workspace) evictIfIdle(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	idle := !w.service && w.requests == 0 && w.leases == 0 && !w.login.busy && !w.lastRequest.IsZero() &&
-		now.Sub(w.lastRequest) >= workspaceIdleTimeout && !w.auth.VerificationPending()
+		now.Sub(w.lastRequest) >= workspaceIdleTimeout && !w.auth.VerificationPending() && !w.oneTimePending()
 	// Leave the registry in the same step, so no request is admitted in between.
 	if idle && w.r.remove(w) {
 		w.cancel()
@@ -182,6 +189,7 @@ func (w *Workspace) release() {
 		w.transport.CloseIdleConnections()
 	}
 	w.auth.CancelVerification()
+	w.cancelOneTimeLocked()
 }
 
 // renewAuthenticator replaces the device's sign-in state, dropping a pending verification.
@@ -224,27 +232,49 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), er
 		}
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if w.leases > 0 && subtle.ConstantTimeCompare(key, w.key) != 1 {
+		w.mu.Unlock()
 		return nil, account.ErrKey
 	}
 	if w.leases == 0 {
 		w.key = append([]byte(nil), key...)
 	}
 	w.leases++
-	if queued && w.identity != nil && !w.login.required {
-		w.wakeWorker()
+	var autoOwner, autoLabel string
+	if w.identity != nil && !w.login.required {
+		if queued {
+			w.wakeWorker()
+		}
+		if !w.drm.running && w.drm.autoCheckedOwner != w.identity.Owner {
+			autoOwner = w.identity.Owner
+			autoLabel = cmp.Or(w.identity.Account.Email, w.identity.Account.Name)
+			w.drm.autoCheckedOwner = autoOwner
+		}
+	}
+	w.mu.Unlock()
+	if autoOwner != "" {
+		w.maybeStartAutoDrmFetch(ctx, autoOwner, autoLabel)
 	}
 	return w.releaseSecrets, nil
 }
 
-// verifyKey checks a key against the saved session, if there is one.
+// verifyKey checks a key against the saved session, or against stored DRM keys when unsigned.
 func (w *Workspace) verifyKey(ctx context.Context, key []byte) error {
 	sealed, err := w.r.db.SealedSession(ctx, w.Id)
-	if err != nil || len(sealed) == 0 {
+	if err != nil {
 		return err
 	}
-	_, err = account.Open(key, w.Id, sealed)
+	if len(sealed) > 0 {
+		secrets, err := account.Open(key, w.Id, sealed)
+		secrets.Clear()
+		return err
+	}
+	rows, err := w.r.db.ListDrmKeys(ctx, w.Id)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	secret, err := account.OpenDrmKey(key, w.Id, rows[0].Dsid, rows[0].Secrets)
+	secret.Clear()
 	return err
 }
 
@@ -296,7 +326,7 @@ func (w *Workspace) State(ctx context.Context) (wire.State, error) {
 	identity := w.identity
 	state := wire.State{
 		Csrf:    w.csrf,
-		Mode:    wire.Mode{Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, Debug: cfg.Debug, Ish: cfg.Ish},
+		Mode:    wire.Mode{Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, StoreAdmin: cfg.StoreAdmin && !cfg.Public, Debug: cfg.Debug, Ish: cfg.Ish},
 		Auth:    wire.Auth{State: w.login.state(), Busy: w.login.busy || identity != nil && w.auth.VerificationPending(), Error: w.login.err},
 		Catalog: wire.Catalog{Status: w.catalog.status, Progress: w.catalog.progress, Error: w.catalog.err},
 	}

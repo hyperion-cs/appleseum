@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	DefaultLanguage     = "en-us"
-	DefaultLocale       = "en_US"
-	DefaultTimeZone     = "UTC"
-	DefaultComplianceId = "US"
-	DefaultStorefront   = "143441"
+	DefLanguage     = "en-us"
+	DefLocale       = "en_US"
+	DefTimeZone     = "UTC"
+	DefComplianceId = "US"
+	DefStorefront   = "143441"
 )
 
 const (
@@ -45,8 +45,8 @@ type DeviceProfile struct {
 	AmdProvisioned  bool           `json:"amdProvisioned"`
 }
 
-func DefaultDeviceSettings() DeviceSettings {
-	return DeviceSettings{Language: DefaultLanguage, Locale: DefaultLocale, TimeZone: DefaultTimeZone, ComplianceId: DefaultComplianceId}.withPlatformDefaults()
+func DefDeviceSettings() DeviceSettings {
+	return DeviceSettings{Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId}.withPlatformDefaults()
 }
 
 // ValidDeviceSettings validates metadata without changing the installation.
@@ -56,7 +56,7 @@ func (d DeviceSettings) validate() error {
 	if _, err := d.platform(); err != nil {
 		return err
 	}
-	if err := (ams.RequestContext{Actor: ams.Configurator, Storefront: DefaultStorefront, Language: d.Language}).Validate(); err != nil {
+	if err := (ams.RequestContext{Actor: ams.Configurator, Storefront: DefStorefront, Language: d.Language}).Validate(); err != nil {
 		return err
 	}
 	for _, v := range []string{d.Locale, d.TimeZone} {
@@ -111,7 +111,7 @@ func (o AuthenticatorOptions) requestContext(storefront string, now time.Time) a
 func (a *Authenticator) profile() DeviceProfile {
 	s := a.state
 	return DeviceProfile{
-		Settings: a.options.settings(), Defaults: DefaultDeviceSettings(),
+		Settings: a.options.settings(), Defaults: DefDeviceSettings(),
 		Id: s.deviceId(), Guid: s.guid(),
 		Model: a.options.Model, OsVersion: a.options.OsVersion + " / " + a.options.platform().Build,
 		ClientVersion:   "Configurator " + httpx.ConfiguratorVersion,
@@ -189,7 +189,7 @@ func (a *Authenticator) storeDeviceSettings(settings DeviceSettings, replaceIden
 
 // SetOsVersion preserves identity and authentication. Serialize with other client operations.
 func (c *Client) SetOsVersion(version string) error {
-	settings := DefaultDeviceSettings()
+	settings := DefDeviceSettings()
 	settings.Model, settings.OsVersion = c.s.Platform().Model, version
 	platform, err := settings.platform()
 	if err != nil {

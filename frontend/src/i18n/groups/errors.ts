@@ -18,12 +18,8 @@ export const ru = {
     import_busy: 'Сервер добавляет другие IPA. Повторите попытку чуть позже.',
     import_failed: 'Не удалось добавить IPA. Повторите попытку.',
     reauthentication_failed: 'Повторный вход не восстановил доступ к Apple. Войдите заново.',
-    profile_authentication_required:
-      'Apple не разрешила обновить профиль. Показаны сохранённые сведения. Для обновления выйдите и войдите снова.',
-    profile_unavailable:
-      'Не удалось обновить профиль у Apple. Показаны сохранённые сведения. Попробуйте ещё раз.',
     purchase_history_authentication_required:
-      'Apple не разрешила прочитать историю покупок. Для обновления списка выйдите и войдите снова. Сессия и сохранённый каталог оставлены.',
+      'Apple не разрешила прочитать историю покупок. Для обновления списка выйдите и войдите снова.',
     invalid_device_settings: 'Проверьте модель, версию macOS, локаль и часовой пояс.',
     device_authentication_required: 'Войдите в аккаунт, чтобы изменить сохранённое устройство.',
     read_only: 'Эта загрузка принадлежит другому аккаунту.',
@@ -59,6 +55,12 @@ export const ru = {
     file_too_large: 'Файл превышает лимит 4 ГиБ.',
     download_timeout: 'Скачивание не завершилось за 30 минут.',
     storage_failed: 'Не удалось сохранить данные на сервере.',
+    invalid_drm_key: 'Некорректный DRM-ключ. Проверьте его и попробуйте ещё раз.',
+    drm_slot_limit:
+      'Заняты все 5 слотов DRM-авторизации Apple. Освободите один слот на другом Mac (App Store / iTunes) и попробуйте снова — или импортируйте готовый DRM-ключ в Настройках.',
+    drm_unavailable: 'Не удалось получить DRM-ключ (FairPlay). Попробуйте ещё раз.',
+    drm_key_missing:
+      'Не найден сохранённый DRM-ключ для этого аккаунта. Получите или импортируйте ключ в Настройках.',
     server_unavailable: 'Сервер останавливается или перегружен. Попробуйте чуть позже.',
     busy: 'Дождитесь завершения текущего действия.',
     sharing_active: 'Раздача уже идёт. Остановите её перед запуском новой.',
@@ -80,6 +82,24 @@ export const ru = {
     selection_too_large: `Можно выбрать не более ${maxSelectionSize} записей. Уточните фильтры или выберите меньше.`,
     files_in_use: 'Файлы сейчас передаются. Повторите удаление позже.',
     not_found: 'Запись больше недоступна.',
+    store_unavailable: 'Не удалось загрузить каталог магазина. Попробуйте ещё раз.',
+    store_token_required: 'Укажите GitHub Fine-grained PAT с правами записи для этого репозитория.',
+    store_token_rejected: 'GitHub отклонил токен или не хватает прав записи.',
+    store_github_unavailable: 'Не удалось связаться с GitHub API. Попробуйте позже.',
+    store_github_rejected:
+      'GitHub отклонил операцию. Проверьте репозиторий и теги релизов на GitHub.',
+    store_repo_empty:
+      'Нельзя опубликовать релиз в пустом репозитории GitHub. Добавьте хотя бы один коммит (например, README.md), чтобы GitHub мог создать тег.',
+    store_duplicate_cd_hash:
+      'Точно такой же IPA (совпадает хеш сборки) уже есть в индексе магазина.',
+    store_duplicate_version:
+      'Эта версия и билд уже есть в индексе. Подтвердите добавление, если нужно добавить вариант.',
+    store_invalid_tag: 'Проверьте название тега, цвет, список приложений и псевдонимы.',
+    store_no_draft: 'Нет активного черновика релиза для публикации.',
+    store_sync_conflict:
+      'Состояние на GitHub изменилось с момента последнего обновления. Сначала обновите с GitHub.',
+    store_local_changes:
+      'Есть неотправленные локальные изменения. Сначала отправьте их в черновик.',
   },
 }
 
@@ -101,12 +121,8 @@ export const en: typeof ru = {
     import_failed: 'Could not add this IPA. Please try again.',
     reauthentication_failed:
       'Signing in again did not restore access to Apple. Please sign in manually.',
-    profile_authentication_required:
-      'Apple denied the profile update. Saved details are shown. Sign out and back in to refresh them.',
-    profile_unavailable:
-      'Could not update your profile from Apple. Saved details are shown. Please try again.',
     purchase_history_authentication_required:
-      'Apple denied access to purchase history. Sign out and back in to refresh the list. Your session and cached catalog have been kept.',
+      'Apple denied access to purchase history. Sign out and back in to refresh the list.',
     invalid_device_settings: 'Check the model, macOS version, locale and time zone.',
     device_authentication_required: 'Sign in to change the saved device.',
     read_only: 'This download belongs to another account.',
@@ -142,6 +158,11 @@ export const en: typeof ru = {
     file_too_large: 'The file exceeds the 4 GiB limit.',
     download_timeout: 'The download did not finish within 30 minutes.',
     storage_failed: 'Could not save data on this server.',
+    invalid_drm_key: 'Invalid DRM key. Check it and try again.',
+    drm_slot_limit:
+      'All 5 Apple DRM authorization slots are in use. Deauthorize another Mac (App Store / iTunes) and try again — or import an existing DRM key in Settings.',
+    drm_unavailable: 'Could not obtain the FairPlay DRM key. Please try again.',
+    drm_key_missing: 'No saved DRM key found for this account. Fetch or import a key in Settings.',
     server_unavailable: 'The server is shutting down or busy. Try again shortly.',
     busy: 'Wait for the current action to finish.',
     sharing_active: 'Hosting is already active. Stop it before starting again.',
@@ -162,5 +183,22 @@ export const en: typeof ru = {
     selection_too_large: `Select up to ${maxSelectionSize} items. Narrow the filters or select fewer items.`,
     files_in_use: 'Apps are being installed. Try deleting them later.',
     not_found: 'This item is no longer available.',
+    store_unavailable: 'Could not load the store catalog. Please try again.',
+    store_token_required:
+      'Configure a GitHub Fine-grained PAT with write permissions for this repository.',
+    store_token_rejected: 'GitHub rejected the token or write permissions are missing.',
+    store_github_unavailable: 'Could not reach GitHub API. Please try again.',
+    store_github_rejected:
+      'GitHub rejected the operation. Check the repository and release tags on GitHub.',
+    store_repo_empty:
+      'Cannot publish a release in an empty GitHub repository. Add at least one commit (for example, README.md) so GitHub can create a tag.',
+    store_duplicate_cd_hash: 'This exact IPA (matching build hash) is already in the store index.',
+    store_duplicate_version:
+      'This version and build already exist in the index. Confirm to add another variant.',
+    store_invalid_tag: 'Check the tag name, color, attached apps, and search aliases.',
+    store_no_draft: 'There is no active draft release to publish.',
+    store_sync_conflict:
+      'GitHub releases changed since your last pull. Pull from GitHub before pushing.',
+    store_local_changes: 'Push your local staged changes to the draft release before publishing.',
   },
 }

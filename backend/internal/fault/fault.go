@@ -24,7 +24,6 @@ const (
 	VerificationExpired           Code = "verification_expired"
 	ReauthenticationFailed        Code = "reauthentication_failed"
 	PurchaseHistoryAuthentication Code = "purchase_history_authentication_required"
-	ProfileAuthenticationRequired Code = "profile_authentication_required"
 
 	ReadOnly                     Code = "read_only"
 	DeviceAuthenticationRequired Code = "device_authentication_required"
@@ -51,12 +50,29 @@ const (
 	DownloadTimeout       Code = "download_timeout"
 	StorageFailed         Code = "storage_failed"
 	LoginProcessingFailed Code = "login_processing_failed"
+	InvalidDrmKey         Code = "invalid_drm_key"
+	DrmSlotLimit          Code = "drm_slot_limit"
+	DrmKeyMissing         Code = "drm_key_missing"
+	DrmUnavailable        Code = "drm_unavailable"
 
 	AppleUnavailable              Code = "apple_unavailable"
 	AppleResponseUnexpected       Code = "apple_response_unexpected"
 	AppleDeviceVerificationFailed Code = "apple_device_verification_failed"
 	AppleSignInDenied             Code = "apple_sign_in_denied"
 	DeliveryVerificationFailed    Code = "delivery_verification_failed"
+
+	StoreTokenRequired     Code = "store_token_required"
+	StoreTokenRejected     Code = "store_token_rejected"
+	StoreGithubUnavailable Code = "store_github_unavailable"
+	StoreGithubRejected    Code = "store_github_rejected"
+	StoreRepoEmpty         Code = "store_repo_empty"
+	StoreDuplicateCdHash   Code = "store_duplicate_cd_hash"
+	StoreDuplicateVersion  Code = "store_duplicate_version"
+	StoreInvalidTag        Code = "store_invalid_tag"
+	StoreNoDraft           Code = "store_no_draft"
+	StoreSyncConflict      Code = "store_sync_conflict"
+	StoreLocalChanges      Code = "store_local_changes"
+	StoreUnavailable       Code = "store_unavailable"
 
 	ServerUnavailable Code = "server_unavailable"
 )
@@ -67,7 +83,6 @@ const (
 	InvalidPackage     Code = "invalid_package"
 	Interrupted        Code = "interrupted"
 	VersionUnavailable Code = "version_unavailable"
-	ProfileUnavailable Code = "profile_unavailable"
 )
 
 // Code is an error that reaches the client as {"code": ...}.

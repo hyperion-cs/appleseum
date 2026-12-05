@@ -8,6 +8,7 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 import FieldHelp from '../components/FieldHelp.vue'
 import Icon from '../components/Icon.vue'
 import MessageDialog from '../components/MessageDialog.vue'
+import DrmKeyringSection from './DrmKeyringSection.vue'
 import { deviceOptions } from './deviceOptions.ts'
 
 const props = defineProps<{ state: State }>()
@@ -166,6 +167,7 @@ await device.load()
         {{ t.deviceSessionsEnd }}
       </p>
     </ConfirmDialog>
+    <DrmKeyringSection :state="state" />
   </main>
 </template>
 

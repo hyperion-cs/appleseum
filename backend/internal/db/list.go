@@ -31,6 +31,8 @@ type sortKey struct {
 // list is a keyset-paged SELECT: rows come from source, ordered by a sort
 // expression and then by the source's unique id column.
 type list struct {
+	cte     string
+	cteArgs []any
 	columns string
 	args    []any
 	source  string
@@ -59,12 +61,16 @@ func (l list) pageSql(key sortKey, desc bool, page paging.Page) (string, []any) 
 	if desc != page.Back {
 		order, op = "DESC", "<"
 	}
-	where, args := l.where, slices.Concat(l.args, l.filter)
+	where, args := l.where, slices.Concat(l.cteArgs, l.args, l.filter)
 	if page.After != nil {
 		where += " AND (" + key.expr + ",id)" + op + "(?,?)"
 		args = append(args, page.After.Value, page.After.Id)
 	}
-	return "SELECT " + l.columns + "," + key.expr + ",id FROM " + l.source + " " + where +
+	prefix := ""
+	if l.cte != "" {
+		prefix = l.cte + " "
+	}
+	return prefix + "SELECT " + l.columns + "," + key.expr + ",id FROM " + l.source + " " + where +
 		" ORDER BY " + key.expr + " " + order + ",id " + order + " LIMIT ?", append(args, page.Limit+1)
 }
 
@@ -103,7 +109,11 @@ func readPage[T any](ctx context.Context, q querier, l list, query Query, fields
 			slices.Reverse(result.Items)
 			result.Next, result.Previous = result.Previous, result.Next
 		}
-		err = q.QueryRowContext(ctx, "SELECT count(*) FROM "+l.source+" "+l.where, l.filter...).Scan(&result.Total)
+		countPrefix := ""
+		if l.cte != "" {
+			countPrefix = l.cte + " "
+		}
+		err = q.QueryRowContext(ctx, countPrefix+"SELECT count(*) FROM "+l.source+" "+l.where, slices.Concat(l.cteArgs, l.filter)...).Scan(&result.Total)
 		return result, err
 	}
 	return wire.Page[T]{Items: []T{}}, nil

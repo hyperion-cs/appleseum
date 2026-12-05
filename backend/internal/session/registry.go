@@ -28,7 +28,7 @@ const (
 )
 
 type Config struct {
-	Public, SharedLibrary, Admin, Debug, Ish bool
+	Public, SharedLibrary, Admin, StoreAdmin, Debug, Ish bool
 	// Apple signs in and reopens sessions; nil talks to Apple.
 	Apple account.Apple
 	// AllowLogin limits sign-in attempts per login name.
@@ -105,6 +105,14 @@ func (r *Registry) serviceLogin(password string) bool {
 
 // Local is the single workspace of local mode.
 func (r *Registry) Local() *Workspace { return r.local }
+
+// LocalKey returns a copy of the local encryption key, or nil in public mode.
+func (r *Registry) LocalKey() []byte {
+	if r.cfg.Public || len(r.localKey) == 0 {
+		return nil
+	}
+	return append([]byte(nil), r.localKey...)
+}
 
 // Resume finds the workspace of a browser's session token, extending the
 // session, or starts a new session when the token is unknown or expired.
@@ -196,7 +204,7 @@ func (r *Registry) open(ctx context.Context, id string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &Workspace{r: r, Id: id, csrf: saved.Csrf, apple: newLock(), wake: make(chan struct{}, 1)}
+	w := &Workspace{r: r, Id: id, csrf: saved.Csrf, apple: newLock(), oneTimeLock: newLock(), wake: make(chan struct{}, 1)}
 	w.ctx, w.cancel = context.WithCancel(r.ctx)
 	w.accountCtx, w.accountCancel = context.WithCancel(w.ctx)
 	w.catalog.status = catalogIdle

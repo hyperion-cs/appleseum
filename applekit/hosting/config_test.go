@@ -216,3 +216,107 @@ func TestBonjourInstallationAddresses(t *testing.T) {
 		t.Fatal("Bonjour must be available to HTTP and HTTPS")
 	}
 }
+
+func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
+	baseHosts := []string{"localhost", "127.0.0.1", "192.168.50.10", "::1", "appleseum.local"}
+	config := hosting.Config{
+		RemoteHost:   "appleseum.local",
+		LocalHosts:   baseHosts,
+		HttpPort:     "8080",
+		ManifestPort: "8443",
+	}
+	for _, host := range []string{"localhost:8080", "127.0.0.1:8080", "[::1]:8080"} {
+		t.Run("loopback/"+host, func(t *testing.T) {
+			req := hosting.Request{Host: host}
+			directRaw := config.InstallUrl(req, "/manifests/share.plist")
+			direct, err := url.Parse(directRaw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := url.Parse(direct.Query().Get("url"))
+			if err != nil || manifest.Host != "appleseum.local:8443" {
+				t.Fatalf("InstallUrl manifest = %v (%v), want appleseum.local:8443", manifest, err)
+			}
+			remote, ok := config.RemoteInstallUrl(req, "/manifests/share.plist")
+			if !ok || remote != directRaw {
+				t.Fatalf("RemoteInstallUrl = (%q, %t), want (%q, true)", remote, ok, directRaw)
+			}
+		})
+	}
+
+	t.Run("remote host must be in allowlist", func(t *testing.T) {
+		unlisted := hosting.Config{
+			RemoteHost:   "unlisted.local",
+			LocalHosts:   []string{"localhost", "127.0.0.1", "::1"},
+			HttpPort:     "8080",
+			ManifestPort: "8443",
+		}
+		req := hosting.Request{Host: "localhost:8080"}
+		direct, _ := url.Parse(unlisted.InstallUrl(req, "/manifests/share.plist"))
+		manifest, _ := url.Parse(direct.Query().Get("url"))
+		if manifest.Hostname() != "localhost" {
+			t.Fatalf("unexpected substitution for unlisted RemoteHost: %s", manifest)
+		}
+		if remote, ok := unlisted.RemoteInstallUrl(req, "/manifests/share.plist"); ok || remote != "" {
+			t.Fatalf("RemoteInstallUrl = (%q, %t), want (\"\", false)", remote, ok)
+		}
+	})
+
+	t.Run("empty remote host keeps loopback unavailable for QR", func(t *testing.T) {
+		noRemote := hosting.Config{
+			LocalHosts:   []string{"localhost", "127.0.0.1", "::1"},
+			HttpPort:     "8080",
+			ManifestPort: "8443",
+		}
+		req := hosting.Request{Host: "127.0.0.1:8080"}
+		if remote, ok := noRemote.RemoteInstallUrl(req, "/manifests/share.plist"); ok || remote != "" {
+			t.Fatalf("RemoteInstallUrl = (%q, %t), want (\"\", false)", remote, ok)
+		}
+	})
+
+	t.Run("non-loopback request preserves its own host", func(t *testing.T) {
+		for _, host := range []string{"192.168.50.10:8080", "appleseum.local:8080"} {
+			req := hosting.Request{Host: host}
+			remote, ok := config.RemoteInstallUrl(req, "/manifests/share.plist")
+			if !ok {
+				t.Fatalf("RemoteInstallUrl(%q) returned false", host)
+			}
+			link, _ := url.Parse(remote)
+			manifest, _ := url.Parse(link.Query().Get("url"))
+			expectedHost, _, _ := net.SplitHostPort(host)
+			if manifest.Host != net.JoinHostPort(expectedHost, "8443") {
+				t.Fatalf("manifest host = %s, want %s:8443", manifest.Host, expectedHost)
+			}
+		}
+	})
+
+	t.Run("public mode keeps request host", func(t *testing.T) {
+		pub := hosting.Config{Public: true, RemoteHost: "appleseum.local", HttpPort: "8080", ManifestPort: "8443"}
+		remote, ok := pub.RemoteInstallUrl(hosting.Request{Host: "apps.example.test"}, "/manifests/share.plist")
+		if !ok {
+			t.Fatal("expected ok in public mode")
+		}
+		link, _ := url.Parse(remote)
+		manifest, _ := url.Parse(link.Query().Get("url"))
+		if manifest.String() != "https://apps.example.test/manifests/share.plist" {
+			t.Fatalf("manifest = %s", manifest)
+		}
+	})
+
+	t.Run("iSH keeps its own resolver behavior", func(t *testing.T) {
+		ishCfg := hosting.Config{
+			Ish:          true,
+			Resolver:     hosting.Nip,
+			RemoteHost:   "appleseum.local",
+			LocalHosts:   baseHosts,
+			HttpPort:     "8080",
+			ManifestPort: "8443",
+		}
+		req := hosting.Request{Host: "127.0.0.1:8080", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}
+		link, _ := url.Parse(ishCfg.InstallUrl(req, "/manifests/share.plist"))
+		manifest, _ := url.Parse(link.Query().Get("url"))
+		if manifest.Hostname() != "7f000001.nip.io" {
+			t.Fatalf("iSH manifest host = %s, want 7f000001.nip.io", manifest.Hostname())
+		}
+	})
+}

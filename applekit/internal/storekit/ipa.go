@@ -6,10 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash"
+	"hash/crc32"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/bundle"
 	"github.com/klauspost/compress/flate"
@@ -19,13 +23,6 @@ import (
 const (
 	maxIpaMetadata = 8_388_608
 )
-
-// accountMetadata are the keys of Apple's item metadata that describe the
-// purchasing account rather than the app; they never reach the saved IPA.
-var accountMetadata = []string{
-	"appleId", "apple-id", "AppleID", "userName", "UserName",
-	"com.apple.iTunesStore.downloadInfo", "purchaseDate", "storeCohort",
-}
 
 // assembleIpa writes the downloaded archive to dstPath with the item's metadata and
 // licenses added; every other entry is copied without recompression.
@@ -51,11 +48,13 @@ func assembleIpaWithOptions(ctx context.Context, srcPath, dstPath string, item m
 		return err
 	}
 	type addition struct {
-		name string
-		body []byte
+		name   string
+		body   []byte
+		method uint16
 	}
-	additions := []addition{{"iTunesMetadata.plist", meta}}
+	additions := []addition{{name: "iTunesMetadata.plist", body: meta, method: zip.Deflate}}
 	sinfs := extractSinfs(item)
+	var sinfAdditions []addition
 	if len(sinfs) > 0 {
 		if len(sinfPaths) == 0 && bundleExec != "" {
 			sinfPaths = []string{"SC_Info/" + bundleExec + ".sinf"}
@@ -64,12 +63,35 @@ func assembleIpaWithOptions(ctx context.Context, srcPath, dstPath string, item m
 			return fmt.Errorf("IPA has no license destinations")
 		}
 		for i := range min(len(sinfs), len(sinfPaths)) {
-			additions = append(additions, addition{"Payload/" + bundleName + ".app/" + sinfPaths[i], sinfs[i]})
+			sinfAdditions = append(sinfAdditions, addition{
+				name:   "Payload/" + bundleName + ".app/" + sinfPaths[i],
+				body:   sinfs[i],
+				method: zip.Deflate,
+			})
 		}
 	}
-	replacements := make(map[string]bool, len(additions))
-	for _, entry := range additions {
+	replacements := map[string]bool{
+		"iTunesMetadata.plist":          true,
+		bundle.PortableManifestFilename: true,
+	}
+	for _, entry := range sinfAdditions {
 		replacements[entry.name] = true
+	}
+	portableAdded := false
+	if len(sinfAdditions) > 0 && options.PrepareSinfs != nil {
+		entries := make([]SinfEntry, len(sinfAdditions))
+		for i, entry := range sinfAdditions {
+			entries[i] = SinfEntry{Path: entry.name, Raw: entry.body}
+		}
+		if manifestBody, prepErr := options.PrepareSinfs(ctx, srcPath, entries); prepErr == nil && len(manifestBody) > 0 {
+			defer clear(manifestBody)
+			// Place AppleseumManifest.json last so overlays can strip only the ZIP tail.
+			additions = append(additions, addition{name: bundle.PortableManifestFilename, body: manifestBody, method: zip.Store})
+			portableAdded = true
+		}
+	}
+	if !portableAdded {
+		additions = append(additions, sinfAdditions...)
 	}
 	out, err := os.CreateTemp(filepath.Dir(dstPath), ".ipa-*")
 	if err != nil {
@@ -87,9 +109,9 @@ func assembleIpaWithOptions(ctx context.Context, srcPath, dstPath string, item m
 	if err := reuseZipEntries(ctx, &zr.Reader, zw, replacements, buffer); err != nil {
 		return err
 	}
-	// Replace old entries; append metadata before licenses.
+	// Replace old entries; append metadata before licenses or portable manifest.
 	for _, entry := range additions {
-		if err := addZipFile(zw, entry.name, entry.body); err != nil {
+		if err := addZipFile(zw, entry.name, entry.body, entry.method); err != nil {
 			return err
 		}
 	}
@@ -172,7 +194,7 @@ func buildMetadata(item map[string]any) ([]byte, error) {
 	if meta == nil {
 		meta = map[string]any{}
 	}
-	for _, key := range accountMetadata {
+	for _, key := range bundle.AccountMetadataKeys {
 		delete(meta, key)
 	}
 	meta["is-purchased-redownload"] = true
@@ -193,11 +215,18 @@ func readZip(f *zip.File) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(io.LimitReader(rc, maxIpaMetadata+1))
+	data, err := io.ReadAll(io.LimitReader(rc, maxIpaMetadata+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxIpaMetadata {
+		return nil, fmt.Errorf("IPA metadata exceeds %d bytes", maxIpaMetadata)
+	}
+	return data, nil
 }
 
-func addZipFile(zw *zip.Writer, name string, data []byte) error {
-	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
+func addZipFile(zw *zip.Writer, name string, data []byte, method uint16) error {
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: method})
 	if err != nil {
 		return err
 	}
@@ -220,7 +249,26 @@ func (r contextReader) Read(p []byte) (int, error) {
 func copyZipEntry(ctx context.Context, writer *zip.Writer, file *zip.File, buffer []byte) error {
 	// Bind the output before opening the input decoder, which tees Deflate bytes.
 	header := file.FileHeader
-	destination, err := writer.CreateHeader(&header)
+	var destination io.Writer
+	var err error
+	var zeroChecksum hash.Hash32
+	if header.Method == zip.Store && !strings.HasSuffix(header.Name, "/") && header.UncompressedSize64 < math.MaxUint32 {
+		if header.CompressedSize64 != header.UncompressedSize64 {
+			return zip.ErrFormat
+		}
+		// A streaming reader needs the length of a Stored file in its local header.
+		header.Flags &^= 0x8
+		header.CreatorVersion = header.CreatorVersion&0xff00 | 20
+		header.ReaderVersion = 20
+		destination, err = writer.CreateRaw(&header)
+		if err == nil && header.CRC32 == 0 && header.UncompressedSize64 > 0 {
+			// zip.File.Open can skip verification when the input CRC is zero.
+			zeroChecksum = crc32.NewIEEE()
+			destination = io.MultiWriter(destination, zeroChecksum)
+		}
+	} else {
+		destination, err = writer.CreateHeader(&header)
+	}
 	if err != nil {
 		return err
 	}
@@ -231,6 +279,9 @@ func copyZipEntry(ctx context.Context, writer *zip.Writer, file *zip.File, buffe
 	_, err = io.CopyBuffer(destination, contextReader{ctx, reader}, buffer)
 	if closeErr := reader.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil && zeroChecksum != nil && zeroChecksum.Sum32() != 0 {
+		return zip.ErrChecksum
 	}
 	return err
 }

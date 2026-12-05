@@ -24,6 +24,8 @@ import (
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/sharing"
+	"appleseum/backend/internal/storeadmin"
+	"appleseum/backend/internal/storeclient"
 )
 
 const (
@@ -34,7 +36,11 @@ const (
 )
 
 type Config struct {
-	Public, Admin bool
+	Public, Admin, StoreAdmin bool
+	// StoreAdminService manages store repositories when StoreAdmin is true.
+	StoreAdminService *storeadmin.Service
+	// StoreClient fetches public store catalogs and downloads store IPAs.
+	StoreClient *storeclient.Service
 	// Install describes the addresses installation links may use.
 	Install hosting.Config
 	// Web holds the built interface; nil serves the API only.
@@ -46,15 +52,17 @@ type Config struct {
 
 // Server answers the JSON API and serves the interface and shared files.
 type Server struct {
-	cfg      Config
-	registry *session.Registry
-	db       *db.Db
-	library  *library.Service
-	debug    *debuglog.Service
-	limiter  *Limiter
-	mux      *http.ServeMux
-	routes   []route
-	progress sharing.Progress
+	cfg        Config
+	registry   *session.Registry
+	db         *db.Db
+	library    *library.Service
+	debug      *debuglog.Service
+	storeAdmin *storeadmin.Service
+	store      *storeclient.Service
+	limiter    *Limiter
+	mux        *http.ServeMux
+	routes     []route
+	progress   sharing.Progress
 
 	// Requests in flight; Wait returns after the last one that was accepted.
 	mu       sync.Mutex
@@ -63,7 +71,7 @@ type Server struct {
 }
 
 func New(cfg Config, registry *session.Registry, s *db.Db, lib *library.Service, debug *debuglog.Service, limiter *Limiter) *Server {
-	a := &Server{cfg: cfg, registry: registry, db: s, library: lib, debug: debug, limiter: limiter, mux: http.NewServeMux()}
+	a := &Server{cfg: cfg, registry: registry, db: s, library: lib, debug: debug, storeAdmin: cfg.StoreAdminService, store: cfg.StoreClient, limiter: limiter, mux: http.NewServeMux()}
 	a.routes = a.table()
 	for _, rt := range a.routes {
 		a.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) { a.serve(w, r, rt) })

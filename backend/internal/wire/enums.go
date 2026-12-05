@@ -29,6 +29,7 @@ const (
 
 const (
 	CatalogTable Table = "catalog"
+	StoreTable   Table = "store"
 	LibraryTable Table = "library"
 	SharesTable  Table = "shares"
 )
@@ -54,6 +55,96 @@ const (
 	InstallComplete     InstallationStage = "complete"
 )
 
+const (
+	CodeSignAppleAppStore  CodeSignStatus = "apple_app_store"
+	CodeSignAppleDeveloper CodeSignStatus = "apple_developer"
+	CodeSignSelfSigned     CodeSignStatus = "self_signed"
+	CodeSignInvalid        CodeSignStatus = "invalid"
+	CodeSignUnsigned       CodeSignStatus = "unsigned"
+)
+
+const (
+	CodeSignIntegrityNone               CodeSignIntegrity = ""
+	CodeSignIntegrityValid              CodeSignIntegrity = "valid"
+	CodeSignIntegrityExecutableMismatch CodeSignIntegrity = "executable_mismatch"
+	CodeSignIntegrityMetadataMismatch   CodeSignIntegrity = "metadata_mismatch"
+	CodeSignIntegrityMismatch           CodeSignIntegrity = "mismatch"
+)
+
+const (
+	FairPlayVerifyNone               FairPlayVerifyStatus = ""
+	FairPlayVerifyVerified           FairPlayVerifyStatus = "verified"
+	FairPlayVerifyMismatch           FairPlayVerifyStatus = "mismatch"
+	FairPlayVerifyUnverifiableLegacy FairPlayVerifyStatus = "unverifiable_legacy"
+	FairPlayVerifyUnavailable        FairPlayVerifyStatus = "unavailable"
+)
+
+const (
+	SinfBound     SinfPresence = "bound"
+	SinfSynthetic SinfPresence = "synthetic"
+	SinfAbsent    SinfPresence = "absent"
+)
+
+const (
+	RecipeReady  RecipeStatus = "ready"
+	RecipeAbsent RecipeStatus = "absent"
+)
+
+const (
+	MetadataAbsent  MetadataPrivacy = "absent"
+	MetadataCatalog MetadataPrivacy = "catalog"
+	MetadataAccount MetadataPrivacy = "account"
+)
+
+const (
+	PortableAbsent  PortableManifestStatus = "absent"
+	PortableValid   PortableManifestStatus = "valid"
+	PortableInvalid PortableManifestStatus = "invalid"
+)
+
+const (
+	DrmAbsent       DrmKeyStatus = "absent"
+	DrmPending      DrmKeyStatus = "pending"
+	DrmReady        DrmKeyStatus = "ready"
+	DrmFailed       DrmKeyStatus = "failed"
+	DrmLimitReached DrmKeyStatus = "limit_reached"
+)
+
+const (
+	DrmSourceAuto     DrmKeySource = "auto"
+	DrmSourceImported DrmKeySource = "imported"
+	DrmSourceOneTime  DrmKeySource = "one_time"
+)
+
+const (
+	FilePrivacyClean       FilePrivacy = "clean"
+	FilePrivacySinfTraces  FilePrivacy = "sinf_traces"
+	FilePrivacyAccountData FilePrivacy = "account_data"
+)
+
+const (
+	PreflightOpen           PreflightFairPlay = "open"
+	PreflightPortable       PreflightFairPlay = "portable"
+	PreflightBound          PreflightFairPlay = "bound"
+	PreflightMissingLicense PreflightFairPlay = "missing_license"
+)
+
+const (
+	PreflightSignatureOk      PreflightSignature = "ok"
+	PreflightSignatureWarning PreflightSignature = "warning"
+)
+
+const (
+	ExportPortable ExportMode = "portable"
+	ExportAccount  ExportMode = "account"
+)
+
+const (
+	PackageSourceAppStore PackageSource = "appstore"
+	PackageSourceStore    PackageSource = "store"
+	PackageSourceImport   PackageSource = "import"
+)
+
 // DownloadStatus is the state of one transfer; the schema's CHECK lists the same values.
 type DownloadStatus string
 
@@ -75,7 +166,7 @@ var Themes = []Theme{Light, Dark}
 // Table names a list whose sorting and filters are saved per browser session.
 type Table string
 
-var TableNames = []Table{CatalogTable, LibraryTable, SharesTable}
+var TableNames = []Table{CatalogTable, StoreTable, LibraryTable, SharesTable}
 
 type Direction string
 
@@ -92,3 +183,59 @@ var AuthStates = []AuthState{AuthReady, AuthPassword, AuthCode}
 type InstallationStage string
 
 var InstallationStages = []InstallationStage{InstallWaiting, InstallManifest, InstallWaitingIpa, InstallTransferring, InstallInterrupted, InstallFailed, InstallComplete}
+
+type CodeSignStatus string
+
+var CodeSignStatuses = []CodeSignStatus{CodeSignAppleAppStore, CodeSignAppleDeveloper, CodeSignSelfSigned, CodeSignInvalid, CodeSignUnsigned}
+
+type CodeSignIntegrity string
+
+var CodeSignIntegrities = []CodeSignIntegrity{CodeSignIntegrityNone, CodeSignIntegrityValid, CodeSignIntegrityExecutableMismatch, CodeSignIntegrityMetadataMismatch, CodeSignIntegrityMismatch}
+
+type FairPlayVerifyStatus string
+
+var FairPlayVerifyStatuses = []FairPlayVerifyStatus{FairPlayVerifyNone, FairPlayVerifyVerified, FairPlayVerifyMismatch, FairPlayVerifyUnverifiableLegacy, FairPlayVerifyUnavailable}
+
+type SinfPresence string
+
+var SinfPresences = []SinfPresence{SinfBound, SinfSynthetic, SinfAbsent}
+
+type RecipeStatus string
+
+var RecipeStatuses = []RecipeStatus{RecipeReady, RecipeAbsent}
+
+type MetadataPrivacy string
+
+var MetadataPrivacies = []MetadataPrivacy{MetadataAbsent, MetadataCatalog, MetadataAccount}
+
+type PortableManifestStatus string
+
+var PortableManifestStatuses = []PortableManifestStatus{PortableAbsent, PortableValid, PortableInvalid}
+
+type DrmKeyStatus string
+
+var DrmKeyStatuses = []DrmKeyStatus{DrmAbsent, DrmPending, DrmReady, DrmFailed, DrmLimitReached}
+
+type DrmKeySource string
+
+var DrmKeySources = []DrmKeySource{DrmSourceAuto, DrmSourceImported, DrmSourceOneTime}
+
+type FilePrivacy string
+
+var FilePrivacies = []FilePrivacy{FilePrivacyClean, FilePrivacySinfTraces, FilePrivacyAccountData}
+
+type PreflightFairPlay string
+
+var PreflightFairPlays = []PreflightFairPlay{PreflightOpen, PreflightPortable, PreflightBound, PreflightMissingLicense}
+
+type PreflightSignature string
+
+var PreflightSignatures = []PreflightSignature{PreflightSignatureOk, PreflightSignatureWarning}
+
+type ExportMode string
+
+var ExportModes = []ExportMode{ExportPortable, ExportAccount}
+
+type PackageSource string
+
+var PackageSources = []PackageSource{PackageSourceAppStore, PackageSourceStore, PackageSourceImport}

@@ -33,9 +33,10 @@ type SessionRecord struct {
 
 // SessionWrite replaces a session's parameters and sealed secrets inside a transaction.
 type SessionWrite struct {
-	Id         string
-	Parameters applekit.SessionParameters
-	Sealed     []byte
+	Id            string
+	Parameters    applekit.SessionParameters
+	Sealed        []byte
+	PasswordSaved bool
 }
 
 func parseTime(value string) time.Time {
@@ -99,8 +100,8 @@ func (w SessionWrite) Apply(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	n, err := changed(ctx, tx, "UPDATE sessions SET authenticated_at=?,last_success_at=?,storefront=?,pod=?,bag=?,secrets=? WHERE id=? AND (scope='local' OR expires_at>?)",
-		timeText(w.Parameters.AuthenticatedAt), timeText(w.Parameters.LastSuccessAt), w.Parameters.Storefront, w.Parameters.Pod, bag, w.Sealed, w.Id, time.Now().Unix())
+	n, err := changed(ctx, tx, "UPDATE sessions SET authenticated_at=?,last_success_at=?,storefront=?,pod=?,bag=?,secrets=?,password_saved=? WHERE id=? AND (scope='local' OR expires_at>?)",
+		timeText(w.Parameters.AuthenticatedAt), timeText(w.Parameters.LastSuccessAt), w.Parameters.Storefront, w.Parameters.Pod, bag, w.Sealed, w.PasswordSaved, w.Id, time.Now().Unix())
 	if err == nil && n != 1 {
 		return errors.New("session no longer exists")
 	}
@@ -121,24 +122,46 @@ func (d *Db) SealedSession(ctx context.Context, id string) ([]byte, error) {
 	return sealed, err
 }
 
+// SessionPasswordSaved reports whether the session was saved with a remembered password.
+func (d *Db) SessionPasswordSaved(ctx context.Context, id string) (bool, error) {
+	saved, err := value[bool](d.conn.QueryRowContext(ctx, "SELECT password_saved FROM sessions WHERE id=? AND secrets IS NOT NULL", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return saved, err
+}
+
 func (d *Db) HasLocalSecrets(ctx context.Context) (bool, error) {
-	return exists(ctx, d.conn, "SELECT 1 FROM sessions WHERE scope='local' AND secrets IS NOT NULL")
+	return exists(ctx, d.conn, "SELECT 1 FROM sessions WHERE scope='local' AND secrets IS NOT NULL UNION ALL SELECT 1 FROM drm_keys WHERE session_id='local' AND secrets IS NOT NULL")
 }
 
 // ForgetSecrets ends the Apple session; its device and browser session remain.
 func (d *Db) ForgetSecrets(ctx context.Context, id string) error {
-	_, err := d.conn.ExecContext(ctx, "UPDATE sessions SET secrets=NULL WHERE id=?", id)
-	return err
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0 WHERE id=?", id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM drm_keys WHERE session_id IN (SELECT id FROM sessions WHERE id=? AND scope='public')", id)
+		return err
+	})
 }
 
 func (d *Db) ExpireSession(ctx context.Context, id string) error {
-	_, err := d.conn.ExecContext(ctx, "UPDATE sessions SET expires_at=0 WHERE id=?", id)
-	return err
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET expires_at=0 WHERE id=?", id); err != nil {
+			return err
+		}
+		return deleteSessionDrmKeysTx(ctx, tx, id)
+	})
 }
 
 func (d *Db) LoginService(ctx context.Context, id string) error {
-	_, err := d.conn.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,device_id=NULL WHERE id=? AND scope='public'", id)
-	return err
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0,device_id=NULL WHERE id=? AND scope='public'", id); err != nil {
+			return err
+		}
+		return deleteSessionDrmKeysTx(ctx, tx, id)
+	})
 }
 
 func cancelSessionDownloads(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
@@ -149,7 +172,7 @@ func cancelSessionDownloads(ctx context.Context, tx *sql.Tx, where string, args 
 // Logout forgets the session's secrets and cancels its downloads.
 func (d *Db) Logout(ctx context.Context, id string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL WHERE id=?", id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0 WHERE id=?", id); err != nil {
 			return err
 		}
 		return cancelSessionDownloads(ctx, tx, "?", id)
@@ -167,7 +190,7 @@ type Login struct {
 // InstallLogin binds the account, device and browser session and saves the session secrets.
 func (d *Db) InstallLogin(ctx context.Context, input Login) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO accounts(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,profile_error='',profile_attempted_at=''", input.Owner, input.Name); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO accounts(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name", input.Owner, input.Name); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE devices SET account_id=? WHERE id=?", input.Owner, input.DeviceId); err != nil {
@@ -195,7 +218,10 @@ func (d *Db) InstallLogin(ctx context.Context, input Login) error {
 
 // invalidateDeviceSessions ends every Apple session on a device whose identity changes.
 func invalidateDeviceSessions(ctx context.Context, tx *sql.Tx, deviceId string) error {
-	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL WHERE device_id=?", deviceId); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0 WHERE device_id=?", deviceId); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM drm_keys WHERE session_id IN (SELECT id FROM sessions WHERE device_id=? AND scope='public')", deviceId); err != nil {
 		return err
 	}
 	return cancelSessionDownloads(ctx, tx, "SELECT id FROM sessions WHERE device_id=?", deviceId)
@@ -240,8 +266,19 @@ func (d *Db) ExpiredSessions(ctx context.Context, now time.Time) ([]string, erro
 
 // RevokeSession ends a browser session unless it was renewed after the given moment.
 func (d *Db) RevokeSession(ctx context.Context, id string, before time.Time) (bool, error) {
-	n, err := changed(ctx, d.conn, "UPDATE sessions SET secrets=NULL,expires_at=0 WHERE id=? AND scope='public' AND expires_at<=?", id, before.Unix())
-	return n == 1, err
+	var revoked bool
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		n, err := changed(ctx, tx, "UPDATE sessions SET secrets=NULL,password_saved=0,expires_at=0 WHERE id=? AND scope='public' AND expires_at<=?", id, before.Unix())
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return nil
+		}
+		revoked = true
+		return deleteSessionDrmKeysTx(ctx, tx, id)
+	})
+	return revoked, err
 }
 
 // EnsurePreferences gives a new browser session its defaults: the catalog shows
@@ -252,7 +289,7 @@ func (d *Db) EnsurePreferences(ctx context.Context, id string) error {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO table_preferences(session_id,resource,sort,direction,delisted,mine) VALUES
- (?1,'catalog','purchasedAt','desc',1,0),(?1,'library','createdAt','desc',0,1),(?1,'shares','createdAt','desc',0,0)
+ (?1,'catalog','purchasedAt','desc',1,0),(?1,'store','name','asc',0,0),(?1,'library','createdAt','desc',0,1),(?1,'shares','createdAt','desc',0,0)
  ON CONFLICT(session_id,resource) DO NOTHING`, id)
 		return err
 	})

@@ -31,6 +31,8 @@ func (d *Db) Tables(ctx context.Context, sessionId string) (wire.Tables, error) 
 		switch v.table {
 		case wire.CatalogTable:
 			tables.Catalog = wire.Saved[wire.CatalogView]{Value: wire.CatalogView{Sort: v.sort, Direction: v.direction, Delisted: v.delisted}, Revision: v.revision}
+		case wire.StoreTable:
+			tables.Store = wire.Saved[wire.StoreView]{Value: wire.StoreView{Sort: v.sort, Direction: v.direction}, Revision: v.revision}
 		case wire.LibraryTable:
 			tables.Library = wire.Saved[wire.LibraryView]{Value: wire.LibraryView{Sort: v.sort, Direction: v.direction, Mine: v.mine}, Revision: v.revision}
 		case wire.SharesTable:
@@ -48,6 +50,11 @@ func (d *Db) saveView(ctx context.Context, sessionId string, v view) (int64, err
 func (d *Db) SaveCatalogView(ctx context.Context, sessionId string, v wire.CatalogView) (wire.Saved[wire.CatalogView], error) {
 	revision, err := d.saveView(ctx, sessionId, view{table: wire.CatalogTable, sort: v.Sort, direction: v.Direction, delisted: v.Delisted})
 	return wire.Saved[wire.CatalogView]{Value: v, Revision: revision}, err
+}
+
+func (d *Db) SaveStoreView(ctx context.Context, sessionId string, v wire.StoreView) (wire.Saved[wire.StoreView], error) {
+	revision, err := d.saveView(ctx, sessionId, view{table: wire.StoreTable, sort: v.Sort, direction: v.Direction})
+	return wire.Saved[wire.StoreView]{Value: v, Revision: revision}, err
 }
 
 func (d *Db) SaveLibraryView(ctx context.Context, sessionId string, v wire.LibraryView) (wire.Saved[wire.LibraryView], error) {
@@ -72,6 +79,8 @@ func (s Scope) Sortable(table wire.Table, key string) bool {
 	switch table {
 	case wire.CatalogTable:
 		sorts = s.catalogSorts()
+	case wire.StoreTable:
+		return oneOfSort(key, "name", "status", "version", "size", "releasedAt")
 	case wire.LibraryTable:
 		sorts = librarySorts
 	case wire.SharesTable:
@@ -79,4 +88,13 @@ func (s Scope) Sortable(table wire.Table, key string) bool {
 	}
 	_, ok := sorts[key]
 	return ok
+}
+
+func oneOfSort(key string, allowed ...string) bool {
+	for _, item := range allowed {
+		if key == item {
+			return true
+		}
+	}
+	return false
 }

@@ -65,7 +65,7 @@ func ReadDeviceRecord(raw []byte) (DeviceRecord, error) {
 }
 
 func (s *installation) record() DeviceRecord {
-	settings := DefaultDeviceSettings()
+	settings := DefDeviceSettings()
 	if s.Settings != nil {
 		settings = *s.Settings
 	}

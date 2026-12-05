@@ -18,7 +18,11 @@ defineEmits<{ close: []; confirm: [] }>()
 </script>
 
 <template>
-  <MessageContent v-if="error" :code="error" @close="$emit('close')" />
+  <MessageContent v-if="error" :code="error" :busy="busy" @close="$emit('close')">
+    <template #actions>
+      <slot name="error-actions" />
+    </template>
+  </MessageContent>
   <template v-else>
     <slot />
     <div class="modal-actions">

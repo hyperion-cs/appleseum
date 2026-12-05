@@ -15,10 +15,10 @@ func TestPlatformMetadataIsLocalToItsRequestContext(t *testing.T) {
 	if agent := UserAgentFor(ctx); !strings.Contains(agent, "OS X 15.7; 24G222") || !strings.HasPrefix(agent, "com.apple.accountsd/113") {
 		t.Fatal(agent)
 	}
-	if UserAgentFor(context.Background()) != DefaultConfiguratorUserAgent || Accounts.UserAgent() != DefaultAccountsUserAgent {
+	if UserAgentFor(context.Background()) != DefConfiguratorUserAgent || Accounts.UserAgent() != DefAccountsUserAgent {
 		t.Fatal("global client identity changed")
 	}
-	if p.UserAgent(AuthKit) != DefaultAuthKitUserAgent {
+	if p.UserAgent(AuthKit) != DefAuthKitUserAgent {
 		t.Fatal("AuthKit protocol agent changed")
 	}
 	for _, invalid := range []Platform{{Model: "MacBookAir9,1\r\nX: 1"}, {Version: "15.7; injected"}, {Build: "24G222>"}} {

@@ -20,7 +20,7 @@ import { useSelectionSummary } from './useSelectionSummary.ts'
 
 const pollIntervalMs = 2_500
 const searchDelayMs = 300
-const defaultSkeletonDelayMs = 300
+const defSkeletonDelayMs = 300
 
 export function useDebugLog(errorCode: Ref<string>) {
   const alive = useAlive()
@@ -46,7 +46,7 @@ export function useDebugLog(errorCode: Ref<string>) {
     },
     () =>
       parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--skeleton-delay')) ||
-      defaultSkeletonDelayMs,
+      defSkeletonDelayMs,
     { immediate: false },
   )
   const { start: searchLater, stop: cancelSearch } = useTimeoutFn(firstPage, searchDelayMs, {
@@ -145,7 +145,7 @@ export function useDebugLog(errorCode: Ref<string>) {
 
   function toggleAll() {
     if (selecting.value) return
-    if (allSelected.value) clearSelection()
+    if (selected.value.size > 0) clearSelection()
     else void selectAll()
   }
 

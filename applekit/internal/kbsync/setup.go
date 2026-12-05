@@ -14,25 +14,55 @@ const (
 )
 
 func bodyInputs() ([144]byte, [12]byte) {
+	var message [144]byte
+	payload, nonce := assembleInputs(message[:0], bodyFraming.Header, bodyFraming.Tags[:], nil)
+	clear(payload[:])
+	return message, nonce
+}
+
+// Store provisioning uses the same encrypted packet as a download kbsync,
+// with one additional field and a 156-byte message. These constants match
+// the current native StoreAgent profile.
+func storeBodyInputs(transaction uint32) ([156]byte, [12]byte, [52]byte) {
+	tags := [...]uint32{
+		bodyFraming.Tags[0], bodyFraming.Tags[1], bodyFraming.Tags[2],
+		bodyFraming.Tags[3], 0xb4f8409a, bodyFraming.Tags[4],
+	}
+	header := bodyFraming.Header
+	header[0], header[1], header[2], header[23] = 6, 8, 1, 0x74
+	binary.BigEndian.PutUint32(header[16:20], transaction)
+	var message [156]byte
+	payload, nonce := assembleInputs(message[:0], header, tags[:], &transaction)
+	return message, nonce, payload
+}
+
+func assembleInputs(dst []byte, header [24]byte, tags []uint32, transaction *uint32) ([52]byte, [12]byte) {
 	var payload [52]byte
 	var suffix [16]byte
 	var nonce [12]byte
 	randomNonzero(payload[:])
 	randomNonzero(suffix[:])
 	randomNonzero(nonce[:])
+	defer clear(suffix[:])
 	binary.BigEndian.PutUint32(payload[:4], binary.BigEndian.Uint32(payload[:4])/2+1)
-	values := [...][]byte{{2}, payload[:], {1}, {1}, {0, 0, 0, 2}}
-	var message [144]byte
-	out := append(message[:0], bodyFraming.Header[:]...)
+
+	values := make([][]byte, 0, len(tags))
+	values = append(values, []byte{2}, payload[:], []byte{1}, []byte{1})
+	if transaction != nil {
+		values = append(values, []byte{0, 0, 0, 1})
+	}
+	values = append(values, []byte{0, 0, 0, 2})
+
+	out := append(dst, header[:]...)
 	out = append(out, 1)
 	out = appendScalar(out, uint32(len(values)))
 	for i, value := range values {
-		out = binary.BigEndian.AppendUint32(out, bodyFraming.Tags[i])
+		out = binary.BigEndian.AppendUint32(out, tags[i])
 		out = appendScalar(out, uint32(len(value)))
 		out = append(out, value...)
 	}
-	out = append(out, suffix[:]...)
-	return [144]byte(out), nonce
+	_ = append(out, suffix[:]...)
+	return payload, nonce
 }
 
 func randomNonzero(dst []byte) {

@@ -22,7 +22,7 @@ defineProps<{ icon?: string; busy?: boolean }>()
 }
 .menu-button-label {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: center;
   gap: var(--s2);
   min-width: 0;

@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	defaultPageLimit = 25
+	defPageLimit = 25
 )
 
 // The newest rows come first unless the list is asked for by name.
-var defaultSorts = map[wire.Table]string{wire.CatalogTable: "purchasedAt", wire.SharesTable: "createdAt"}
+var defSorts = map[wire.Table]string{wire.CatalogTable: "purchasedAt", wire.SharesTable: "createdAt"}
 
 func oneOf(value string, allowed ...string) bool { return slices.Contains(allowed, value) }
 
@@ -23,6 +23,9 @@ func oneOf(value string, allowed ...string) bool { return slices.Contains(allowe
 // It accepts only known parameters, each once; db checks the sort key itself.
 func listQuery(q url.Values, table wire.Table) (db.Query, error) {
 	for key, values := range q {
+		if key == "store" && table == wire.StoreTable && len(values) == 1 {
+			continue
+		}
 		if !oneOf(key, "limit", "cursor", "move", "sort", "direction", "q", "delisted", "mine") || len(values) != 1 {
 			return db.Query{}, fault.InvalidRequest
 		}
@@ -35,13 +38,13 @@ func listQuery(q url.Values, table wire.Table) (db.Query, error) {
 	}
 	query := db.Query{Sort: q.Get("sort"), Desc: direction == "desc", Search: q.Get("q"), Delisted: delisted == "true", Mine: mine != "false"}
 	if query.Sort == "" {
-		if sort, newestFirst := defaultSorts[table]; newestFirst {
+		if sort, newestFirst := defSorts[table]; newestFirst {
 			query.Sort, query.Desc = sort, direction != "asc"
 		} else {
 			query.Sort = "name"
 		}
 	}
 	var err error
-	query.Page, err = paging.ParsePage(q.Get("limit"), q.Get("cursor"), q.Get("move"), defaultPageLimit)
+	query.Page, err = paging.ParsePage(q.Get("limit"), q.Get("cursor"), q.Get("move"), defPageLimit)
 	return query, err
 }

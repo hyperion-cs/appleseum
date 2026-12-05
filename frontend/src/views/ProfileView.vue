@@ -1,45 +1,50 @@
 <script setup lang="ts">
+import { useTimeoutFn } from '@vueuse/core'
 import { computed, onMounted, ref } from 'vue'
-import { apiErrorCode } from '../api/errors.ts'
+import { apiErrorCode, sessionEnded } from '../api/errors.ts'
 import { api } from '../api/http.ts'
 import type { State, ProfileSummary } from '../api/types.ts'
-import { useAlive, useLatest } from '../composables/lifetime.ts'
+import { useLatest } from '../composables/lifetime.ts'
 import { useAction } from '../composables/useAction.ts'
 import { date, region } from '../i18n/format.ts'
-import { t, useErrorMessage } from '../i18n/index.ts'
-import ConfirmationContent from '../components/ConfirmationContent.vue'
+import { errorText, t, useErrorMessage } from '../i18n/index.ts'
 import Icon from '../components/Icon.vue'
-import MenuButton from '../components/MenuButton.vue'
 import MessageDialog from '../components/MessageDialog.vue'
-import Modal from '../components/Modal.vue'
+
+const drmPollIntervalMs = 1_500
+const maxQuietPollErrors = 3
 
 const props = defineProps<{ state: State; loggingOut: boolean }>()
 const emit = defineEmits<{ logout: [] }>()
-const alive = useAlive()
 const latest = useLatest()
 const profile = ref<ProfileSummary | null>(null)
 const loading = ref(false)
-const dialog = ref<'menu' | 'clearCache' | null>(null)
 const { code: errorCode } = useErrorMessage()
 const { busy, run } = useAction(errorCode)
+let quietPollErrors = 0
+
+const { start: startPollTimer, stop: stopPolling } = useTimeoutFn(
+  () => {
+    void load(true)
+  },
+  drmPollIntervalMs,
+  { immediate: false },
+)
+
+function schedulePoll() {
+  stopPolling()
+  if (profile.value?.drm.status !== 'pending') return
+  startPollTimer()
+}
+
 const fields = computed(() => {
   const { account } = props.state
   const signedInAt = account?.signedInAt
-  const apple = profile.value?.apple
-  const roles: Record<string, string> = {
-    organizer: t.value.profileFamilyOrganizer,
-    member: t.value.profileFamilyMember,
-    none: t.value.profileFamilyNone,
-  }
   return [
     { label: t.value.profileName, value: account?.name },
     { label: t.value.email, value: account?.email },
     { label: t.value.accountId, value: account?.id },
     { label: t.value.country, value: account?.country && region(account.country) },
-    { label: t.value.profileNickname, value: apple?.nickname },
-    { label: t.value.profileFamily, value: roles[apple?.familyRole ?? ''] },
-    { label: t.value.profileBalance, value: apple?.balance },
-    { label: t.value.profileSubscriptions, value: apple?.subscriptions?.toString() },
     {
       label: t.value.profileCatalog,
       value:
@@ -50,39 +55,75 @@ const fields = computed(() => {
   ].filter((field) => field.value)
 })
 
-async function load(refresh = false) {
-  if (loading.value || busy.value) return
+const drmText = computed(() => {
+  const drm = profile.value?.drm
+  if (!drm) return ''
+  switch (drm.status) {
+    case 'ready':
+      return t.value.profileDrmReady
+    case 'pending':
+      return t.value.profileDrmPending
+    case 'limit_reached':
+      return t.value.profileDrmLimit
+    case 'failed':
+      return t.value.profileDrmFailed
+    default:
+      return t.value.profileDrmAbsent
+  }
+})
+
+const drmHint = computed(() => {
+  const drm = profile.value?.drm
+  if (!drm) return ''
+  if (drm.status === 'limit_reached') return t.value.profileDrmLimitHint
+  if (drm.status === 'failed' && drm.error) return errorText(drm.error)
+  return ''
+})
+
+const drmCanRetry = computed(() => {
+  const status = profile.value?.drm.status
+  return Boolean(
+    status && (status === 'failed' || status === 'limit_reached' || status === 'absent'),
+  )
+})
+
+async function load(quiet = false) {
+  if ((loading.value || busy.value) && !quiet) return
   const current = latest.start()
-  loading.value = true
+  if (!quiet) loading.value = true
   try {
-    const value = await (refresh
-      ? api.post<ProfileSummary>('/profile/refresh')
-      : api.get<ProfileSummary>('/profile'))
+    const value = await api.get<ProfileSummary>('/profile')
     if (!current()) return
+    quietPollErrors = 0
     profile.value = value
-    errorCode.value = value.appleError
+    schedulePoll()
   } catch (e) {
-    if (current()) errorCode.value = apiErrorCode(e)
+    if (!current()) return
+    const code = apiErrorCode(e)
+    const authFailure = sessionEnded(code) || code === 'session_key_required'
+    if (!quiet) {
+      errorCode.value = code
+    } else if (!authFailure && ++quietPollErrors < maxQuietPollErrors) {
+      schedulePoll()
+    } else {
+      errorCode.value = code
+    }
   } finally {
-    if (current()) loading.value = false
+    if (current() && !quiet) loading.value = false
   }
 }
 
-function clearCache() {
-  if (loading.value) return
+function retryDrm() {
+  if (loading.value || busy.value) return
+  stopPolling()
+  const current = latest.start()
   return run(async () => {
-    await api.delete('/profile')
+    await api.post('/drm-keys/retry')
     const value = await api.get<ProfileSummary>('/profile')
-    if (!alive()) return
+    if (!current()) return
     profile.value = value
-    dialog.value = null
+    schedulePoll()
   })
-}
-
-function closeDialog() {
-  if (busy.value) return
-  dialog.value = null
-  errorCode.value = ''
 }
 
 onMounted(() => load())
@@ -92,72 +133,82 @@ onMounted(() => load())
   <section class="profile-section" :aria-label="t.profile">
     <div class="panel">
       <p v-if="loading && !profile" class="muted" role="status">{{ t.profileLoading }}</p>
-      <p v-if="profile && !profile.apple && !loading" class="muted">{{ t.profileEmpty }}</p>
       <dl class="profile-details">
         <div v-for="field in fields" :key="field.label" class="profile-field">
           <dt>{{ field.label }}</dt>
           <dd>{{ field.value }}</dd>
         </div>
+        <div v-if="profile?.passwordSaved != null" class="profile-field">
+          <dt>{{ t.profileAutoRelogin }}</dt>
+          <dd>
+            <div class="profile-drm-row">
+              <Icon
+                v-if="profile.passwordSaved"
+                name="checkCircle"
+                :size="18"
+                class="profile-drm-ready"
+              />
+              <span>
+                {{ profile.passwordSaved ? t.profileAutoReloginOn : t.profileAutoReloginOff }}
+              </span>
+            </div>
+          </dd>
+        </div>
+        <div v-if="profile" class="profile-field profile-drm-field">
+          <dt>{{ t.profileDrmKey }}</dt>
+          <dd>
+            <div class="profile-drm-row">
+              <span v-if="profile.drm.status === 'pending'" class="spinner"></span>
+              <Icon
+                v-else-if="profile.drm.status === 'ready'"
+                name="checkCircle"
+                :size="18"
+                class="profile-drm-ready"
+              />
+              <span>{{ drmText }}</span>
+              <button
+                v-if="drmCanRetry"
+                type="button"
+                class="profile-drm-retry"
+                :disabled="busy || loading"
+                @click="retryDrm"
+              >
+                <Icon name="refresh" :size="16" />
+                {{ t.profileDrmRetry }}
+              </button>
+            </div>
+            <div v-if="drmHint" class="muted profile-drm-hint">{{ drmHint }}</div>
+          </dd>
+        </div>
       </dl>
       <div class="profile-actions">
-        <button
-          :class="{ pending: loading }"
-          :disabled="loading || busy"
-          :aria-busy="loading"
-          @click="load(true)"
-        >
-          <Icon name="refresh" :size="18" />
-          {{ t.refresh }}
-        </button>
         <button class="danger" :disabled="loggingOut || busy" @click="emit('logout')">
           <Icon name="logout" :size="18" />
           {{ t.logout }}
-        </button>
-        <button
-          class="icon-button"
-          :disabled="loading || busy"
-          :aria-label="t.more"
-          :title="t.more"
-          @click="dialog = 'menu'"
-        >
-          <Icon name="more" />
         </button>
       </div>
     </div>
   </section>
 
-  <MessageDialog v-if="errorCode && !dialog" :code="errorCode" @close="errorCode = ''" />
-  <Modal
-    v-if="dialog"
-    :dismissible="!busy"
-    :title="dialog === 'menu' ? t.more : errorCode ? t.actionFailed : t.clearProfileCache"
-    @close="closeDialog"
-  >
-    <div v-if="dialog === 'menu'" class="menu-actions">
-      <MenuButton
-        icon="trash"
-        :disabled="busy || loading || (!profile?.apple && !profile?.appleError)"
-        @click="((errorCode = ''), (dialog = 'clearCache'))"
-      >
-        {{ t.clearProfileCache }}
-      </MenuButton>
-    </div>
-    <ConfirmationContent
-      v-else
-      :action="t.clearData"
-      :busy="busy"
-      :error="errorCode"
-      @close="closeDialog"
-      @confirm="clearCache"
-    >
-      <p>{{ t.clearProfileCacheConfirm }}</p>
-    </ConfirmationContent>
-  </Modal>
+  <MessageDialog v-if="errorCode" :code="errorCode" @close="errorCode = ''" />
 </template>
 
 <style>
 .profile-section .panel {
   padding: var(--s4);
+}
+.profile-drm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.profile-drm-ready {
+  color: var(--success);
+}
+.profile-drm-hint {
+  font-size: var(--xs);
+  margin-top: var(--s1);
 }
 .profile-actions {
   display: flex;

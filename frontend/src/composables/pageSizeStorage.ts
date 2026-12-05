@@ -1,10 +1,26 @@
 import { maxPageSize, productName } from '../api/types.ts'
-import { defaultPageSize, defaultVersionPageSize } from '../api/pagination.ts'
+import { defPageSize, defVersionPageSize } from '../api/pagination.ts'
 import { browserStorage } from '../platform/browser.ts'
 
 const legacyVersionPageSize = 10
 
-export type PageSizeResource = 'catalog' | 'library' | 'debug' | 'versions' | 'shares'
+export type PageSizeResource =
+  | 'catalog'
+  | 'store'
+  | 'library'
+  | 'debug'
+  | 'versions'
+  | 'storeDownloadVersions'
+  | 'storeDetailsVersions'
+  | 'shares'
+  | 'drmKeys'
+  | 'storeApps'
+  | 'storeTags'
+  | 'storeAppVersions'
+  | 'storePickApps'
+  | 'storePickTags'
+  | 'storeAddBatch'
+  | 'storeAddLibrary'
 
 // The current key first, then the names this preference had before.
 function storageKeys(resource: PageSizeResource) {
@@ -14,8 +30,20 @@ function storageKeys(resource: PageSizeResource) {
     : [key, 'illbeback.pageSize.' + resource]
 }
 
-function defaultSize(resource: PageSizeResource) {
-  return resource === 'versions' ? defaultVersionPageSize : defaultPageSize
+function defSize(resource: PageSizeResource) {
+  switch (resource) {
+    case 'versions':
+    case 'storeDownloadVersions':
+    case 'storeDetailsVersions':
+    case 'storeAppVersions':
+    case 'storePickApps':
+    case 'storePickTags':
+    case 'storeAddBatch':
+    case 'storeAddLibrary':
+      return defVersionPageSize
+    default:
+      return defPageSize
+  }
 }
 
 // A blocked storage only loses persistence: the open table keeps its size in memory.
@@ -26,7 +54,7 @@ function savedPageSize(resource: PageSizeResource): number | undefined {
     if (!Number.isInteger(value) || value < 1 || value > maxPageSize) return undefined
     // The old default of the version list was never a choice.
     return resource === 'versions' && current === null && value === legacyVersionPageSize
-      ? defaultVersionPageSize
+      ? defVersionPageSize
       : value
   } catch {
     return undefined
@@ -38,7 +66,7 @@ export function hasPageSize(resource: PageSizeResource) {
 }
 
 export function readPageSize(resource: PageSizeResource) {
-  return savedPageSize(resource) ?? defaultSize(resource)
+  return savedPageSize(resource) ?? defSize(resource)
 }
 
 export function writePageSize(resource: PageSizeResource, value: number) {

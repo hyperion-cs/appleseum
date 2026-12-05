@@ -1,6 +1,8 @@
 package session
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -126,6 +129,8 @@ func (w *Workspace) download() bool {
 	defer lib.RemoveTemporary(partial)
 	defer lib.RemoveTemporary(partial + ".tmp")
 	finish := func(status wire.DownloadStatus, code fault.Code) bool {
+		lib.RemoveTemporary(partial)
+		lib.RemoveTemporary(partial + ".tmp")
 		err := s.FinishDownload(context.WithoutCancel(ctx), job.Id, status, code)
 		lib.StorageFailure(err)
 		w.r.cfg.Report("download_complete", err)
@@ -140,9 +145,10 @@ func (w *Workspace) download() bool {
 		return finish(wire.Canceled, "")
 	}
 	var transfer applekit.Download
+	var info applekit.DownloadInfo
 	err = w.call(ctx, func(session account.Session) error {
 		var e error
-		transfer, e = session.PrepareDownload(ctx, job.AppId, job.VersionId)
+		transfer, info, e = session.PrepareDownload(ctx, job.AppId, job.VersionId)
 		return e
 	})
 	var code fault.Code
@@ -157,6 +163,24 @@ func (w *Workspace) download() bool {
 		}
 	}
 	w.apple.Unlock()
+	resolvedVersionId := cmp.Or(info.VersionId, job.VersionId)
+	if err == nil {
+		alreadySaved, dupErr := s.ClaimResolvedVersion(ctx, scope, job.Id, job.AppId, resolvedVersionId, info.Version, info.Build)
+		if dupErr != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return finish(wire.Failed, fault.DownloadTimeout)
+			}
+			if ctx.Err() != nil {
+				return finish(wire.Canceled, "")
+			}
+			lib.StorageFailure(dupErr)
+			w.r.cfg.Report("download_queue", dupErr)
+			return finish(wire.Failed, fault.Of(dupErr))
+		}
+		if alreadySaved {
+			return finish(wire.Canceled, "")
+		}
+	}
 	capacityWait := false
 	if err == nil {
 		var unreserve func()
@@ -174,7 +198,8 @@ func (w *Workspace) download() bool {
 				capacityWait = fault.Is(e, fault.StorageFull)
 				return e
 			},
-			CheckSpace: lib.CheckStorage,
+			CheckSpace:   lib.CheckStorage,
+			PrepareSinfs: w.prepareDownloadSinfs(identity.Owner),
 		})
 		if err != nil {
 			code = downloadFailure(err)
@@ -223,7 +248,8 @@ func (w *Workspace) download() bool {
 	if ctx.Err() != nil {
 		return finish(wire.Canceled, "")
 	}
-	switch err = s.PublishDownload(context.WithoutCancel(ctx), job.Id, partial, metadata, size); {
+	finalVersionId := cmp.Or(metadata.VersionId, resolvedVersionId)
+	switch err = s.PublishDownload(context.WithoutCancel(ctx), scope, job.Id, partial, metadata, size, finalVersionId); {
 	case err == nil:
 		return true
 	case fault.Is(err, fault.Canceled):
@@ -232,6 +258,75 @@ func (w *Workspace) download() bool {
 	lib.StorageFailure(err)
 	w.r.cfg.Report("download_publish", err)
 	return finish(wire.Failed, fault.Of(err))
+}
+
+func (w *Workspace) prepareDownloadSinfs(owner string) func(context.Context, string, []applekit.SinfEntry) ([]byte, error) {
+	return func(ctx context.Context, srcZipPath string, sinfs []applekit.SinfEntry) ([]byte, error) {
+		if len(sinfs) == 0 || w.WaitDrm(ctx) != nil {
+			return nil, nil
+		}
+		rec, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
+		if err != nil {
+			if !fault.Is(err, fault.NotFound) {
+				w.r.cfg.Report("download_sinf_lookup", err)
+			}
+			return nil, nil
+		}
+		if rec.Status != wire.DrmReady || len(rec.Secrets) == 0 {
+			return nil, nil
+		}
+		sessionKey := w.sessionKey()
+		defer clear(sessionKey)
+		if len(sessionKey) != account.KeySize {
+			return nil, nil
+		}
+		secret, err := account.OpenDrmKey(sessionKey, w.Id, owner, rec.Secrets)
+		if err != nil {
+			if !errors.Is(err, account.ErrKey) {
+				w.r.cfg.Report("download_sinf_open", err)
+			}
+			return nil, nil
+		}
+		defer secret.Clear()
+
+		fpKeys, clearKeys := fairPlayKeys(secret.Keys)
+		defer clearKeys()
+
+		recipes := make([]ipa.PortableSinfRecipe, 0, len(sinfs))
+		defer func() {
+			for i := range recipes {
+				clear(recipes[i].InnerKey)
+				clear(recipes[i].InnerIviv)
+				clear(recipes[i].Righ)
+			}
+		}()
+		for _, entry := range sinfs {
+			recipe, ok, extractErr := applekit.ExtractSinfRecipeFromKeys(entry.Raw, secret.User, fpKeys)
+			if extractErr != nil || !ok {
+				rawlog.Log("download sinf extract skipped matched=%t error=%s", ok, rawlog.Error(extractErr))
+				return nil, nil
+			}
+			verifyStatus, verifyErr := ipa.VerifyFairPlayKey(srcZipPath, entry.Path, recipe.InnerKey)
+			if verifyErr != nil || verifyStatus == ipa.FairPlayVerifyMismatch || verifyStatus == ipa.FairPlayVerifyUnavailable {
+				rawlog.Log("download sinf verify skipped status=%s error=%s", verifyStatus, rawlog.Error(verifyErr))
+				recipe.Clear()
+				return nil, nil
+			}
+			recipes = append(recipes, ipa.PortableSinfRecipe{
+				SinfPath:  entry.Path,
+				InnerKey:  bytes.Clone(recipe.InnerKey[:]),
+				InnerIviv: bytes.Clone(recipe.InnerIviv[:]),
+				Righ:      bytes.Clone(recipe.Righ),
+			})
+			recipe.Clear()
+		}
+		encoded, err := ipa.EncodePortableManifest(recipes)
+		if err != nil {
+			rawlog.Log("download sinf encode skipped error=%s", rawlog.Error(err))
+			return nil, nil
+		}
+		return encoded, nil
+	}
 }
 
 func downloadFailure(err error) fault.Code {

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	DefaultPageLimit = 10
+	DefPageLimit = 10
 )
 
 const (
@@ -117,6 +117,6 @@ func ParseQuery(query url.Values) (Filter, paging.Page, error) {
 	if err != nil {
 		return Filter{}, paging.Page{}, err
 	}
-	page, err := paging.ParsePage(query.Get("limit"), query.Get("cursor"), query.Get("move"), DefaultPageLimit)
+	page, err := paging.ParsePage(query.Get("limit"), query.Get("cursor"), query.Get("move"), DefPageLimit)
 	return filter, page, err
 }

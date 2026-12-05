@@ -5,18 +5,47 @@ main() {
   set -eu
 
   repo=hyperion-cs/appleseum
+  releases_url=https://github.com/$repo/releases
+  release_type=${APPLESEUM_RELEASE_TYPE:-prod}
   fail() { printf '%s\n' "$*" >&2; exit 1; }
   download() {
-    if command -v curl >/dev/null 2>&1; then
-      curl -fsSL --retry 3 -o "$2" "$1"
-    elif command -v wget >/dev/null 2>&1; then
-      wget -q -O "$2" "$1"
-    else
-      fail 'curl or wget is required'
-    fi
+    case "$downloader" in
+      curl) curl -fsSL --retry 3 -o "$2" "$1" ;;
+      wget) wget -q -O "$2" "$1" ;;
+    esac
   }
   sha256() {
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi
+  }
+
+  case "$release_type" in
+    prod|dev) ;;
+    *) fail 'APPLESEUM_RELEASE_TYPE must be prod or dev' ;;
+  esac
+
+  find_dev_tag() {
+    command -v jq >/dev/null 2>&1 || fail 'Installing a dev release requires jq'
+    page=1
+    while :; do
+      download "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" "$tmp_dir/page.json" ||
+        fail 'Could not list dev releases'
+      count=$(jq -e 'arrays | length' "$tmp_dir/page.json") || fail 'Invalid GitHub release list'
+      { cat "$tmp_dir/page.json" && printf '\n'; } >> "$tmp_dir/releases.json" ||
+        fail 'Could not save the GitHub release list'
+      [ "$count" -eq 100 ] || break
+      page=$((page + 1))
+    done
+
+    jq -rs --arg target "$target" '
+      def has_asset($name): any(.assets[]?; .name == $name and .state == "uploaded");
+      [ .[][]
+        | select(.draft == false and .prerelease == true and .published_at != null)
+        | select(.tag_name | test("^appleseum-dev-v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"))
+        | ((.tag_name | sub("^appleseum-dev-"; "appleseum-")) + "-\($target).tar.gz") as $archive
+        | select(has_asset("SHA256SUMS") and has_asset($archive))
+      ]
+      | max_by([.published_at, .id]) | .tag_name // empty
+    ' "$tmp_dir/releases.json"
   }
 
   kernel=$(uname -s)
@@ -50,36 +79,54 @@ main() {
   # Installation only replaces the executable. The server migrates its data on startup.
   if [ -f "$dest" ]; then updating=true; else updating=false; fi
 
+  if command -v curl >/dev/null 2>&1; then
+    downloader=curl
+  elif command -v wget >/dev/null 2>&1; then
+    downloader=wget
+    printf 'curl not found; continuing with wget...\n'
+  else
+    fail 'curl or wget is required'
+  fi
+
   tmp_dir=$(mktemp -d)
   staged=
   trap 'rm -rf -- "$tmp_dir" ${staged:+"$staged"}' 0
   trap 'exit 1' HUP INT TERM
 
-  if [ -n "${APPLESEUM_VERSION:-}" ]; then
-    release=https://github.com/$repo/releases/download/appleseum-v${APPLESEUM_VERSION#v}
-  else
-    release=https://github.com/$repo/releases/latest/download
+  release=$releases_url/latest/download
+  release_archive=
+  if [ "$release_type" = dev ]; then
+    tag=$(find_dev_tag) || exit 1
+    [ -n "$tag" ] || fail "No dev release has an archive for $target"
+    release=$releases_url/download/$tag
+    release_archive=appleseum-${tag#appleseum-dev-}-$target.tar.gz
   fi
-  # The checksum manifest also names the archive, so "latest" needs no API request.
   download "$release/SHA256SUMS" "$tmp_dir/SHA256SUMS" || fail 'Could not download release checksums'
   archive=
   while read -r sum name; do
-    case "$name" in appleseum-v*-"$target".tar.gz) archive=$name expected=$sum ;; esac
+    case "$name" in
+      appleseum-v*-"$target".tar.gz)
+        [ -z "$release_archive" ] || [ "$name" = "$release_archive" ] || continue
+        archive=$name expected=$sum
+        break
+        ;;
+    esac
   done <"$tmp_dir/SHA256SUMS"
   case "$archive" in
     '') fail "The release has no archive for $target" ;;
     *[!0-9A-Za-z.-]*) fail "Unexpected archive name: $archive" ;;
   esac
 
+  if [ "$release_type" = prod ]; then tag=${archive%-"$target".tar.gz}; fi
   if [ "$updating" = true ]; then action=Updating; else action=Installing; fi
-  printf '%s %s (%s)\n' "$action" "${archive%-"$target".tar.gz}" "$target"
-  download "$release/$archive" "$tmp_dir/archive.tar.gz" || fail "Could not download $archive"
-  actual=$(sha256 "$tmp_dir/archive.tar.gz") || fail 'sha256sum or shasum is required'
+  printf '%s %s (%s)\n' "$action" "$tag" "$target"
+  download "$releases_url/download/$tag/$archive" "$tmp_dir/$archive" || fail "Could not download $archive"
+  actual=$(sha256 "$tmp_dir/$archive") || fail 'sha256sum or shasum is required'
   [ "${actual%% *}" = "$expected" ] || fail 'Checksum mismatch; the existing installation was not changed'
 
   mkdir -p "$bin_dir"
   staged=$(mktemp "$bin_dir/.appleseum.XXXXXX")
-  tar -xzOf "$tmp_dir/archive.tar.gz" appleseum >"$staged" && [ -s "$staged" ] ||
+  tar -xzOf "$tmp_dir/$archive" appleseum >"$staged" && [ -s "$staged" ] ||
     fail "Could not extract appleseum from $archive; the existing installation was not changed"
   chmod 755 "$staged"
   mv -f -- "$staged" "$dest"

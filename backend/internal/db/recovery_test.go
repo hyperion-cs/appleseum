@@ -1,10 +1,13 @@
 package db
 
 import (
+	"archive/zip"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/wire"
@@ -32,7 +35,7 @@ func TestDeletionFailurePreservesLibraryAndRestoresStagedFiles(t *testing.T) {
 	if err := os.Mkdir(s.PackagePath(second), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeletePackages(context.Background(), []string{first, second}); !fault.Is(err, fault.StorageFailed) {
+	if err := s.DeletePackages(context.Background(), Scope{}, []string{first, second}, false); !fault.Is(err, fault.StorageFailed) {
 		t.Fatal("deletion failure was hidden", err)
 	}
 	for _, id := range []string{first, second} {
@@ -83,5 +86,187 @@ func TestStartupRecoversFilesAndKeepsWaitingQueue(t *testing.T) {
 	var queued, failed int
 	if err := s.conn.QueryRow("SELECT sum(status='queued'),sum(status='failed' AND error='interrupted') FROM downloads").Scan(&queued, &failed); err != nil || queued != 1 || failed != 1 {
 		t.Fatal("wrong restart states", queued, failed, err)
+	}
+}
+
+func writeTestIpa(t *testing.T, path, versionId string, releaseTime time.Time) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	zw := zip.NewWriter(f)
+	writeEntry := func(name, content string, modified time.Time) {
+		hdr := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		if !modified.IsZero() {
+			hdr.Modified = modified
+		}
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeEntry("Payload/Test.app/Info.plist", `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>CFBundleIdentifier</key><string>test.backfill</string>
+	<key>CFBundleVersion</key><string>10</string>
+	<key>CFBundleShortVersionString</key><string>1.0.0</string>
+	<key>CFBundleExecutable</key><string>Test</string>
+</dict></plist>`, time.Time{})
+	writeEntry("Payload/Test.app/_CodeSignature/CodeResources", "<plist/>", releaseTime)
+	writeEntry("iTunesMetadata.plist", `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>softwareVersionExternalIdentifier</key><integer>`+versionId+`</integer>
+</dict></plist>`, time.Time{})
+
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrationV2ToV3BackfillsReleasedAtAndVersionId(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	rawDb, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db")+connectionPragmas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"migrations/001.sql"} {
+		script, err := migrations.ReadFile(name)
+		if err != nil {
+			rawDb.Close()
+			t.Fatal(err)
+		}
+		if _, err := rawDb.Exec(string(script)); err != nil {
+			rawDb.Close()
+			t.Fatal(name, err)
+		}
+	}
+
+	idWithFile, idDownloadOnly := NewId(), NewId()
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{"INSERT INTO accounts(id) VALUES('owner')", nil},
+		{"INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')", nil},
+		{"INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,size) VALUES(?,'owner',1,'WithFile','2024-06-01T00:00:00Z','test.backfill','10','1.0.0',100)", []any{idWithFile}},
+		{"INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,size) VALUES(?,'owner',2,'DownloadOnly','2024-06-01T00:00:00Z','test.missing','1','1.0',100)", []any{idDownloadOnly}},
+		{"INSERT INTO downloads(package_id,session_id,version_id,status) VALUES(?,'local','777','done')", []any{idDownloadOnly}},
+	} {
+		if _, err := rawDb.Exec(stmt.sql, stmt.args...); err != nil {
+			rawDb.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := rawDb.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	writeTestIpa(t, filepath.Join(dir, "packages", idWithFile+".ipa"), "865432100", time.Date(2_024, 5, 10, 12, 34, 56, 0, time.UTC))
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotVersionId, gotReleasedAt string
+	if err := s.conn.QueryRow("SELECT version_id,released_at FROM packages WHERE id=?", idWithFile).Scan(&gotVersionId, &gotReleasedAt); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if gotVersionId != "865432100" || gotReleasedAt != "2024-05-10T12:34:56Z" {
+		s.Close()
+		t.Fatalf("unexpected backfilled metadata for IPA package: version_id=%q released_at=%q", gotVersionId, gotReleasedAt)
+	}
+
+	if err := s.conn.QueryRow("SELECT version_id,released_at FROM packages WHERE id=?", idDownloadOnly).Scan(&gotVersionId, &gotReleasedAt); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if gotVersionId != "777" || gotReleasedAt != "" {
+		s.Close()
+		t.Fatalf("unexpected backfilled metadata for missing-IPA package: version_id=%q released_at=%q", gotVersionId, gotReleasedAt)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal("reopen migrated db:", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrationV1ToV2CreatesAppPlatforms(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	rawDb, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db")+connectionPragmas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := migrations.ReadFile("migrations/001.sql")
+	if err != nil {
+		rawDb.Close()
+		t.Fatal(err)
+	}
+	if _, err := rawDb.Exec(string(script)); err != nil {
+		rawDb.Close()
+		t.Fatal("migrations/001.sql", err)
+	}
+	if err := rawDb.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var version int
+	if err := s.conn.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("expected schema version %d, got %d (%v)", schemaVersion, version, err)
+	}
+
+	ctx := context.Background()
+	if err := s.SaveAppPlatforms(ctx, "owner-a", map[int64]bool{6_504_287_215: true, 1_037_126_344: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAppPlatforms(ctx, "owner-a", map[int64]bool{1_037_126_344: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAppPlatforms(ctx, "owner-b", map[int64]bool{1_037_126_344: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	gotA, err := s.AppPlatforms(ctx, "owner-a")
+	if err != nil || len(gotA) != 2 || !gotA[6_504_287_215] || !gotA[1_037_126_344] {
+		t.Fatalf("unexpected platforms for owner-a: %+v (%v)", gotA, err)
+	}
+	if _, err := s.ClearCatalog(ctx, "owner-a"); err != nil {
+		t.Fatal(err)
+	}
+	gotA, err = s.AppPlatforms(ctx, "owner-a")
+	if err != nil || len(gotA) != 0 {
+		t.Fatalf("ClearCatalog did not clear app_platforms for owner-a: %+v (%v)", gotA, err)
+	}
+	gotB, err := s.AppPlatforms(ctx, "owner-b")
+	if err != nil || len(gotB) != 1 || gotB[1_037_126_344] {
+		t.Fatalf("ClearCatalog touched owner-b platforms: %+v (%v)", gotB, err)
 	}
 }

@@ -40,7 +40,7 @@ func TestPlatformCatalogAndCompatibility(t *testing.T) {
 		{"MacBookPro18,1\r\nInjected: true", "26.5", false},
 		{"MacBookPro18,1", "99.9", false},
 	} {
-		d := DefaultDeviceSettings()
+		d := DefDeviceSettings()
 		d.Model, d.OsVersion = tc.model, tc.version
 		if (d.validate() == nil) != tc.valid {
 			t.Fatal("wrong compatibility decision", tc)

@@ -99,6 +99,9 @@ func (d *Db) ClearCatalog(ctx context.Context, owner string) ([]string, error) {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM catalog WHERE account_id=?", owner); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM app_platforms WHERE account_id=?", owner); err != nil {
+			return err
+		}
 		removed, err := collect(ctx, tx, value[string], `DELETE FROM app_assets AS a WHERE account_id=?
  AND NOT EXISTS(SELECT 1 FROM ready_packages f WHERE f.account_id=a.account_id AND f.app_id=a.app_id)
  AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_id=a.account_id AND j.app_id=a.app_id)
@@ -120,13 +123,50 @@ func (d *Db) ClearCatalog(ctx context.Context, owner string) ([]string, error) {
 	return unused, err
 }
 
-// CatalogSelection resolves a selection to app ids, newest first. With
-// downloadable set it keeps only apps that are neither saved nor queued.
-func (d *Db) CatalogSelection(ctx context.Context, scope Scope, input wire.Selection, downloadable bool) ([]int64, error) {
-	where, args := "WHERE account_id=?", []any{scope.Owner}
-	if downloadable {
-		where += " AND " + scope.catalogDownloadable()
+// AppPlatforms returns cached iOS/non-iOS classifications for MacApp purchase entries.
+func (d *Db) AppPlatforms(ctx context.Context, owner string) (map[int64]bool, error) {
+	type row struct {
+		appId int64
+		isIos bool
 	}
+	rows, err := collect(ctx, d.conn, func(s scanner) (row, error) {
+		var r row
+		return r, s.Scan(&r.appId, &r.isIos)
+	}, "SELECT app_id,is_ios FROM app_platforms WHERE account_id=?", owner)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]bool, len(rows))
+	for _, r := range rows {
+		out[r.appId] = r.isIos
+	}
+	return out, nil
+}
+
+// SaveAppPlatforms caches resolved iOS/non-iOS classifications for an account.
+func (d *Db) SaveAppPlatforms(ctx context.Context, owner string, platforms map[int64]bool) error {
+	if len(platforms) == 0 {
+		return nil
+	}
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, "INSERT INTO app_platforms(account_id,app_id,is_ios) VALUES(?,?,?) ON CONFLICT(account_id,app_id) DO UPDATE SET is_ios=excluded.is_ios")
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for appId, isIos := range platforms {
+			if _, err := stmt.ExecContext(ctx, owner, appId, isIos); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// CatalogSelection resolves a selection to app ids, newest first.
+// Already-downloaded apps remain selectable so users can download other versions.
+func (d *Db) CatalogSelection(ctx context.Context, scope Scope, input wire.Selection) ([]int64, error) {
+	where, args := "WHERE account_id=?", []any{scope.Owner}
 	if f := input.Filter; f != nil {
 		where, args = searchFilter(catalogSearch, where, args, f.Query)
 		if f.Delisted {

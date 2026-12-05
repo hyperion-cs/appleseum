@@ -10,7 +10,9 @@ import (
 )
 
 const (
-	duplicateShareSql = `SELECT 1 FROM share_packages candidate WHERE candidate.package_id=?
+	duplicateShareSql = `SELECT 1 FROM share_packages candidate
+ JOIN shares s ON s.id=candidate.share_id
+ WHERE candidate.package_id=? AND s.target_dsid=?
  AND (SELECT count(*) FROM share_packages WHERE share_id=candidate.share_id)=?
  AND NOT EXISTS(SELECT 1 FROM share_packages sp WHERE sp.share_id=candidate.share_id
  AND sp.package_id NOT IN (SELECT value FROM json_each(?)))`
@@ -31,22 +33,22 @@ func (s Scope) shareSorts() map[string]sortKey {
 
 func scanShare(row scanner) (wire.Share, error) {
 	var item wire.Share
-	return item, row.Scan(&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.CreatedAt)
+	return item, row.Scan(&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.TargetAccount, &item.CreatedAt)
 }
 
 func (d *Db) Shares(ctx context.Context, scope Scope, q Query) (wire.SharePage, error) {
 	where, filter := scope.shareFilter(q.Search)
 	return readPage(ctx, d.conn, list{
-		columns: "id,name,icon,count,owner_name,created_at",
+		columns: "id,name,icon,count,owner_name,target_account,created_at",
 		source:  "share_list", where: where, filter: filter, sorts: scope.shareSorts(),
 	}, q, func(item *wire.Share) ([]any, *string) {
-		return []any{&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.CreatedAt}, &item.Cursor
+		return []any{&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.TargetAccount, &item.CreatedAt}, &item.Cursor
 	})
 }
 
 func (d *Db) Share(ctx context.Context, scope Scope, id string) (wire.Share, error) {
 	where, args := scope.shareFilter("")
-	item, err := scanShare(d.conn.QueryRowContext(ctx, "SELECT id,name,icon,count,owner_name,created_at FROM share_list "+where+" AND id=?", append(args, id)...))
+	item, err := scanShare(d.conn.QueryRowContext(ctx, "SELECT id,name,icon,count,owner_name,target_account,created_at FROM share_list "+where+" AND id=?", append(args, id)...))
 	return item, found(err)
 }
 
@@ -66,14 +68,16 @@ func (d *Db) ShareCount(ctx context.Context, scope Scope) (int64, error) {
 
 type NewShare struct {
 	Id, SessionId, Owner, Name string
+	TargetDsid, TargetAccount  string
 	Packages                   []string
 	Limit                      int64
+	Sinfs                      map[string]map[string][]byte
 }
 
 // CreateShare checks the duplicate and the owner's limit in the same transaction as the insert.
 func (d *Db) CreateShare(ctx context.Context, share NewShare) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		duplicate, err := exists(ctx, tx, duplicateShareSql, share.Packages[0], len(share.Packages), jsonArray[string](share.Packages))
+		duplicate, err := exists(ctx, tx, duplicateShareSql, share.Packages[0], share.TargetDsid, len(share.Packages), jsonArray[string](share.Packages))
 		if err != nil {
 			return err
 		}
@@ -87,21 +91,32 @@ func (d *Db) CreateShare(ctx context.Context, share NewShare) error {
 		if count >= share.Limit {
 			return fault.SharingLimit
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO shares(id,created_at,creator_session_id,owner_id,owner_name) VALUES(?,?,?,?,?)", share.Id, now(), share.SessionId, share.Owner, share.Name); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO shares(id,created_at,creator_session_id,owner_id,owner_name,target_dsid,target_account) VALUES(?,?,?,?,?,?,?)", share.Id, now(), share.SessionId, share.Owner, share.Name, share.TargetDsid, share.TargetAccount); err != nil {
 			return err
 		}
 		n, err := changed(ctx, tx, "INSERT INTO share_packages(share_id,package_id) SELECT ?,id FROM ready_packages WHERE id IN (SELECT value FROM json_each(?))", share.Id, jsonArray[string](share.Packages))
-		if err == nil && n != int64(len(share.Packages)) {
+		if err != nil {
+			return err
+		}
+		if n != int64(len(share.Packages)) {
 			return fault.MissingPackage
 		}
-		return err
+		for pkgId, byPath := range share.Sinfs {
+			if len(byPath) == 0 {
+				continue
+			}
+			if err = saveShareSinfsTx(ctx, tx, share.Id, pkgId, byPath); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
 // ClearShares ends every share. It also drops package rows whose share is
 // already gone, which a connection without foreign keys could once leave.
 func (d *Db) ClearShares(ctx context.Context) error {
-	_, err := d.conn.ExecContext(ctx, "DELETE FROM share_packages; DELETE FROM shares")
+	_, err := d.conn.ExecContext(ctx, "DELETE FROM share_package_sinfs; DELETE FROM share_packages; DELETE FROM shares")
 	return err
 }
 

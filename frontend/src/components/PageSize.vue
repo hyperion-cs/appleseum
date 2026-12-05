@@ -66,4 +66,14 @@ const emit = defineEmits<{ 'update:modelValue': [value: number]; automatic: [] }
   padding: var(--s1);
   outline: none;
 }
+@media (max-width: 600px) {
+  .page-size {
+    gap: var(--s1);
+  }
+  .page-size-button {
+    min-width: 56px;
+    padding: var(--s2);
+    gap: var(--s1);
+  }
+}
 </style>

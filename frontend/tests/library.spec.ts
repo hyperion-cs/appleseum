@@ -23,6 +23,8 @@ test('library updates download progress and cancels the transfer', async ({ page
                 speed: 2_000_000,
                 version: '',
                 minimumOs: '',
+                releasedAt: '',
+                versionCount: 1,
                 size: 10_000_000,
                 error: '',
                 createdAt: '2026-10-25T10:00:00Z',
@@ -127,6 +129,8 @@ test('sharing waits for selected unfinished apps, including other pages', async 
         ids,
         readyIds: ids.filter((id) => id === readyId || finished),
         manageIds: ids,
+        retryIds: [],
+        multiVersionIds: [],
       } satisfies LibrarySelectionResult,
     })
   })
@@ -137,10 +141,11 @@ test('sharing waits for selected unfinished apps, including other pages', async 
   await expect(share).toBeEnabled()
   await page.getByRole('button', { name: 'Ещё', exact: true }).click()
   await page.getByRole('button', { name: 'Отметить все', exact: true }).click()
-  await expect(share).toContainText('(2)')
-  await expect(share).toBeDisabled()
+  await expect(share).toContainText('(1 шт.)')
+  await expect(share).toBeEnabled()
   await expect(page.getByRole('table').locator('tbody').getByRole('checkbox')).toHaveCount(1)
   finished = true
+  await expect(share).toContainText('(2 шт.)')
   await expect(share).toBeEnabled()
   expect(selectionChecks).toContainEqual([queuedId])
 })
@@ -159,6 +164,8 @@ test('share becomes available when the selected transfer finishes', async ({ pag
             status: ready ? 'done' : 'downloading',
             version: ready ? '1.0' : '',
             minimumOs: '',
+            releasedAt: ready ? '2026-10-20T12:00:00Z' : '',
+            versionCount: 1,
             size: 10_000,
             received: ready ? 10_000 : 5_000,
             total: 10_000,
@@ -203,6 +210,8 @@ test('download starts empty before the total size is known', async ({ page }) =>
             error: '',
             version: '',
             minimumOs: '',
+            releasedAt: '',
+            versionCount: 1,
             size: 0,
             createdAt: '2026-10-25T10:00:00Z',
             icon: '',
@@ -635,7 +644,7 @@ test('shared library only mine switch filters on the server and survives reload'
   await page.route('**/api/library/selection', (route) => {
     selection = route.request().postDataJSON()
     const ids = selection.filter?.mine ? [ownId] : [ownId, foreignId]
-    return route.fulfill({ json: { ids, readyIds: ids, manageIds: [ownId] } })
+    return route.fulfill({ json: { ids, readyIds: ids, manageIds: [ownId], retryIds: [] } })
   })
   await page.goto('https://appleseum.test/downloads')
   await expect(page.getByText('My App', { exact: true })).toBeVisible()
@@ -734,9 +743,7 @@ for (const width of [375, 1_280]) {
         responseBytes: 10,
         responseTruncated: false,
       }))
-      const eligible = items.filter((item) =>
-        resource === 'debug' ? item.hasResponse : !item.inLibrary,
-      )
+      const eligible = items.filter((item) => (resource === 'debug' ? item.hasResponse : true))
       let rejectSelection = false
       const reads: string[] = [],
         selections: unknown[] = []
@@ -789,14 +796,17 @@ for (const width of [375, 1_280]) {
             const ids = eligible
               .filter((item) => input.ids.includes(item.id))
               .map((item) => item.id)
-            return route.fulfill({ json: { ids, readyIds: ids, manageIds: ids } })
+            return route.fulfill({ json: { ids, readyIds: ids, manageIds: ids, retryIds: [] } })
           }
           selections.push(input)
           if (rejectSelection)
             return route.fulfill({ status: 400, json: { code: 'selection_too_large' } })
           const ids = eligible.map((item) => item.id)
           return route.fulfill({
-            json: { ids, ...(resource === 'library' ? { readyIds: ids, manageIds: ids } : {}) },
+            json: {
+              ids,
+              ...(resource === 'library' ? { readyIds: ids, manageIds: ids, retryIds: [] } : {}),
+            },
           })
         })
       }
@@ -868,7 +878,7 @@ for (const width of [375, 1_280]) {
             ? table.getByRole('button', { name: 'Остановить', exact: true })
             : table.getByRole('button', { name: resource === 'catalog' ? /^Скачать/ : /^Раздать/ })
       await expect(action).toBeEnabled()
-      if (resource !== 'shares') await expect(action).toContainText(`(${eligible.length})`)
+      if (resource !== 'shares') await expect(action).toContainText(`(${eligible.length} шт.)`)
       // All records fit many pages, but selection reads only IDs and no distant page.
       expect(reads.every((cursor) => cursor === '' || cursor === '2')).toBe(true)
       await table.locator('tbody [role=checkbox]').first().click()
@@ -879,6 +889,12 @@ for (const width of [375, 1_280]) {
         'true',
       )
       await expect(header).toHaveAttribute('aria-checked', 'mixed')
+      if (width > 600) {
+        await chooseAll(true)
+        await expect(header).toHaveAttribute('aria-checked', 'false')
+        await expect(action).toBeDisabled()
+        expect(selections).toHaveLength(1)
+      }
       await chooseAll()
       await expect(header).toHaveAttribute('aria-checked', 'true')
       expect(selections).toHaveLength(2)
@@ -892,16 +908,368 @@ for (const width of [375, 1_280]) {
       )
       expect(reads.every((cursor) => ['', '0', '2', '3', '4'].includes(cursor))).toBe(true)
       expect(selections).toHaveLength(2)
-      await table.locator('tbody [role=checkbox]').first().click()
+      if (width <= 600) await table.locator('tbody [role=checkbox]').first().click()
       rejectSelection = true
       await chooseAll()
       await expect(page.getByRole('alert')).toContainText('512')
       await expect(table.locator('tbody [role=checkbox]').first()).toHaveAttribute(
         'aria-checked',
-        'true',
+        width <= 600 ? 'true' : 'false',
       )
       expect(selections).toHaveLength(3)
       expect(reads.every((cursor) => ['', '0', '2', '3', '4'].includes(cursor))).toBe(true)
     })
   }
 }
+
+for (const width of [390, 1_280]) {
+  test(`library details button opens app details only for single selected ready app at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await fakeApi(page)
+    await page.route('**/api/library*', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname !== '/api/library') return route.fallback()
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              id: '01900000-0000-7000-8000-000000000001',
+              appId: '1001',
+              name: 'Example App',
+              status: 'done',
+              received: 1_234_567,
+              total: 1_234_567,
+              speed: 0,
+              error: '',
+              version: '1.0',
+              minimumOs: '',
+              releasedAt: '2026-10-20T12:00:00Z',
+              versionCount: 1,
+              size: 1_234_567,
+              createdAt: '2026-10-25T10:00:00Z',
+              canManage: true,
+              icon: '',
+            },
+            {
+              id: '01900000-0000-7000-8000-000000000002',
+              appId: '1002',
+              name: 'Second App',
+              status: 'done',
+              received: 2_000_000,
+              total: 2_000_000,
+              speed: 0,
+              error: '',
+              version: '2.0',
+              minimumOs: '',
+              releasedAt: '2026-10-22T12:00:00Z',
+              versionCount: 1,
+              size: 2_000_000,
+              createdAt: '2026-10-25T11:00:00Z',
+              canManage: true,
+              icon: '',
+            },
+          ],
+          total: 2,
+          next: false,
+          previous: false,
+        },
+      })
+    })
+    await page.goto('/downloads')
+    const table = page.locator('.downloads-table')
+    await expect(table.locator('.library-view')).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+    const firstCheckbox = table.getByRole('checkbox', { name: 'Example App', exact: true })
+    const secondCheckbox = table.getByRole('checkbox', { name: 'Second App', exact: true })
+
+    if (width === 1_280) {
+      const labels = await page
+        .locator('.toolbar .actions > button')
+        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
+      expect(labels).toEqual(['Раздать', 'Детали', 'Удалить'])
+
+      const detailsButton = page.locator('.toolbar .actions').getByRole('button', {
+        name: 'Детали',
+        exact: true,
+      })
+      await expect(detailsButton).toBeVisible()
+      await expect(detailsButton).toBeDisabled()
+
+      await firstCheckbox.click()
+      await expect(detailsButton).toBeEnabled()
+
+      await secondCheckbox.click()
+      await expect(
+        page.locator('.toolbar .actions').getByRole('button', { name: /Раздать/ }),
+      ).toBeEnabled()
+      await expect(detailsButton).toBeDisabled()
+
+      await secondCheckbox.click()
+      await expect(detailsButton).toBeEnabled()
+      await detailsButton.click()
+    } else {
+      await expect(
+        page.locator('.toolbar .actions').getByRole('button', { name: 'Детали', exact: true }),
+      ).toBeHidden()
+
+      const more = page.getByRole('button', { name: 'Ещё', exact: true })
+      await more.click()
+      const menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+      await expect(menu.getByRole('button', { name: 'Детали', exact: true })).toBeDisabled()
+      await menu.getByRole('button', { name: 'Закрыть', exact: true }).click()
+
+      await firstCheckbox.click()
+      await secondCheckbox.click()
+      await more.click()
+      await expect(menu.getByRole('button', { name: 'Детали', exact: true })).toBeDisabled()
+      await menu.getByRole('button', { name: 'Закрыть', exact: true }).click()
+
+      await secondCheckbox.click()
+      await more.click()
+      const menuDetails = menu.getByRole('button', { name: 'Детали', exact: true })
+      await expect(menuDetails).toBeEnabled()
+      await menuDetails.click()
+    }
+
+    const dialog = page.getByRole('dialog', { name: 'Example App', exact: true })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('com.example.app', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Подписано Apple App Store', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Анализатор SINF', { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: /Анализатор SINF/ }).click()
+    await expect(
+      dialog.getByText('Payload/Example.app/SC_Info/Example.sinf (1032 Б)', { exact: true }),
+    ).toBeVisible()
+    await expect(dialog.getByText('0x12345678', { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  })
+}
+
+test('grouped library rows show count and release date, details switches versions, and actions pick versions', async ({
+  page,
+}) => {
+  await fakeApi(page)
+  const v2Id = '01900000-0000-7000-8000-000000000012'
+  const v1Id = '01900000-0000-7000-8000-000000000011'
+  const versions = [
+    {
+      id: v2Id,
+      version: '2.0',
+      minimumOs: '16.0',
+      releasedAt: '2026-10-20T12:00:00Z',
+      size: 2_500_000,
+      createdAt: '2026-10-25T11:00:00Z',
+      canManage: true,
+    },
+    {
+      id: v1Id,
+      version: '1.0',
+      minimumOs: '14.0',
+      releasedAt: '2024-03-10T09:00:00Z',
+      size: 1_500_000,
+      createdAt: '2026-10-25T10:00:00Z',
+      canManage: true,
+    },
+  ]
+  const detailsRequested: string[] = []
+  let sharedBody: { ids: string[] } | null = null
+  let exportedBody: { ids: string[] } | null = null
+  let deletedBody: { ids: string[] } | null = null
+
+  await page.route('**/api/library?**', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: v2Id,
+            appId: '1001',
+            name: 'Multi App',
+            status: 'done',
+            received: 2_500_000,
+            total: 2_500_000,
+            speed: 0,
+            error: '',
+            version: '2.0',
+            minimumOs: '16.0',
+            releasedAt: '2026-10-20T12:00:00Z',
+            versionCount: 2,
+            size: 2_500_000,
+            createdAt: '2026-10-25T11:00:00Z',
+            canManage: true,
+            icon: '',
+          } satisfies LibraryItem,
+        ],
+        total: 1,
+        next: false,
+        previous: false,
+      },
+    }),
+  )
+  await page.route('**/api/library/details/*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!
+    detailsRequested.push(id)
+    const cur = versions.find((v) => v.id === id) ?? versions[0]!
+    return route.fulfill({
+      json: {
+        id: cur.id,
+        appId: '1001',
+        name: 'Multi App',
+        bundle: 'com.example.multi',
+        developer: 'Example Developer',
+        developerUrl: '',
+        version: cur.version,
+        minimumOs: cur.minimumOs,
+        releasedAt: cur.releasedAt,
+        size: cur.size,
+        createdAt: cur.createdAt,
+        canManage: true,
+        versions,
+        codeSign: {
+          status: 'apple_app_store',
+          integrity: 'valid',
+          signer: '',
+          issuer: '',
+          teamId: 'TEAM123',
+          identifier: 'com.example.multi',
+          hasCodeResources: true,
+          hasProvisioningProfile: false,
+          hasPreEncryptHashes: true,
+        },
+        fairPlay: {
+          encrypted: false,
+          sinf: 'absent',
+          recipe: 'absent',
+          canUnbind: false,
+          canBindCurrentAccount: false,
+          canBindAnyAccount: false,
+          metadata: 'absent',
+          privacy: 'clean',
+          accountHint: '',
+          portableManifest: 'absent',
+          portableRecipeCount: 0,
+          portableVerify: '',
+          manifestSinfPaths: [],
+          manifestReplicationCount: 0,
+        },
+        sinfs: [],
+      },
+    })
+  })
+  await page.route('**/api/library/versions', (route) =>
+    route.fulfill({
+      json: {
+        groups: [{ id: v2Id, name: 'Multi App', icon: '', versions }],
+      },
+    }),
+  )
+  await page.route('**/api/shares/preflight', (route) =>
+    route.fulfill({
+      json: {
+        items: (route.request().postDataJSON().ids as string[]).map((id) => ({
+          id,
+          name: 'Multi App',
+          icon: '',
+          canManage: true,
+          fairPlay: 'open',
+          sinfUserHex: '',
+          accountHint: '',
+          canUnbind: false,
+          signature: 'ok',
+          codeSignStatus: 'apple_app_store',
+          codeSignIntegrity: 'valid',
+        })),
+        keys: [],
+        currentAccountUserHex: '',
+      },
+    }),
+  )
+  await page.route('**/api/shares', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    sharedBody = route.request().postDataJSON()
+    return route.fulfill({
+      status: 201,
+      json: {
+        id: 'share-1',
+        url: 'itms-services://localhost/?action=download-manifest&url=test',
+        count: 1,
+        icon: '',
+      },
+    })
+  })
+  await page.route('**/api/library/export', (route) => {
+    exportedBody = route.request().postDataJSON()
+    return route.fulfill({ status: 201, json: { url: '/api/library/exports/1' } })
+  })
+  await page.route('**/api/library/delete', (route) => {
+    deletedBody = route.request().postDataJSON()
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/downloads')
+  const row = page.locator('tbody tr').filter({ has: page.getByText('Multi App', { exact: true }) })
+  await expect(row.locator('.version-cell')).toContainText('2.0 (16.0+)')
+  await expect(row.locator('.version-cell')).toContainText('и ещё 1 шт.')
+  await expect(row.locator('.version-cell')).toContainText('20.10.2026')
+
+  // Select row and open Details, then switch to 1.0 via centered modal.
+  await row.getByRole('checkbox', { name: 'Multi App', exact: true }).click()
+  await page
+    .locator('.toolbar .actions')
+    .getByRole('button', { name: 'Детали', exact: true })
+    .click()
+  const detailsDialog = page.getByRole('dialog', { name: 'Multi App', exact: true })
+  await detailsDialog.getByRole('button', { name: /2\.0 \(16\.0\+\)/ }).click()
+  const versionModal = page.getByRole('dialog', { name: 'Выбор версии', exact: true })
+  await expect(versionModal).toContainText('Новейшая из скачанных')
+  await expect(versionModal).not.toContainText('Последняя доступная')
+  await expect(versionModal).toContainText('Всего: 2 шт.')
+  await versionModal.getByRole('radio', { name: /1\.0 \(14\.0\+\)/ }).click()
+  await expect(detailsDialog).toContainText('10.03.2024')
+  expect(detailsRequested).toEqual([v2Id, v1Id])
+  await detailsDialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+
+  // Export: toggle All versions preset and confirm both IDs exported.
+  await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+  await page.getByRole('button', { name: 'Экспорт .ipa', exact: true }).click()
+  const exportPicker = page.getByRole('dialog', { name: 'Выбор версий', exact: true })
+  await expect(exportPicker).toContainText('Новейшая из скачанных')
+  await expect(exportPicker).toContainText('Всего: 2 шт.')
+  await exportPicker.getByRole('button', { name: 'Все версии', exact: true }).click()
+  await exportPicker.getByRole('button', { name: 'Экспортировать (2 шт.)', exact: true }).click()
+  await expect(exportPicker).toHaveCount(0)
+  await expect.poll(() => exportedBody?.ids).toEqual([v2Id, v1Id])
+
+  // Delete: choose "Только старые" -> deletes only v1Id.
+  await page.getByRole('button', { name: 'Удалить', exact: true }).click()
+  const deletePicker = page.getByRole('dialog', {
+    name: 'Удалить выбранные приложения?',
+    exact: true,
+  })
+  await expect(deletePicker).toContainText('Новейшая из скачанных')
+  await expect(deletePicker).not.toContainText('Последняя доступная')
+  await expect(deletePicker).toContainText('Всего: 2 шт.')
+  await deletePicker.getByRole('button', { name: 'Только старые', exact: true }).click()
+  await deletePicker.getByRole('button', { name: 'Удалить (1 шт.)', exact: true }).click()
+  await expect(deletePicker).toHaveCount(0)
+  await expect.poll(() => deletedBody?.ids).toEqual([v1Id])
+
+  // Share: choose 1.0 in single-version share picker -> shares only v1Id.
+  await expect(row).toBeVisible()
+  await row.getByRole('checkbox', { name: 'Multi App', exact: true }).click()
+  await page
+    .locator('.toolbar .actions')
+    .getByRole('button', { name: /^Раздать/ })
+    .click()
+  const sharePicker = page.getByRole('dialog', { name: 'Выбор версии', exact: true })
+  await expect(sharePicker).toContainText('Новейшая из скачанных')
+  await expect(sharePicker).not.toContainText('Последняя доступная')
+  await expect(sharePicker).toContainText('Всего: 2 шт.')
+  await sharePicker.getByRole('radio', { name: /1\.0 \(14\.0\+\)/ }).click()
+  await sharePicker.getByRole('button', { name: 'Далее (1 шт.)', exact: true }).click()
+  await expect(sharePicker).toHaveCount(0)
+  await expect.poll(() => sharedBody?.ids).toEqual([v1Id])
+})

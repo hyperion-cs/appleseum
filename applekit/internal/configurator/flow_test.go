@@ -175,7 +175,7 @@ func TestFlowComposesVerificationNativeAndStoreSession(t *testing.T) {
 				if config.HttpClient != flow.http || config.SetupUrl != "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy" || !bytes.Equal(config.HardwareId, []byte{0, 0x11, 0x22, 0xaa, 0xbb, 0xcc}) {
 					t.Error("SAP stage lost identity or bag")
 				}
-				if httpx.UserAgentFor(ctx) != httpx.DefaultAccountsUserAgent || config.RequestHeaders.Get("User-Agent") != httpx.DefaultAccountsUserAgent || config.RequestHeaders.Get("X-Apple-Client-Application") != "com.apple.accountsd" || config.RequestHeaders.Get("X-Apple-Store-Front") != "143517-2,34" {
+				if httpx.UserAgentFor(ctx) != httpx.DefAccountsUserAgent || config.RequestHeaders.Get("User-Agent") != httpx.DefAccountsUserAgent || config.RequestHeaders.Get("X-Apple-Client-Application") != "com.apple.accountsd" || config.RequestHeaders.Get("X-Apple-Store-Front") != "143517-2,34" {
 					t.Error("SAP stage lost accountsd metadata")
 				}
 				return signer, nil

@@ -1,13 +1,16 @@
 package db
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
 )
 
 // A staged deletion is rolled back when its record survived the transaction.
@@ -49,4 +52,41 @@ func (d *Db) recoverPackages(ctx context.Context) error {
 func validPackageId(id string) bool {
 	parsed, err := uuid.Parse(id)
 	return err == nil && parsed.String() == id
+}
+
+func (d *Db) backfillPackageMetadataTx(ctx context.Context, tx *sql.Tx) error {
+	type pending struct {
+		id, versionId, downloadVersionId, releasedAt string
+	}
+	rows, err := collect(ctx, tx, func(row scanner) (pending, error) {
+		var p pending
+		return p, row.Scan(&p.id, &p.versionId, &p.downloadVersionId, &p.releasedAt)
+	}, "SELECT p.id,p.version_id,COALESCE(d.version_id,''),p.released_at FROM packages p LEFT JOIN downloads d ON d.package_id=p.id WHERE p.size IS NOT NULL AND (p.released_at='' OR p.version_id='')")
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, "UPDATE packages SET version_id=?,released_at=? WHERE id=?")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range rows {
+		versionId := cmp.Or(r.versionId, r.downloadVersionId)
+		releasedAt := r.releasedAt
+		if versionId == "" || releasedAt == "" {
+			if meta, err := ipa.Inspect(d.PackagePath(r.id)); err == nil {
+				versionId = cmp.Or(versionId, meta.VersionId)
+				releasedAt = cmp.Or(releasedAt, meta.ReleasedAt)
+			}
+		}
+		if versionId != r.versionId || releasedAt != r.releasedAt {
+			if _, err := stmt.ExecContext(ctx, versionId, releasedAt, r.id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -26,6 +27,8 @@ import (
 	"appleseum/backend/internal/product"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/session"
+	"appleseum/backend/internal/storeadmin"
+	"appleseum/backend/internal/storeclient"
 )
 
 type Config struct {
@@ -33,6 +36,7 @@ type Config struct {
 	// DebugLogDir holds the debug journal; the default is logs inside DataDir.
 	DebugLogDir   string
 	Admin         bool
+	StoreAdmin    bool
 	Debug         bool
 	Ish           bool
 	Public        bool
@@ -42,13 +46,19 @@ type Config struct {
 	Hosts        []string
 	Resolver     hosting.Resolver
 	BonjourName  string
+	RemoteHost   string
 	HttpPort     string
 	ManifestPort string
 
 	// The rest replaces the outside world in tests.
-	Apple          account.Apple
-	Artwork        func(context.Context, string) ([]byte, error)
-	ManifestLookup func(context.Context, string) ([]net.IPAddr, error)
+	Apple                account.Apple
+	Artwork              func(context.Context, string) ([]byte, error)
+	ManifestLookup       func(context.Context, string) ([]net.IPAddr, error)
+	StoreAdminGithubUrl  string
+	StoreAdminHttpClient *http.Client
+	StoreAdminInspect    storeadmin.InspectIpaFunc
+	StoreSources         []storeclient.StoreConfig
+	StoreHttpClient      *http.Client
 }
 
 // Validate rejects combinations of modes that cannot work together.
@@ -58,6 +68,8 @@ func (c Config) Validate() error {
 		return errors.New("--public is not supported in iSH")
 	case c.Public && c.Debug:
 		return errors.New("--public cannot be combined with --debug=web")
+	case c.Public && c.StoreAdmin:
+		return errors.New("--store-admin cannot be combined with --public")
 	case c.SharedLibrary && !c.Public:
 		return errors.New("--shared-library requires --public")
 	}
@@ -65,13 +77,15 @@ func (c Config) Validate() error {
 }
 
 type App struct {
-	cfg      Config
-	lock     *flock.Flock
-	db       *db.Db
-	debug    *debuglog.Service
-	registry *session.Registry
-	api      *api.Server
-	cancel   context.CancelFunc
+	cfg        Config
+	lock       *flock.Flock
+	db         *db.Db
+	debug      *debuglog.Service
+	registry   *session.Registry
+	storeAdmin *storeadmin.Service
+	store      *storeclient.Service
+	api        *api.Server
+	cancel     context.CancelFunc
 
 	closeOnce sync.Once
 	closeErr  error
@@ -117,7 +131,7 @@ func New(cfg Config) (app *App, err error) {
 	lib := library.New(a.db, artwork, a.debug.SystemError, cfg.Public)
 	limiter := new(api.Limiter)
 	a.registry, err = session.New(a.trace(ctx), session.Config{
-		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, Debug: cfg.Debug, Ish: cfg.Ish,
+		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, Debug: cfg.Debug, Ish: cfg.Ish,
 		Apple:      cfg.Apple,
 		AllowLogin: func(login string) bool { return limiter.Allow(api.Login, "login:"+login) },
 		Report:     a.debug.SystemError,
@@ -126,13 +140,35 @@ func New(cfg Config) (app *App, err error) {
 	if err != nil {
 		return nil, err
 	}
+	a.store, err = storeclient.New(ctx, storeclient.Config{
+		DataDir:    cfg.DataDir,
+		Stores:     cfg.StoreSources,
+		HttpClient: cfg.StoreHttpClient,
+		Report:     a.debug.SystemError,
+	}, a.db, lib)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.StoreAdmin {
+		if a.storeAdmin, err = storeadmin.New(storeadmin.Config{
+			DataDir:    cfg.DataDir,
+			LocalKey:   a.registry.LocalKey(),
+			DefRepo:    os.Getenv("APPLESEUM_STORE_REPO"),
+			EnvToken:   os.Getenv("APPLESEUM_STORE_TOKEN"),
+			ApiBaseUrl: cfg.StoreAdminGithubUrl,
+			HttpClient: cfg.StoreAdminHttpClient,
+			InspectFn:  cfg.StoreAdminInspect,
+		}); err != nil {
+			return nil, err
+		}
+	}
 	a.api = api.New(api.Config{
-		Public: cfg.Public, Admin: cfg.Admin, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError,
+		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, StoreAdminService: a.storeAdmin, StoreClient: a.store, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError,
 		Install: hosting.Config{
 			Ish: cfg.Ish, Public: cfg.Public, LocalHosts: cfg.Hosts,
-			Resolver: cfg.Resolver, BonjourName: cfg.BonjourName,
-			HttpPort:     cmp.Or(cfg.HttpPort, product.DefaultHttpPort),
-			ManifestPort: cmp.Or(cfg.ManifestPort, product.DefaultManifestPort),
+			Resolver: cfg.Resolver, BonjourName: cfg.BonjourName, RemoteHost: cfg.RemoteHost,
+			HttpPort:     cmp.Or(cfg.HttpPort, product.DefHttpPort),
+			ManifestPort: cmp.Or(cfg.ManifestPort, product.DefManifestPort),
 		},
 	}, a.registry, a.db, lib, a.debug, limiter)
 	rawlog.Watch(ctx, func() {
@@ -189,6 +225,12 @@ func (a *App) release() error {
 	var errs []error
 	if a.registry != nil {
 		a.registry.Close()
+	}
+	if a.store != nil {
+		a.store.Close()
+	}
+	if a.storeAdmin != nil {
+		errs = append(errs, a.storeAdmin.Close())
 	}
 	if a.cancel != nil {
 		a.cancel()

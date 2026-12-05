@@ -47,7 +47,7 @@ func (o *sdkActorObserver) checkAuthKit(t *testing.T, count int) {
 		t.Fatal("unexpected local actor call count", len(o.agents))
 	}
 	for _, agent := range o.agents {
-		if agent != httpx.DefaultAuthKitUserAgent {
+		if agent != httpx.DefAuthKitUserAgent {
 			t.Fatal("MidService lost AuthKit actor")
 		}
 	}

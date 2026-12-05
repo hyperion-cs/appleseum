@@ -17,13 +17,12 @@ const formats = computed(() => {
       minimumFractionDigits: 1,
       maximumFractionDigits: 1,
     }),
-    date: new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }),
-    day: new Intl.DateTimeFormat(locale, { dateStyle: 'short' }),
-    clock: new Intl.DateTimeFormat(locale, {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
+    date: new Intl.DateTimeFormat(locale, {
+      dateStyle: 'short',
+      timeStyle: 'short',
+      hourCycle: 'h23',
     }),
+    day: new Intl.DateTimeFormat(locale, { dateStyle: 'short' }),
     regions: new Intl.DisplayNames([language.value], { type: 'region' }),
   }
 })
@@ -46,19 +45,37 @@ export function percent(value: number) {
   return formats.value.percent.format(value / 100).replace(/\s/gu, '')
 }
 
+function pad2(value: number) {
+  return String(value).padStart(2, '0')
+}
+
+function isoDay(value: Date) {
+  return `${value.getFullYear()}-${pad2(value.getMonth() + 1)}-${pad2(value.getDate())}`
+}
+
+function clock24(value: Date, seconds = false) {
+  const base = `${pad2(value.getHours())}:${pad2(value.getMinutes())}`
+  return seconds ? `${base}:${pad2(value.getSeconds())}` : base
+}
+
 export function date(value: string) {
   const parsed = new Date(value)
-  return Number.isFinite(parsed.getTime()) ? formats.value.date.format(parsed) : t.value.noValue
+  if (!Number.isFinite(parsed.getTime())) return t.value.noValue
+  return language.value === 'en'
+    ? `${isoDay(parsed)} ${clock24(parsed)}`
+    : formats.value.date.format(parsed)
 }
 
 export function clock(value: string) {
-  return formats.value.clock.format(new Date(value))
+  const parsed = new Date(value)
+  return Number.isFinite(parsed.getTime()) ? clock24(parsed, true) : t.value.noValue
 }
 
 export function purchaseDate(value: string) {
   if (!value) return t.value.noValue
   const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00' : value)
-  return Number.isFinite(parsed.getTime()) ? formats.value.day.format(parsed) : value
+  if (!Number.isFinite(parsed.getTime())) return value
+  return language.value === 'en' ? isoDay(parsed) : formats.value.day.format(parsed)
 }
 
 export function region(code: string) {
@@ -67,4 +84,8 @@ export function region(code: string) {
   } catch {
     return code
   }
+}
+
+export function formatVersion(version: string, minimumOs: string, fallback = t.value.noValue) {
+  return version && minimumOs ? `${version} (${minimumOs}+)` : version || fallback
 }

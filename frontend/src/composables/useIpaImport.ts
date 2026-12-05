@@ -36,6 +36,8 @@ export function useIpaImport(reconcile: (id: string, completed: boolean) => Prom
         error: '',
         version: '',
         minimumOs: '',
+        releasedAt: '',
+        versionCount: 1,
         size: file.size,
         createdAt: new Date().toISOString(),
         canManage: true,

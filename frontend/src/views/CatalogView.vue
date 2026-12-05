@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, reactive, ref, toRef } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, reactive, ref, toRef, watch } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
 import { api } from '../api/http.ts'
 import { fetchState } from '../api/state.ts'
 import type { CatalogItem, DownloadRequest, DownloadVersion, State } from '../api/types.ts'
 import { useActive, useAlive } from '../composables/lifetime.ts'
+import type { CatalogSection } from '../composables/catalogSectionStorage.ts'
 import { useReadError } from '../composables/useAction.ts'
 import { useCatalog } from '../composables/useCatalog.ts'
 import { useListScreen } from '../composables/useListScreen.ts'
@@ -16,23 +17,44 @@ import Icon from '../components/Icon.vue'
 import ListMenu from '../components/ListMenu.vue'
 import MenuButton from '../components/MenuButton.vue'
 import MessageDialog from '../components/MessageDialog.vue'
-import Modal from '../components/Modal.vue'
+import Modal, { waitModalClose } from '../components/Modal.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import AppTable from './AppTable.vue'
+import StoreCatalogView from './StoreCatalogView.vue'
 import { appColumns } from './columns.ts'
 import { loadDownloadDialog, warm } from './lazy.ts'
 
 const DownloadDialog = defineAsyncComponent(loadDownloadDialog)
 const props = defineProps<{ state: State; systemNotice?: boolean }>()
+const section = defineModel<CatalogSection>('section', { required: true })
 const emit = defineEmits<{ expired: []; state: [value: State]; downloads: [] }>()
 const router = useRouter()
 const alive = useAlive()
+const workspaceActive = useActive()
+const serviceMode = computed(() => props.state.mode.service)
+const showingStore = computed(() => serviceMode.value || section.value === 'store')
+const storeMounted = ref(showingStore.value)
+watch(showingStore, (on) => {
+  if (on) storeMounted.value = true
+})
+const showingAppStore = computed(() => !showingStore.value)
+const signedIn = computed(() => Boolean(props.state.account))
+const sections = computed(() => [
+  { value: 'appstore' as const, label: t.value.sourceAppStore, icon: 'app' },
+  {
+    value: 'store' as const,
+    label: t.value.sourceAppleseumStore,
+    icon: 'library',
+    accent: true,
+  },
+])
 const { code: errorCode, message: error } = useErrorMessage()
 const list = reactive(
   useCatalog({
     state: toRef(props, 'state'),
     error: useReadError(errorCode),
-    active: useActive(),
+    active: computed(() => workspaceActive.value && showingAppStore.value && signedIn.value),
   }),
 )
 const {
@@ -101,7 +123,11 @@ function clearCatalog() {
   }, 'clearCatalog')
 }
 
-const downloading = ref<{ ids: string[]; names: Record<string, string> } | null>(null)
+const downloading = ref<{
+  ids: string[]
+  names: Record<string, string>
+  icons: Record<string, string>
+} | null>(null)
 
 function download() {
   if (!chosen()) return
@@ -112,8 +138,15 @@ function download() {
     downloading.value = {
       ids,
       names: Object.fromEntries(list.rows.map((row) => [row.id, row.name])),
+      icons: Object.fromEntries(list.rows.map((row) => [row.id, row.icon])),
     }
   }, 'download')
+}
+
+function downloadRow(row: CatalogItem) {
+  if (busy.value) return
+  list.setSelection([row.id])
+  void download()
 }
 
 function startDownloads(versions: DownloadVersion[]) {
@@ -124,9 +157,7 @@ function startDownloads(versions: DownloadVersion[]) {
     } satisfies DownloadRequest)
     if (!alive()) return
     // Modal restores its history entry on unmount; finish that before routing.
-    const closed = history.state?.modal
-      ? new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
-      : null
+    const closed = waitModalClose()
     downloading.value = null
     list.setSelection([])
     list.clearPages()
@@ -139,7 +170,44 @@ function startDownloads(versions: DownloadVersion[]) {
 <template>
   <main class="workspace">
     <section class="list-section" :aria-label="t.available">
+      <SegmentedControl
+        v-if="!serviceMode"
+        v-model="section"
+        class="catalog-sections"
+        :label="t.availableSections"
+        :options="sections"
+      />
+      <StoreCatalogView
+        v-if="storeMounted"
+        v-show="showingStore"
+        :active="workspaceActive && showingStore"
+        :state="state"
+        :system-notice="systemNotice"
+        @downloads="emit('downloads')"
+      />
+      <div v-if="showingAppStore && !signedIn" class="panel appstore-signin-panel">
+        <div class="section-icon">
+          <Icon name="lock" :size="24" />
+        </div>
+        <h2>{{ t.appStoreSignInTitle }}</h2>
+        <ul class="appstore-signin-list">
+          <li>
+            {{ t.appStoreSignInBefore }}
+            <RouterLink class="appstore-signin-link" :to="{ name: 'login' }">
+              {{ t.appStoreSignInLink }}
+            </RouterLink>
+            {{ t.appStoreSignInAfter }}
+          </li>
+          <li>
+            {{ t.appStoreSignInAlt }}
+            <button type="button" class="appstore-signin-link" @click="section = 'store'">
+              {{ t.sourceAppleseumStore }}
+            </button>
+          </li>
+        </ul>
+      </div>
       <AppTable
+        v-show="showingAppStore && signedIn"
         v-model:query="list.query"
         :list="list"
         :columns="columns"
@@ -163,7 +231,7 @@ function startDownloads(versions: DownloadVersion[]) {
           >
             <Icon name="download" :size="18" />
             <span>{{ t.download }}</span>
-            <span v-if="list.marked.size">({{ list.marked.size }})</span>
+            <span v-if="list.marked.size">{{ t.countInParens(list.marked.size) }}</span>
           </button>
           <button
             class="refresh-button"
@@ -205,6 +273,7 @@ function startDownloads(versions: DownloadVersion[]) {
           :busy="busy"
           :show-size="showSize"
           @toggle="toggle(row)"
+          @activate="downloadRow(row)"
         />
       </AppTable>
     </section>
@@ -253,6 +322,7 @@ function startDownloads(versions: DownloadVersion[]) {
       v-if="downloading"
       :ids="downloading.ids"
       :names="downloading.names"
+      :icons="downloading.icons"
       :busy="busy"
       :error="error"
       @close="((downloading = null), (errorCode = ''))"
@@ -263,6 +333,42 @@ function startDownloads(versions: DownloadVersion[]) {
 </template>
 
 <style>
+.catalog-sections {
+  margin: 0 auto var(--s3);
+}
+.appstore-signin-panel {
+  max-width: var(--narrow);
+  margin: var(--s6) auto 0;
+}
+.appstore-signin-list {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s3) 0 0;
+  padding-left: var(--s5);
+  color: var(--muted);
+  line-height: 1.6;
+}
+.appstore-signin-link {
+  color: var(--accent);
+  font-weight: var(--medium);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+button.appstore-signin-link {
+  display: inline;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+button.appstore-signin-link:hover {
+  background: transparent;
+}
 .refresh-mobile-progress {
   display: none;
 }

@@ -10,16 +10,19 @@ const warningDelayMs = 10_000
 // Consecutive failed reads before the status counts as unavailable.
 const maxPollFailures = 3
 
-// The dialog observes only the attempt started here. Copying a reusable link
-// never calls start, and closing the scope leaves the actual transfer alone.
+// The dialog observes either an explicit tap on Install or passively watches a
+// QR or copied link until the device requests the manifest.
 export function useInstallation(shareId: () => string) {
   const alive = useAlive()
   const requested = ref(false)
+  const activated = ref(false)
+  const visible = computed(() => requested.value || activated.value)
   const delayed = ref(false)
   const failures = ref(0)
   const expired = ref(false)
   const progress = shallowRef<InstallationProgress | null>(null)
   let trace = ''
+  let passive = false
   let controller: AbortController | undefined
   const warningTimer = useTimeoutFn(() => (delayed.value = true), warningDelayMs, {
     immediate: false,
@@ -29,6 +32,7 @@ export function useInstallation(shareId: () => string) {
   const stage = computed(() => progress.value?.stage ?? 'waiting')
   // An error ends observation and remains visible in the installation status block.
   const error = computed(() => {
+    if (passive && !activated.value) return ''
     if (stage.value === 'complete') return ''
     if (stage.value === 'failed') return 'installation_manifest_failed'
     if (expired.value) return 'installation_status_expired'
@@ -56,6 +60,10 @@ export function useInstallation(shareId: () => string) {
       )
       if (!alive() || trace !== attempt) return
       failures.value = 0
+      if (passive && !activated.value && next.stage !== 'waiting') {
+        activated.value = true
+        if (next.stage !== 'complete' && next.stage !== 'failed') warningTimer.start()
+      }
       // The server forgets an idle attempt; that must not erase what was seen here.
       if (next.stage === 'waiting' && progress.value && progress.value.stage !== 'waiting')
         expired.value = true
@@ -65,7 +73,12 @@ export function useInstallation(shareId: () => string) {
       failures.value++
     } finally {
       if (alive() && trace === attempt) {
-        if (stage.value === 'complete' || error.value) stop()
+        if (
+          stage.value === 'complete' ||
+          error.value ||
+          (passive && !activated.value && failures.value >= maxPollFailures)
+        )
+          stop()
         else poll.start()
       }
     }
@@ -76,12 +89,33 @@ export function useInstallation(shareId: () => string) {
     const link = installationLink(source, next)
     controller?.abort()
     poll.stop()
+    warningTimer.stop()
     trace = next
+    passive = false
+    activated.value = false
     progress.value = null
     requested.value = true
     delayed.value = expired.value = false
     failures.value = 0
     warningTimer.start()
+    void refresh()
+    return link
+  }
+
+  function observe(source: string, traceId: string) {
+    const link = installationLink(source, traceId)
+    if (link === source) return source
+    if (requested.value || (passive && trace === traceId)) return link
+    controller?.abort()
+    poll.stop()
+    warningTimer.stop()
+    trace = traceId
+    passive = true
+    activated.value = false
+    requested.value = false
+    progress.value = null
+    delayed.value = expired.value = false
+    failures.value = 0
     void refresh()
     return link
   }
@@ -94,5 +128,5 @@ export function useInstallation(shareId: () => string) {
   }
 
   onScopeDispose(stop)
-  return { start, stop, requested, progress, stage, warning, error }
+  return { start, observe, stop, requested, visible, progress, stage, warning, error }
 }

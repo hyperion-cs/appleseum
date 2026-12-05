@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/bundle"
 	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
@@ -21,9 +22,10 @@ const (
 )
 
 type VersionMetadata struct {
-	Version   string
-	Build     string
-	MinimumOs string
+	Version    string
+	Build      string
+	MinimumOs  string
+	ReleasedAt string
 }
 
 // VersionInfo reads the selected asset's Info.plist; dispatch metadata can describe a different release.
@@ -70,7 +72,7 @@ func (r *ipaRangeReader) fetch(start, end int64) ([]byte, int64, error) {
 	}
 	req.Header.Set("Range", rangeHeader)
 	req.Header.Set("Accept-Encoding", "identity")
-	req.Header.Set("User-Agent", DefaultDownloadUserAgent)
+	req.Header.Set("User-Agent", DefDownloadUserAgent)
 	res, err := r.client.Do(req)
 	if err != nil {
 		return nil, 0, err
@@ -189,8 +191,10 @@ func readRemoteVersion(ctx context.Context, client *http.Client, url string, pro
 		if len(data) > maxVersionPlistBytes {
 			return VersionMetadata{}, fmt.Errorf("IPA Info.plist too large")
 		}
-		metadata, err := decodeVersionPlist(data)
+		metadata, info, err := decodeVersionPlist(data)
 		if err == nil {
+			appPrefix := strings.TrimSuffix(f.Name, "Info.plist")
+			metadata.ReleasedAt = bundle.ReleaseTime(z.File, appPrefix, info.Executable)
 			report(100)
 		}
 		return metadata, err
@@ -198,13 +202,13 @@ func readRemoteVersion(ctx context.Context, client *http.Client, url string, pro
 	return VersionMetadata{}, fmt.Errorf("IPA Info.plist not found")
 }
 
-func decodeVersionPlist(data []byte) (VersionMetadata, error) {
+func decodeVersionPlist(data []byte) (VersionMetadata, bundle.Info, error) {
 	info, err := bundle.Decode(data)
 	if err != nil {
-		return VersionMetadata{}, err
+		return VersionMetadata{}, bundle.Info{}, err
 	}
 	if info.DisplayVersion == "" {
-		return VersionMetadata{}, fmt.Errorf("IPA has no version")
+		return VersionMetadata{}, bundle.Info{}, fmt.Errorf("IPA has no version")
 	}
-	return VersionMetadata{Version: info.DisplayVersion, Build: info.Version, MinimumOs: info.MinimumOs}, nil
+	return VersionMetadata{Version: info.DisplayVersion, Build: info.Version, MinimumOs: info.MinimumOs}, info, nil
 }

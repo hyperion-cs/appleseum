@@ -204,11 +204,11 @@ func TestAuthenticatorCancellationDoesNotCreateDevice(t *testing.T) {
 
 func TestInstallationIdentitySurvivesRestartAndRejectsCorruption(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "device.json")
-	first, err := loadInstallation(fileDeviceStore(path), DefaultDeviceSettings())
+	first, err := loadInstallation(fileDeviceStore(path), DefDeviceSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := loadInstallation(fileDeviceStore(path), DefaultDeviceSettings())
+	second, err := loadInstallation(fileDeviceStore(path), DefDeviceSettings())
 	if err != nil || !reflect.DeepEqual(first, second) {
 		t.Fatal("installation changed on restart", err)
 	}
@@ -219,7 +219,7 @@ func TestInstallationIdentitySurvivesRestartAndRejectsCorruption(t *testing.T) {
 	if err = os.WriteFile(path, []byte(`{"Version":99}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = loadInstallation(fileDeviceStore(path), DefaultDeviceSettings()); err == nil {
+	if _, err = loadInstallation(fileDeviceStore(path), DefDeviceSettings()); err == nil {
 		t.Fatal("corrupt state silently replaced")
 	}
 }
@@ -235,7 +235,7 @@ func TestDeviceChangesDiscardVerificationOnlyAfterSaving(t *testing.T) {
 		if _, err := a.SignIn(context.Background(), "person@example.invalid", "second-password", "123456"); !errors.Is(err, ErrVerificationCodeRejected) || !a.VerificationPending() {
 			t.Fatal("rejected code did not preserve the pending flow", err)
 		}
-		settings := DefaultDeviceSettings()
+		settings := DefDeviceSettings()
 		invalid := settings
 		invalid.TimeZone = "Invalid/Zone"
 		if _, err := a.SetDeviceSettings(invalid); err == nil || !a.VerificationPending() {
@@ -338,7 +338,7 @@ func TestDefaultStatePathPreservesLegacyIdentity(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := defaultStatePath(dir)
+			got, err := defStatePath(dir)
 			if scenario == "invalid" || scenario == "blocked" {
 				if err == nil {
 					t.Fatal("invalid or unwritable state was accepted")

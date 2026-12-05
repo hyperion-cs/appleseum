@@ -128,7 +128,7 @@ func midServiceExchange(ctx context.Context, client *http.Client, s *installatio
 		return nil, err
 	}
 	req.Header = http.Header{
-		"User-Agent": {httpx.DefaultAuthKitUserAgent}, "Accept": {"*/*"}, "Accept-Encoding": {"br, gzip, deflate"}, "Accept-Language": {options.Language}, "Content-Type": {"text/x-xml-plist"},
+		"User-Agent": {httpx.DefAuthKitUserAgent}, "Accept": {"*/*"}, "Accept-Encoding": {"br, gzip, deflate"}, "Accept-Language": {options.Language}, "Content-Type": {"text/x-xml-plist"},
 		"X-Mme-Device-Id": {s.deviceId()}, "X-MMe-Client-Info": {clientInfo(options)}, "X-Apple-I-MD-LU": {s.LocalUser}, "X-Apple-Client-App-Name": {"Setup"}, "X-Apple-I-Client-Time": {at.UTC().Format(time.RFC3339)},
 	}
 	if synchronize {

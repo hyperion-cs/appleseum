@@ -10,6 +10,7 @@ import (
 
 	"appleseum/backend/internal/paging"
 	"appleseum/backend/internal/wire"
+	"github.com/hyperion-cs/appleseum/applekit"
 )
 
 func testStore(t testing.TB) *Db {
@@ -165,7 +166,7 @@ func TestVersionBatchPreservesMetadataAndOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions, err := s.Versions(ctx, "owner", 1, list, paging.Page{Limit: 5})
+	versions, err := s.Versions(ctx, Scope{Owner: "owner"}, 1, list, paging.Page{Limit: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +175,71 @@ func TestVersionBatchPreservesMetadataAndOrdering(t *testing.T) {
 	}
 	if versions.Items[2].Version != "1.2.3" || versions.Items[2].MinimumOs != "17.0" {
 		t.Fatalf("cached metadata lost: %+v", versions.Items[2])
+	}
+}
+
+func TestVersionInLibraryRespectsScopeAndFallback(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner'),('other')"); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy/imported package without version_id, owned by 'other' (1.0 / build 101), and one by 'owner' with version_id='202'.
+	if _, err := s.conn.Exec(`
+		INSERT INTO packages(id,account_id,app_id,name,created_at,display_version,version,version_id,size)
+		VALUES
+		('pkg-other','other',1,'App','','1.0','101','',10),
+		('pkg-owner','owner',1,'App','','2.0','202','202',10)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveVersionList(ctx, "owner", 1, "202", []string{"101", "201", "202"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveVersionMetadata(ctx, "owner", 1, "101", applekit.VersionMetadata{Version: "1.0", Build: "101", MinimumOs: "16.0", ReleasedAt: "2024-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveVersionMetadata(ctx, "owner", 1, "201", applekit.VersionMetadata{Version: "2.0", Build: "201", MinimumOs: "16.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveVersionMetadata(ctx, "owner", 1, "202", applekit.VersionMetadata{Version: "2.0", Build: "202", MinimumOs: "16.0"}); err != nil {
+		t.Fatal(err)
+	}
+
+	privateScope := Scope{Owner: "owner", Public: true}
+	sharedScope := Scope{Owner: "owner", Public: true, SharedLibrary: true}
+
+	// Private scope sees only pkg-owner (202), not pkg-other (101) and not different build 201.
+	if ok, err := s.VersionInLibrary(ctx, privateScope, 1, "101", "1.0", "101"); err != nil || ok {
+		t.Fatalf("private scope leaked other account: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.VersionInLibrary(ctx, privateScope, 1, "201", "2.0", "201"); err != nil || ok {
+		t.Fatalf("different build matched: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.VersionInLibrary(ctx, privateScope, 1, "202", "2.0", "202"); err != nil || !ok {
+		t.Fatalf("own version missed: ok=%v err=%v", ok, err)
+	}
+
+	// Shared scope sees both 202 (by version_id) and 101 (by shown_version+build fallback).
+	if ok, err := s.VersionInLibrary(ctx, sharedScope, 1, "101", "1.0", "101"); err != nil || !ok {
+		t.Fatalf("shared scope fallback missed: ok=%v err=%v", ok, err)
+	}
+
+	list, err := s.VersionList(ctx, "owner", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Versions(ctx, sharedScope, 1, list, paging.Page{Limit: 10})
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("versions page failed: %+v err=%v", page, err)
+	}
+	byId := map[string]wire.AppVersion{}
+	for _, item := range page.Items {
+		byId[item.Id] = item
+	}
+	if !byId["202"].InLibrary || !byId["101"].InLibrary || byId["201"].InLibrary {
+		t.Fatalf("unexpected InLibrary flags in Versions: %+v", byId)
+	}
+	if byId["101"].ReleasedAt != "2024-01-01T00:00:00Z" {
+		t.Fatalf("ReleasedAt not preserved: %+v", byId["101"])
 	}
 }

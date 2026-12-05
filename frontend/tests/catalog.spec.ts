@@ -96,7 +96,7 @@ for (const accepted of [true, false]) {
 }
 
 for (const width of [375, 1_280]) {
-  test(`catalog identifies and prevents selecting downloaded apps in both languages at ${width}px`, async ({
+  test(`catalog marks downloaded apps while allowing selection for other versions at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -117,10 +117,7 @@ for (const width of [375, 1_280]) {
       })
       await expect(downloaded.getByText(badge, { exact: true })).toBeVisible()
       await expect(other.getByText(badge, { exact: true })).toHaveCount(0)
-      await expect(downloaded.getByRole('checkbox')).toHaveCount(0)
-      await downloaded.getByText('Example App', { exact: true }).click()
-      await expect(downloaded).not.toHaveClass(/selected/)
-      await expect(downloaded.getByRole('checkbox')).toHaveCount(0)
+      await expect(downloaded.getByRole('checkbox')).toBeVisible()
       await expect(download).toBeDisabled()
       if (width > 600) {
         await page.locator('thead').getByRole('checkbox').click()
@@ -134,11 +131,10 @@ for (const width of [375, 1_280]) {
           })
           .click()
       }
-      await expect(downloaded).not.toHaveClass(/selected/)
-      await expect(downloaded.getByRole('checkbox')).toHaveCount(0)
+      await expect(downloaded.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true')
       await expect(other.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true')
       await expect(download).toBeEnabled()
-      await expect(download).toContainText('(1)')
+      await expect(download).toContainText(language === 'ru' ? '(2 шт.)' : '(2)')
       if (width > 600) {
         await page.locator('thead').getByRole('checkbox').click()
       } else {
@@ -151,6 +147,7 @@ for (const width of [375, 1_280]) {
           })
           .click()
       }
+      await expect(downloaded.getByRole('checkbox')).toHaveAttribute('aria-checked', 'false')
       await expect(other.getByRole('checkbox')).toHaveAttribute('aria-checked', 'false')
       await expect(download).toBeDisabled()
     }
@@ -352,7 +349,9 @@ test('purchase-history authentication failure keeps the cached catalog and its n
   await expect(page.getByRole('alert')).toContainText(
     'Apple не разрешила прочитать историю покупок.',
   )
-  await expect(page.getByRole('alert')).toContainText('Сессия и сохранённый каталог оставлены.')
+  await expect(page.getByRole('alert')).toContainText(
+    'Для обновления списка выйдите и войдите снова.',
+  )
   await expect(page).toHaveURL(/available$/)
 })
 
@@ -420,35 +419,68 @@ for (const { width, language, theme } of [
       })
       .check()
     await expect(dialog.getByRole('radio', { name: /^2\.4\.1/ })).toBeVisible()
-    await expect(dialog.getByRole('columnheader')).toHaveCount(2)
-    expect(
-      await dialog.locator('thead').evaluate((el) => el.getBoundingClientRect().height),
-    ).toBeGreaterThan(10)
+    if (width > 600) {
+      await expect(dialog.getByRole('columnheader')).toHaveCount(2)
+      expect(
+        await dialog.locator('thead').evaluate((el) => el.getBoundingClientRect().height),
+      ).toBeGreaterThan(10)
+      await expect(dialog.getByRole('cell', { name: '16.2+', exact: true })).toBeVisible()
+    } else {
+      expect(
+        await dialog.locator('thead').evaluate((el) => el.getBoundingClientRect().height),
+      ).toBeLessThanOrEqual(1)
+      await expect(dialog.getByText('16.2+', { exact: true })).toBeVisible()
+    }
     expect(
       await dialog
         .locator('.version-option')
         .first()
         .evaluate((el) => el.getBoundingClientRect().height),
     ).toBeLessThan(100)
-    await expect(dialog.getByRole('cell', { name: '16.2+', exact: true })).toBeVisible()
     const radioSpacing = await dialog
       .locator('.version-option')
       .first()
       .evaluate((label) => {
         const radio = label.querySelector('input')!.getBoundingClientRect()
         const text = label.querySelector('span')!.getBoundingClientRect()
-        const cell = label.closest('td')!.getBoundingClientRect()
-        return { inset: radio.left - cell.left, gap: text.left - radio.right }
+        const row = label.closest('tr')!.getBoundingClientRect()
+        return { inset: radio.left - row.left, gap: text.left - radio.right }
       })
     expect(radioSpacing.inset).toBeGreaterThanOrEqual(11)
     expect(radioSpacing.gap).toBeGreaterThanOrEqual(11)
-    expect(requests).toEqual([{ cursor: '', limit: 5, move: '', revision: '' }])
+    expect(requests).toEqual([{ cursor: '', limit: 3, move: '', revision: '' }])
     await expect(dialog.getByRole('button', { name: download, exact: true })).toBeDisabled()
     await dialog
       .getByRole('button', { name: language === 'ru' ? 'Вперёд' : 'Next', exact: true })
       .click()
     await expect(dialog.getByText('1.5', { exact: true })).toBeVisible()
+    const readVersionLayoutRects = () =>
+      dialog.evaluate((el) => {
+        const measure = (target: Element) => {
+          const rect = target.getBoundingClientRect()
+          return { top: rect.top, height: rect.height }
+        }
+        return {
+          dialog: measure(el),
+          selection: measure(el.querySelector('.version-selection')!),
+          table: measure(el.querySelector('.version-table')!),
+          actions: measure(el.querySelector('.modal-actions')!),
+        }
+      })
+    const beforeSelectRects = await readVersionLayoutRects()
     await dialog.getByRole('radio', { name: '1.5', exact: true }).check()
+    const afterSelectRects = await readVersionLayoutRects()
+    for (const key of ['dialog', 'selection', 'table', 'actions'] as const) {
+      expect(Math.abs(afterSelectRects[key].top - beforeSelectRects[key].top)).toBeLessThanOrEqual(
+        0.5,
+      )
+      expect(
+        Math.abs(afterSelectRects[key].height - beforeSelectRects[key].height),
+      ).toBeLessThanOrEqual(0.5)
+    }
+    await expect(
+      dialog.getByRole('button', { name: language === 'ru' ? 'Сбросить' : 'Reset', exact: true }),
+    ).toHaveCount(0)
     await dialog
       .getByRole('button', { name: language === 'ru' ? 'Назад' : 'Previous', exact: true })
       .click()
@@ -508,8 +540,9 @@ test('version requirements show compatibility and the dialog scrollbar stays vis
   const scrollbar = page.locator('.persistent-scrollbar.vertical:not([hidden])')
   await expect(scrollbar).toHaveCount(1)
   await expect(scrollbar).toBeVisible()
+  const body = dialog.locator('.modal-body')
   const initial = await scrollbar.locator('span').evaluate((el) => el.getBoundingClientRect().top)
-  await dialog.evaluate((el) => {
+  await body.evaluate((el) => {
     el.scrollTop += 150
   })
   await expect
@@ -520,7 +553,7 @@ test('version requirements show compatibility and the dialog scrollbar stays vis
   const track = (await scrollbar.boundingBox())!
   await page.mouse.click(track.x + track.width / 2, track.y + track.height - 3)
   await expect
-    .poll(() => dialog.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2))
+    .poll(() => body.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2))
     .toBe(true)
 })
 
@@ -539,6 +572,8 @@ for (const width of [375, 1_280]) {
                 name: minimumOs ? 'With requirement' : 'Without requirement',
                 version: '1.4.1',
                 minimumOs: minimumOs,
+                releasedAt: '',
+                versionCount: 1,
                 status: 'done',
                 received: 100,
                 total: 100,
@@ -687,3 +722,29 @@ for (const width of [375, 1_280]) {
     expect((await control()).requests).toBe(4)
   })
 }
+
+test('remembers the selected available source across reloads', async ({ page }) => {
+  await fakeApi(page)
+  await page.goto('/available')
+  const appStoreButton = page.getByRole('button', { name: 'AppStore', exact: true })
+  const storeButton = page.getByRole('button', { name: 'Appleseum Store', exact: true })
+  await expect(appStoreButton).toHaveAttribute('aria-pressed', 'true')
+
+  await storeButton.click()
+  await expect(storeButton).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => localStorage.getItem('appleseum.catalogSection'))).toBe('store')
+
+  await page.goto('/downloads')
+  await page.reload()
+  await page.locator('nav.tabs a[href="/available"]').click()
+  await expect(storeButton).toHaveAttribute('aria-pressed', 'true')
+
+  await appStoreButton.click()
+  await expect(appStoreButton).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => localStorage.getItem('appleseum.catalogSection'))).toBe(
+    'appstore',
+  )
+
+  await page.reload()
+  await expect(appStoreButton).toHaveAttribute('aria-pressed', 'true')
+})

@@ -41,17 +41,29 @@ func deriveBodyKey(hw [6]byte, nonce [12]byte, dsid uint64) (key [16]byte) {
 }
 
 // Wire body: header, nonce, AES-CBC ciphertext, HMAC-SHA1.
-func sealBody(message [144]byte, nonce [12]byte, key [16]byte) (blob [196]byte) {
-	binary.BigEndian.PutUint32(blob[:4], 0x00040003)
-	copy(blob[4:16], nonce[:])
-	var plaintext [160]byte
-	binary.BigEndian.PutUint32(plaintext[:4], 144)
-	copy(plaintext[4:], message[:])
+func sealPacket(dst, message []byte, nonce [12]byte, key [16]byte) {
+	binary.BigEndian.PutUint32(dst[:4], 0x00040003)
+	copy(dst[4:16], nonce[:])
+	macOffset := len(dst) - 20
+	plaintext := make([]byte, macOffset-16)
+	defer clear(plaintext)
+	binary.BigEndian.PutUint32(plaintext[:4], uint32(len(message)))
+	copy(plaintext[4:], message)
 	block, _ := aes.NewCipher(key[:])
-	cipher.NewCBCEncrypter(block, bodyFormat.Cipher.Iv[:]).CryptBlocks(blob[16:176], plaintext[:])
+	cipher.NewCBCEncrypter(block, bodyFormat.Cipher.Iv[:]).CryptBlocks(dst[16:macOffset], plaintext)
 	subtle.XORBytes(key[:], key[:], bodyFormat.MacMask[:])
+	defer clear(key[:])
 	tag := hmac.New(sha1.New, key[:])
-	tag.Write(blob[:176])
-	copy(blob[176:], tag.Sum(nil))
+	tag.Write(dst[:macOffset])
+	copy(dst[macOffset:], tag.Sum(nil))
+}
+
+func sealBody(message [144]byte, nonce [12]byte, key [16]byte) (blob [196]byte) {
+	sealPacket(blob[:], message[:], nonce, key)
+	return
+}
+
+func sealStoreBody(message [156]byte, nonce [12]byte, key [16]byte) (blob [212]byte) {
+	sealPacket(blob[:], message[:], nonce, key)
 	return
 }

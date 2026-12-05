@@ -291,6 +291,8 @@ test('browser transfers appear before the server and keep their progress across 
     error: '',
     version: '',
     minimumOs: '',
+    releasedAt: '',
+    versionCount: 1,
     size: 1_000,
     createdAt: '2026-11-07T12:00:00Z',
     canManage: true,
@@ -506,7 +508,7 @@ test('deselected file metadata cannot authorize a later off-page selection', asy
   assert.equal(list.canShare.value, false)
   assert.equal(list.canManage.value, false)
   const selecting = list.selectAll()
-  requests[2]!.finish({ ids: ['owned'], readyIds: ['owned'], manageIds: ['owned'] })
+  requests[2]!.finish({ ids: ['owned'], readyIds: ['owned'], manageIds: ['owned'], retryIds: [] })
   await selecting
   assert.equal(list.canShare.value, true)
   assert.equal(list.canManage.value, true)
@@ -524,4 +526,87 @@ test('disposing a list discards queued table settings writes', async (t) => {
     requests.filter((request) => request.path.startsWith('/api/table-settings/')).length,
     1,
   )
+})
+
+test('catalog allows selecting already-downloaded apps for other versions', async (t) => {
+  const { list, requests } = catalog(t)
+  requests[0]!.finish(page('saved', { inLibrary: true }))
+  await setImmediate()
+  const row = list.rows.value[0]!
+  assert.equal(list.canSelect(row), true)
+  list.setSelection(['saved'])
+  assert.equal(list.marked.value.has('saved'), true)
+})
+
+test('library tracks readyIds, retryIds, and mixed selection state', async (t) => {
+  const { list, requests } = library(t, {
+    account: { id: 'owner' },
+    mode: { public: true, sharedLibrary: true, service: false },
+  } as Partial<State>)
+  requests[0]!.finish({
+    total: 4,
+    items: [
+      { id: 'r1', appId: '1', name: 'Ready', cursor: '1', status: 'done', canManage: true },
+      { id: 'f1', appId: '2', name: 'Failed', cursor: '2', status: 'failed', canManage: true },
+      { id: 'f2', appId: '-1', name: 'BadImport', cursor: '3', status: 'failed', canManage: true },
+      { id: 'f3', appId: '3', name: 'Foreign', cursor: '4', status: 'failed', canManage: false },
+    ],
+    next: false,
+    previous: false,
+  })
+  await setImmediate()
+  list.setSelection(['r1', 'f1', 'f2', 'f3'])
+  assert.deepEqual(list.readyIds.value, ['r1'])
+  assert.deepEqual(list.retryIds.value, ['f1'])
+  assert.equal(list.canShare.value, true)
+  assert.equal(list.canRetry.value, true)
+  assert.equal(list.hasNonReadySelected.value, true)
+  list.setSelection(['r1'])
+  assert.equal(list.hasNonReadySelected.value, false)
+  assert.equal(list.canRetry.value, false)
+})
+
+test('library tracks multiVersionIds from visible rows and server selection', async (t) => {
+  const { list, requests } = library(t)
+  requests[0]!.finish({
+    total: 2,
+    items: [
+      {
+        id: 'single',
+        appId: '1',
+        name: 'Single',
+        cursor: '1',
+        status: 'done',
+        canManage: true,
+        versionCount: 1,
+      },
+      {
+        id: 'multi',
+        appId: '2',
+        name: 'Multi',
+        cursor: '2',
+        status: 'done',
+        canManage: true,
+        versionCount: 3,
+      },
+    ],
+    next: false,
+    previous: false,
+  })
+  await setImmediate()
+  list.setSelection(['single'])
+  assert.equal(list.hasMultiVersionSelected.value, false)
+  list.setSelection(['single', 'multi'])
+  assert.equal(list.hasMultiVersionSelected.value, true)
+  assert.deepEqual(list.multiVersionIds.value, ['multi'])
+  const selecting = list.selectAll()
+  requests[1]!.finish({
+    ids: ['single', 'multi', 'off-page-multi'],
+    readyIds: ['single', 'multi', 'off-page-multi'],
+    manageIds: ['single', 'multi', 'off-page-multi'],
+    retryIds: [],
+    multiVersionIds: ['multi', 'off-page-multi'],
+  })
+  await selecting
+  assert.deepEqual(list.multiVersionIds.value, ['multi', 'off-page-multi'])
 })

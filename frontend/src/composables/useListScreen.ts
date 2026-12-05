@@ -52,7 +52,7 @@ export function useListScreen<Row extends { id: string }, Dialog extends string>
 
   function toggleAll() {
     if (busy.value) return
-    if (list.allSelected) clearSelection()
+    if (list.marked.size > 0) clearSelection()
     else void selectAll()
   }
 

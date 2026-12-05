@@ -246,7 +246,7 @@ func writeHarRequest(ctx context.Context, w io.Writer, input debugHarFile, part 
 	comment := ""
 	if !address.IsAbs() {
 		address.Scheme, address.Host = "http", part.header.Get("Host")
-		if input.event.Source == "Apple" || strings.HasSuffix(address.Host, ":"+product.DefaultManifestPort) {
+		if input.event.Source == "Apple" || strings.HasSuffix(address.Host, ":"+product.DefManifestPort) {
 			address.Scheme = "https"
 		}
 		comment = "URL scheme inferred from capture source and port."

@@ -2,10 +2,15 @@ import { readFileSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
 import type {
   CatalogItem,
+  DrmKeyExport,
+  DrmKeyImportRequest,
+  DrmKeySummary,
   InstallationProgress,
   LibraryItem,
   LibrarySelectionResult,
+  PackageDetails,
   Selection,
+  SharePreflight,
   State,
 } from '../src/api/types'
 
@@ -86,10 +91,22 @@ export async function fakeApi(
     logins = 0,
     signedInAt = ''
   let activeShare: { id: string; url: string; count: number; icon: string } | null = null
+  let drmKeys: DrmKeySummary[] = [
+    {
+      dsid: account.id,
+      label: account.email,
+      userHex: '12345678',
+      keyIds: [5],
+      source: 'auto',
+      current: true,
+      updatedAt: '2026-10-25T10:00:00Z',
+    },
+  ]
   const overrides: StateOverrides = {}
   const tables: State['tables'] = {
     shares: { value: { sort: 'createdAt', direction: 'desc' }, revision: 1 },
     catalog: { value: { sort: 'name', direction: 'asc', delisted: true }, revision: 1 },
+    store: { value: { sort: 'name', direction: 'asc' }, revision: 1 },
     library: { value: { sort: 'name', direction: 'asc', mine: true }, revision: 1 },
   }
   await page.route('**/api/**', async (route) => {
@@ -106,6 +123,7 @@ export async function fakeApi(
             sharedLibrary: false,
             service: false,
             admin,
+            storeAdmin: false,
             debug,
             ish: false,
             ...mode,
@@ -150,10 +168,72 @@ export async function fakeApi(
           catalogApps: 2,
           delistedApps: 1,
           signedInAt: '',
-          apple: null,
-          appleError: '',
+          passwordSaved: true,
+          drm: {
+            status: 'ready',
+            error: '',
+            userHex: '12345678',
+            keyIds: [5],
+            updatedAt: '2026-10-25T10:00:00Z',
+          },
         },
       })
+      return
+    }
+    if (path === '/api/drm-keys' && request.method() === 'GET') {
+      await route.fulfill({ json: { items: drmKeys } })
+      return
+    }
+    if (path === '/api/drm-keys/retry' && request.method() === 'POST') {
+      await route.fulfill({ status: 202 })
+      return
+    }
+    if (path === '/api/drm-keys/import' && request.method() === 'POST') {
+      const req = request.postDataJSON() as DrmKeyImportRequest
+      const raw = (req.data ?? '').trim()
+      const doc = JSON.parse(
+        raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8'),
+      )
+      const item: DrmKeySummary = {
+        dsid: String(doc.dsid),
+        label: req.label || doc.label || '',
+        userHex: String(doc.user).replace(/^0x/i, '').toLowerCase(),
+        keyIds: (doc.keys as Array<{ id: number }>).map((k) => Number(k.id)),
+        source: 'imported',
+        current: String(doc.dsid) === account.id,
+        updatedAt: '2026-10-25T10:00:00Z',
+      }
+      drmKeys = [item, ...drmKeys.filter((k) => k.dsid !== item.dsid)]
+      await route.fulfill({ json: item })
+      return
+    }
+    if (request.method() === 'POST' && /^\/api\/drm-keys\/[^/]+\/export$/.test(path)) {
+      const dsid = path.split('/')[3]!
+      const entry = drmKeys.find((k) => k.dsid === dsid)
+      if (!entry) {
+        await route.fulfill({ status: 404, json: { code: 'not_found' } })
+        return
+      }
+      const doc = {
+        v: 1,
+        dsid: entry.dsid,
+        user: entry.userHex,
+        keys: entry.keyIds.map((id) => ({ id, key: '00112233445566778899aabbccddeeff' })),
+        ...(entry.label ? { label: entry.label } : {}),
+      }
+      await route.fulfill({
+        json: {
+          token: Buffer.from(JSON.stringify(doc)).toString('base64'),
+          json: JSON.stringify(doc, null, 2) + '\n',
+          filename: `appleseum-drm-key-${entry.dsid}.json`,
+        } satisfies DrmKeyExport,
+      })
+      return
+    }
+    if (request.method() === 'DELETE' && /^\/api\/drm-keys\/[^/]+$/.test(path)) {
+      const dsid = path.split('/')[3]!
+      drmKeys = drmKeys.filter((k) => k.dsid !== dsid)
+      await route.fulfill({ status: 204 })
       return
     }
     if (path === '/api/admin/device') {
@@ -231,6 +311,8 @@ export async function fakeApi(
               error: '',
               version: '1.0',
               minimumOs: '',
+              releasedAt: '2026-10-20T12:00:00Z',
+              versionCount: 1,
               size: 1_234_567,
               createdAt: '2026-10-25T10:00:00Z',
               canManage: true,
@@ -241,6 +323,137 @@ export async function fakeApi(
           next: false,
           previous: false,
         },
+      })
+      return
+    }
+    if (request.method() === 'POST' && path.startsWith('/api/library/unbind/')) {
+      const id = path.split('/').at(-1) ?? ''
+      await route.fulfill({
+        json: {
+          id,
+          appId: '1001',
+          name: 'Example App',
+          bundle: 'com.example.app',
+          developer: 'Example Developer',
+          developerUrl: 'https://apps.apple.com/developer/id123456',
+          source: 'appstore',
+          sourceStore: '',
+          version: '1.0',
+          minimumOs: '16.0',
+          releasedAt: '2026-10-20T12:00:00Z',
+          size: 1_234_567,
+          createdAt: '2026-10-25T10:00:00Z',
+          canManage: true,
+          versions: [],
+          codeSign: {
+            status: 'apple_app_store',
+            integrity: 'valid',
+            signer: 'Apple iPhone OS Application Signing',
+            issuer: 'Apple iPhone Certification Authority',
+            teamId: 'TEAM123456',
+            identifier: 'com.example.app',
+            hasCodeResources: true,
+            hasProvisioningProfile: false,
+            hasPreEncryptHashes: true,
+          },
+          fairPlay: {
+            encrypted: true,
+            sinf: 'absent',
+            recipe: 'ready',
+            canUnbind: false,
+            canBindCurrentAccount: true,
+            canBindAnyAccount: true,
+            metadata: 'catalog',
+            privacy: 'clean',
+            accountHint: '',
+            portableManifest: 'valid',
+            portableRecipeCount: 1,
+            portableVerify: 'verified',
+            manifestSinfPaths: [],
+            manifestReplicationCount: 0,
+          },
+          sinfs: [],
+        } satisfies PackageDetails,
+      })
+      return
+    }
+    if (path.startsWith('/api/library/details/')) {
+      const id = path.split('/').at(-1) ?? ''
+      await route.fulfill({
+        json: {
+          id,
+          appId: '1001',
+          name: 'Example App',
+          bundle: 'com.example.app',
+          developer: 'Example Developer',
+          developerUrl: 'https://apps.apple.com/developer/id123456',
+          source: 'appstore',
+          sourceStore: '',
+          version: '1.0',
+          minimumOs: '16.0',
+          releasedAt: '2026-10-20T12:00:00Z',
+          size: 1_234_567,
+          createdAt: '2026-10-25T10:00:00Z',
+          canManage: true,
+          versions: [],
+          codeSign: {
+            status: 'apple_app_store',
+            integrity: 'valid',
+            signer: 'Apple iPhone OS Application Signing',
+            issuer: 'Apple iPhone Certification Authority',
+            teamId: 'TEAM123456',
+            identifier: 'com.example.app',
+            hasCodeResources: true,
+            hasProvisioningProfile: false,
+            hasPreEncryptHashes: true,
+          },
+          fairPlay: {
+            encrypted: true,
+            sinf: 'bound',
+            recipe: 'absent',
+            canUnbind: false,
+            canBindCurrentAccount: false,
+            canBindAnyAccount: false,
+            metadata: 'catalog',
+            privacy: 'sinf_traces',
+            accountHint: 'fixture@example.test; 0x12345678',
+            portableManifest: 'absent',
+            portableRecipeCount: 0,
+            portableVerify: '',
+            manifestSinfPaths: ['Payload/Example.app/SC_Info/Example.sinf'],
+            manifestReplicationCount: 2,
+          },
+          sinfs: [
+            {
+              path: 'Payload/Example.app/SC_Info/Example.sinf',
+              size: 1_032,
+              format: 'game',
+              scheme: 'itun',
+              userHex: '12345678',
+              keyId: 5,
+              ivivHex: '00112233445566778899aabbccddeeff',
+              name: 'fixture@example.test',
+              righ: [
+                { tag: 'veID', valueHex: '0x00001000', valueDec: 4_096, known: true },
+                { tag: 'tran', valueHex: '0xe0000000', valueDec: 3_758_096_384, known: true },
+              ],
+              privSize: 440,
+              privSha256: '0123456789abcdef',
+              signSize: 128,
+              signZero: false,
+              signSha256: 'fedcba9876543210',
+              synthetic: false,
+              itemMatch: true,
+              vendorMatch: true,
+              keyMatched: false,
+              privVerified: null,
+              machoVerify: '',
+              userCurrent: false,
+              userInKeyring: false,
+              userLabel: '',
+            },
+          ],
+        } satisfies PackageDetails,
       })
       return
     }
@@ -272,10 +485,45 @@ export async function fakeApi(
       )
       return
     }
+    if (/^\/api\/shares\/[^/]+\/qr$/.test(path) && request.method() === 'GET') {
+      await route.fulfill(
+        activeShare
+          ? {
+              contentType: 'image/svg+xml; charset=utf-8',
+              body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><rect width="25" height="25" fill="#fff"/><path fill="#000" d="M2 2h7v7H2z"/></svg>',
+            }
+          : { status: 404, json: { code: 'not_found' } },
+      )
+      return
+    }
     if (path === '/api/shares/test-share' && request.method() === 'GET') {
       await route.fulfill(
         activeShare ? { json: activeShare } : { status: 404, json: { code: 'not_found' } },
       )
+      return
+    }
+    if (path === '/api/shares/preflight' && request.method() === 'POST') {
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              id: '01900000-0000-7000-8000-000000000001',
+              name: 'Example App',
+              icon: '',
+              canManage: true,
+              fairPlay: 'open',
+              sinfUserHex: '',
+              accountHint: '',
+              canUnbind: false,
+              signature: 'ok',
+              codeSignStatus: 'apple_app_store',
+              codeSignIntegrity: 'valid',
+            },
+          ],
+          keys: drmKeys,
+          currentAccountUserHex: drmKeys[0]?.userHex ?? '12345678',
+        } satisfies SharePreflight,
+      })
       return
     }
     if (path === '/api/shares') {
@@ -291,19 +539,76 @@ export async function fakeApi(
     if (path === '/api/catalog/selection' || path === '/api/library/selection') {
       const input: Selection = request.postDataJSON()
       const library = path === '/api/library/selection'
-      let ids = library
-        ? ['01900000-0000-7000-8000-000000000001']
-        : apps.filter((app) => !app.inLibrary).map((app) => app.id)
+      let ids = library ? ['01900000-0000-7000-8000-000000000001'] : apps.map((app) => app.id)
       if (input.ids?.length) ids = ids.filter((id) => input.ids.includes(id))
       await route.fulfill({
         json: library
-          ? ({ ids, readyIds: ids, manageIds: ids } satisfies LibrarySelectionResult)
+          ? ({
+              ids,
+              readyIds: ids,
+              manageIds: ids,
+              retryIds: [],
+              multiVersionIds: [],
+            } satisfies LibrarySelectionResult)
           : { ids },
+      })
+      return
+    }
+    if (path === '/api/library/versions' && request.method() === 'POST') {
+      const input: { ids: string[] } = request.postDataJSON()
+      await route.fulfill({
+        json: {
+          groups: input.ids.map((id) => ({
+            id,
+            name: 'Example App',
+            icon: '',
+            versions: [
+              {
+                id,
+                version: '1.0',
+                minimumOs: '16.0',
+                releasedAt: '2026-10-20T12:00:00Z',
+                size: 1_234_567,
+                createdAt: '2026-10-25T10:00:00Z',
+                canManage: true,
+              },
+            ],
+          })),
+        },
       })
       return
     }
     if (path === '/api/catalog/refresh') {
       await route.fulfill({ status: 202 })
+      return
+    }
+    if (path === '/api/store/stores') {
+      await route.fulfill({
+        json: {
+          stores: [
+            {
+              id: 'hyperion-cs/appleseum-store',
+              name: 'Appleseum Store',
+              description: '',
+              homepage: '',
+              releaseId: 'r1',
+              syncedAt: '2026-10-25T10:00:00Z',
+              syncing: false,
+              error: '',
+              appCount: 0,
+            },
+          ],
+          defStore: 'hyperion-cs/appleseum-store',
+        },
+      })
+      return
+    }
+    if (path === '/api/store/catalog') {
+      await route.fulfill({ json: { items: [], total: 0, next: false, previous: false } })
+      return
+    }
+    if (path === '/api/store/selection') {
+      await route.fulfill({ json: { ids: [] } })
       return
     }
     await route.fulfill({ status: 204 })

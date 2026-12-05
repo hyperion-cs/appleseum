@@ -4,6 +4,7 @@ import { t, errorText } from '../i18n/index.ts'
 defineProps<{
   code?: string
   message?: string
+  busy?: boolean
   details?: readonly { name: string; code: string }[]
 }>()
 defineEmits<{ close: [] }>()
@@ -20,7 +21,8 @@ defineEmits<{ close: [] }>()
     </ul>
   </div>
   <div class="modal-actions">
-    <button class="primary" @click="$emit('close')">{{ t.gotIt }}</button>
+    <slot name="actions" />
+    <button class="primary" :disabled="busy" @click="$emit('close')">{{ t.gotIt }}</button>
   </div>
 </template>
 

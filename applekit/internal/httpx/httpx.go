@@ -19,13 +19,13 @@ import (
 )
 
 const (
-	DefaultRequestTimeout      = 90 * time.Second
-	DefaultDialTimeout         = 30 * time.Second
-	DefaultTcpKeepAlive        = dns.DefaultTcpKeepAlive
-	DefaultIdleConnTimeout     = 90 * time.Second
-	DefaultMaxIdleConns        = 32
-	DefaultMaxIdleConnsPerHost = 4
-	DefaultMaxConnsPerHost     = 4
+	DefRequestTimeout      = 90 * time.Second
+	DefDialTimeout         = 30 * time.Second
+	DefTcpKeepAlive        = dns.DefTcpKeepAlive
+	DefIdleConnTimeout     = 90 * time.Second
+	DefMaxIdleConns        = 32
+	DefMaxIdleConnsPerHost = 4
+	DefMaxConnsPerHost     = 4
 )
 
 // NewClient isolates pools by TLS profile; a nil jar creates a private cookie jar.
@@ -60,13 +60,13 @@ func NewClientWithOptions(jar http.CookieJar, options ClientOptions) *http.Clien
 			},
 			Protocols:           protocols,
 			DisableCompression:  true, // Preserve the actor's explicit Accept-Encoding.
-			MaxIdleConns:        DefaultMaxIdleConns,
-			MaxIdleConnsPerHost: DefaultMaxIdleConnsPerHost,
-			MaxConnsPerHost:     DefaultMaxConnsPerHost,
-			IdleConnTimeout:     DefaultIdleConnTimeout,
+			MaxIdleConns:        DefMaxIdleConns,
+			MaxIdleConnsPerHost: DefMaxIdleConnsPerHost,
+			MaxConnsPerHost:     DefMaxConnsPerHost,
+			IdleConnTimeout:     DefIdleConnTimeout,
 		}
 	}
-	return &http.Client{Jar: jar, Timeout: DefaultRequestTimeout, Transport: rt}
+	return &http.Client{Jar: jar, Timeout: DefRequestTimeout, Transport: rt}
 }
 
 // NoRedirect copies the client, sharing its transport and jar while changing redirect policy.
@@ -114,7 +114,7 @@ func (rt *roundTripper) CloseIdleConnections() {
 }
 
 func (p Profile) dialTls(ctx context.Context, network, addr string, options ClientOptions) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, DefaultDialTimeout)
+	ctx, cancel := context.WithTimeout(ctx, DefDialTimeout)
 	defer cancel()
 	dial := options.DialContext
 	if dial == nil {

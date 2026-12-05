@@ -8,8 +8,12 @@ function setup(t: import('node:test').TestContext) {
   const cleanups: (() => void)[] = []
   const restores: (() => void)[] = []
   let counter = 0
-  t.after(() => {
+  let active = true
+  t.after(async () => {
+    active = false
     for (const cleanup of cleanups.reverse()) cleanup()
+    await Promise.resolve()
+    await Promise.resolve()
     for (const restore of restores) restore()
   })
   class Element {
@@ -42,15 +46,27 @@ function setup(t: import('node:test').TestContext) {
     body: { style: { overflow: 'auto' } },
   })
   const window = new EventTarget()
+  const stack: Record<string, unknown>[] = [{}]
   const history = {
-    state: {} as Record<string, unknown>,
+    state: stack[0]!,
 
     pushState(value: Record<string, unknown>) {
+      stack.push(value)
+      this.state = value
+    },
+
+    replaceState(value: Record<string, unknown>) {
+      stack[stack.length - 1] = value
       this.state = value
     },
 
     back() {
-      this.state = {}
+      queueMicrotask(() => {
+        if (!active) return
+        if (stack.length > 1) stack.pop()
+        this.state = stack.at(-1)!
+        window.dispatchEvent(new Event('popstate'))
+      })
     },
   }
   for (const [key, value] of Object.entries({ document, window, history, HTMLElement: Element })) {
@@ -89,7 +105,7 @@ function setup(t: import('node:test').TestContext) {
     return { unmount, props, state, root, closes }
   }
 
-  return { mount, document, Element }
+  return { mount, document, Element, history, window }
 }
 
 function key(value: string, shiftKey = false) {
@@ -121,7 +137,7 @@ test('a rejected dismissal does not prevent closing later; Tab from the dialog r
   await nextTick()
 })
 
-test('only the top dialog handles Escape and scroll locking survives nested dialogs', (t) => {
+test('only the top dialog handles Escape and scroll locking survives nested dialogs', async (t) => {
   const { mount, document } = setup(t)
   const parent = mount(),
     child = mount()
@@ -135,4 +151,57 @@ test('only the top dialog handles Escape and scroll locking survives nested dial
   assert.equal(parent.closes.length, 1)
   parent.unmount()
   assert.equal(document.body.style.overflow, 'auto')
+  await Promise.resolve()
+  await Promise.resolve()
+})
+
+test('replacing a modal reuses its history entry instead of closing the new modal', async (t) => {
+  const { mount, history } = setup(t)
+  const first = mount()
+  const firstModalId = history.state.modal
+  assert.ok(firstModalId)
+
+  first.unmount()
+  const second = mount()
+  assert.notEqual(history.state.modal, firstModalId)
+
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(second.closes.length, 0)
+
+  second.unmount()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(history.state, {})
+})
+
+test('an async replacement modal survives the previous modal’s delayed history.back', async (t) => {
+  const { mount, history, window } = setup(t)
+  const pendingBack: (() => void)[] = []
+  const originalBack = history.back.bind(history)
+  history.back = () => {
+    pendingBack.push(originalBack)
+  }
+
+  const first = mount()
+  const firstModalId = history.state.modal
+  assert.ok(firstModalId)
+
+  first.unmount()
+  await Promise.resolve()
+  assert.equal(pendingBack.length, 1)
+
+  const second = mount()
+  const secondModalId = history.state.modal
+  assert.ok(secondModalId)
+  assert.notEqual(secondModalId, firstModalId)
+
+  pendingBack.shift()!()
+  await Promise.resolve()
+  assert.equal(second.closes.length, 0)
+  assert.equal(history.state.modal, secondModalId)
+
+  history.state = {}
+  window.dispatchEvent(new Event('popstate'))
+  assert.equal(second.closes.length, 1)
 })

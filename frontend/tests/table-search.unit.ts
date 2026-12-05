@@ -29,21 +29,24 @@ function setup(t: import('node:test').TestContext, minimum?: number) {
 
 test('table search emits only empty or sufficiently long Unicode queries', async (t) => {
   const { state, props, emitted } = setup(t, minSearchLength)
-  for (const value of ['a', 'ab', 'я', 'ёж', '🙂', '🙂🙂']) {
+  for (const value of ['a', 'я', '🙂']) {
     state.draft = value
     await nextTick()
   }
   assert.deepEqual(emitted, [])
-  state.draft = '🙂🙂я'
+  state.draft = '🙂🙂'
   await nextTick()
-  assert.deepEqual(emitted, ['🙂🙂я'])
+  assert.deepEqual(emitted, ['🙂🙂'])
   state.draft = 'ab'
   await nextTick()
-  assert.deepEqual(emitted, ['🙂🙂я', ''])
-  assert.equal(state.draft, 'ab')
+  assert.deepEqual(emitted, ['🙂🙂', 'ab'])
   state.draft = 'a'
   await nextTick()
-  assert.deepEqual(emitted, ['🙂🙂я', ''])
+  assert.deepEqual(emitted, ['🙂🙂', 'ab', ''])
+  assert.equal(state.draft, 'a')
+  state.draft = 'ёж'
+  await nextTick()
+  assert.deepEqual(emitted, ['🙂🙂', 'ab', '', 'ёж'])
   props.query = 'restored'
   await nextTick()
   assert.equal(state.draft, 'restored')

@@ -205,13 +205,13 @@ func TestProfileSummaryIsLocalAndScopedToAccount(t *testing.T) {
 	}
 	var result wire.ProfileSummary
 	raw := h.request(t, "GET", "/api/profile", nil, 200, &result)
-	if result.CatalogApps != 2 || result.DelistedApps != 1 || result.SignedInAt != "2023-11-14T22:13:20Z" {
+	if result.CatalogApps != 2 || result.DelistedApps != 1 || result.SignedInAt != "2023-11-14T22:13:20Z" || result.PasswordSaved || result.Drm.Status != wire.DrmAbsent {
 		t.Fatal("wrong account summary", result)
 	}
 	var doc map[string]any
 	json.Unmarshal(raw, &doc)
 	if len(doc) != 5 {
-		t.Fatal("unexpected profile fields")
+		t.Fatal("unexpected profile fields", len(doc), doc)
 	}
 }
 
@@ -253,7 +253,7 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 	if restores != 0 {
 		t.Fatal("local metadata update opened Apple secrets")
 	}
-	h.request(t, "POST", "/api/profile/refresh", nil, 200, nil)
+	h.refresh(t)
 	if restores != 1 || restoredSettings.Locale != "ru_KZ" || restoredSettings.TimeZone != "Asia/Almaty" {
 		t.Fatal("next Apple operation did not read the updated metadata")
 	}
@@ -368,7 +368,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 	if state.Account == nil || state.Auth.State != wire.AuthReady || signedInAt(state) != "2023-11-14T22:13:20Z" {
 		t.Fatal("OS update ended the session or changed its sign-in time")
 	}
-	h.request(t, "POST", "/api/profile/refresh", nil, 200, nil)
+	h.refresh(t)
 	if restoredVersion != "27.2" {
 		t.Fatal("next Apple operation did not use the new OS version")
 	}

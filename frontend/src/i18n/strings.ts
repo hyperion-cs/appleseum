@@ -6,6 +6,7 @@ import * as shares from './groups/shares.ts'
 import * as settings from './groups/settings.ts'
 import * as profile from './groups/profile.ts'
 import * as debug from './groups/debug.ts'
+import * as storeAdmin from './groups/storeAdmin.ts'
 import * as errors from './groups/errors.ts'
 
 // A group per screen keeps parallel changes apart; keys are unique across groups.
@@ -18,6 +19,7 @@ export const ru = {
   ...settings.ru,
   ...profile.ru,
   ...debug.ru,
+  ...storeAdmin.ru,
   ...errors.ru,
 }
 export type Strings = typeof ru
@@ -30,5 +32,6 @@ export const en: Strings = {
   ...settings.en,
   ...profile.en,
   ...debug.en,
+  ...storeAdmin.en,
   ...errors.en,
 }

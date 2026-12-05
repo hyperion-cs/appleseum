@@ -197,18 +197,20 @@ func TestImportPublicOwnershipAndSharedLibrary(t *testing.T) {
 			}
 			serviceId := upload(admin, admin.csrf, 201)
 			owner.request("GET", "/api/library?mine=false", nil, 200, &page)
-			want := int64(1)
-			if shared {
-				want = 2
+			if page.Total != 1 {
+				t.Fatalf("service upload visibility: got %d, want 1", page.Total)
 			}
-			if page.Total != want {
-				t.Fatalf("service upload visibility: got %d, want %d", page.Total, want)
+			if shared && page.Items[0].VersionCount != 2 {
+				t.Fatalf("expected shared upload to group versions: %+v", page.Items[0])
+			}
+			if !shared && page.Items[0].VersionCount != 1 {
+				t.Fatalf("private mode should not see service upload: %+v", page.Items[0])
 			}
 			owner.request("POST", "/api/logout", nil, 204, nil)
 			owner.state()
 			owner.login("one@example.test", "fixture")
 			owner.request("GET", "/api/library?mine=false", nil, 200, &page)
-			if page.Total != want {
+			if page.Total != 1 || (shared && page.Items[0].VersionCount != 2) {
 				t.Fatal("import lost after re-login", page)
 			}
 			admin.request("POST", "/api/library/delete", wire.Selection{Ids: []string{id, serviceId}}, 204, nil)

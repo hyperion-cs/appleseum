@@ -135,7 +135,10 @@ function closeDialog() {
             class="debug-har"
             :disabled="!log.selected.size || log.downloading"
             :aria-busy="log.downloading"
-            :aria-label="t.debugDownloadHar + (log.selected.size ? ` (${log.selected.size})` : '')"
+            :aria-label="
+              t.debugDownloadHar +
+              (log.selected.size ? ' ' + t.countInParens(log.selected.size) : '')
+            "
             :title="t.debugDownloadHar"
             @click="log.downloadHar"
           >
@@ -143,7 +146,7 @@ function closeDialog() {
             <span>
               <span class="debug-action-label">{{ t.debugDownloadHar }}</span>
               <span class="debug-har-short" aria-hidden="true">HAR</span>
-              <template v-if="log.selected.size">({{ log.selected.size }})</template>
+              <template v-if="log.selected.size">{{ t.countInParens(log.selected.size) }}</template>
             </span>
           </button>
           <button :disabled="log.downloading" @click="log.download('/debug/csv', 'events.csv')">

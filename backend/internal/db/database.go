@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	schemaVersion = 1
+	schemaVersion = 2
 	// The driver runs these on every connection it opens. database/sql replaces
 	// a connection after some failures, such as a canceled query, and a PRAGMA
 	// run once at startup would not reach the new one: SQLite would then stop
@@ -55,19 +55,33 @@ func Open(dir string) (*Db, error) {
 func (d *Db) Close() error { return d.conn.Close() }
 
 func (d *Db) prepare(ctx context.Context) error {
+	var version int
+	if err := d.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > schemaVersion {
+		return fmt.Errorf("database schema %d is newer than this build", version)
+	}
 	if err := removeFiles(filepath.Join(d.dir, "packages"), func(name string) bool {
-		return strings.HasSuffix(name, ".partial") || strings.HasSuffix(name, ".tmp") || strings.HasPrefix(name, ".download-") || strings.HasPrefix(name, ".ipa-") || strings.HasPrefix(name, ".space-")
+		return strings.HasSuffix(name, ".partial") || strings.HasSuffix(name, ".tmp") || strings.HasPrefix(name, ".download-") || strings.HasPrefix(name, ".ipa-") || strings.HasPrefix(name, ".repack-") || strings.HasPrefix(name, ".space-")
 	}); err != nil {
 		return err
 	}
-	if err := d.migrate(ctx); err != nil {
+	if version > 0 {
+		if err := d.recoverPackages(ctx); err != nil {
+			return err
+		}
+	}
+	if err := d.migrate(ctx, version); err != nil {
 		return err
 	}
 	if err := os.Chmod(filepath.Join(d.dir, "metadata.db"), 0o600); err != nil {
 		return err
 	}
-	if err := d.recoverPackages(ctx); err != nil {
-		return err
+	if version == 0 {
+		if err := d.recoverPackages(ctx); err != nil {
+			return err
+		}
 	}
 	if _, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error=? WHERE status IN "+statusList(wire.Downloading, wire.Preparing), wire.Failed, fault.Interrupted); err != nil {
 		return err
@@ -91,11 +105,7 @@ func (d *Db) prepare(ctx context.Context) error {
 	})
 }
 
-func (d *Db) migrate(ctx context.Context) error {
-	var version int
-	if err := d.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
+func (d *Db) migrate(ctx context.Context, version int) error {
 	if version > schemaVersion {
 		return fmt.Errorf("database schema %d is newer than this build", version)
 	}
@@ -104,7 +114,22 @@ func (d *Db) migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err = d.tx(ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, string(script)); return err }); err != nil {
+		if err = d.tx(ctx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, string(script)); err != nil {
+				return err
+			}
+			if next == 2 {
+				if version > 0 {
+					if err := d.backfillPackageMetadataTx(ctx, tx); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.ExecContext(ctx, "PRAGMA user_version=2"); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			return fmt.Errorf("migration %d: %w", next, err)
 		}
 	}

@@ -22,3 +22,11 @@ export interface TablePagination {
   disabled?: boolean
   pending?: PageDirection | ''
 }
+
+export interface IssueRow {
+  id: string
+  name: string
+  icon: string
+  tone: 'danger' | 'warning'
+  reason: string
+}

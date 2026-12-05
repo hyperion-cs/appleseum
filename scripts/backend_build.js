@@ -13,11 +13,17 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync, brotliCompressSync, constants } from "node:zlib";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const frontendOnly =
-  process.argv.length === 3 && process.argv[2] === "--frontend-only";
-if (process.argv.length > 2 && !frontendOnly) {
-  throw new Error("Usage: node scripts/backend_build.js [--frontend-only]");
+const arg = process.argv[2];
+if (
+  process.argv.length > 3 ||
+  (arg !== undefined && arg !== "--frontend-only" && arg !== "--ldflags")
+) {
+  throw new Error(
+    "Usage: node scripts/backend_build.js [--frontend-only | --ldflags]",
+  );
 }
+const frontendOnly = arg === "--frontend-only";
+const ldflagsOnly = arg === "--ldflags";
 const version = process.env.APPLESEUM_VERSION ?? productVersion;
 if (
   !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(
@@ -27,7 +33,7 @@ if (
   throw new Error(`Invalid APPLESEUM_VERSION: ${version}`);
 }
 
-// The commit the frontend was built from, abbreviated as GitHub does, with "-x"
+// The commit the build was produced from, abbreviated as GitHub does, with "-x"
 // when the working tree had uncommitted changes. A tree without git history,
 // such as a container build, has none unless APPLESEUM_COMMIT supplies it,
 // as a full or abbreviated hash.
@@ -46,6 +52,16 @@ if (!parts) {
   throw new Error(`Invalid APPLESEUM_COMMIT: ${source}`);
 }
 const commit = parts[1] ? parts[1].slice(0, 7) + (parts[2] ?? "") : "";
+const ldflags = [
+  "-s",
+  "-w",
+  `-X appleseum/backend/internal/product.Version=${version}`,
+  ...(commit ? [`-X appleseum/backend/internal/product.Commit=${commit}`] : []),
+].join(" ");
+if (ldflagsOnly) {
+  process.stdout.write(ldflags + "\n");
+  process.exit(0);
+}
 const entryPages = new Set(
   [...Object.values(routePaths), ...Object.keys(routeRedirects)].map((path) =>
     path.slice(1),
@@ -135,7 +151,7 @@ try {
     run("go", [
       "build",
       "-trimpath",
-      `-ldflags=-s -w -X appleseum/backend/internal/product.Version=${version}`,
+      `-ldflags=${ldflags}`,
       "-o",
       join(build, productName + (windows ? ".exe" : "")),
       "./backend/cmd/appleseum",

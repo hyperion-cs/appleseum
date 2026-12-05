@@ -24,9 +24,17 @@ export function useLibrary(
   const alive = useAlive()
   const ready = reactive(new Set<string>())
   const manageable = reactive(new Set<string>())
+  const retryable = reactive(new Set<string>())
+  const multiVersion = reactive(new Set<string>())
   const canFilterMine = computed(
     () => state.value.mode.public && state.value.mode.sharedLibrary && !state.value.mode.service,
   )
+
+  const rowRetryEligible = (row: LibraryItem) =>
+    row.status === 'failed' && Number(row.appId) > 0 && row.canManage
+
+  const canRetryRow = (row: LibraryItem) =>
+    Boolean(state.value.account) && !state.value.mode.service && rowRetryEligible(row)
 
   // The browser's own upload leads the downloads until the server lists it.
   function withLocalTransfer(items: LibraryItem[]) {
@@ -42,12 +50,23 @@ export function useLibrary(
       if (!selected.has(row.id)) continue
       flag(manageable, row.id, row.canManage)
       flag(ready, row.id, row.status === 'done')
+      flag(retryable, row.id, rowRetryEligible(row))
+      flag(multiVersion, row.id, row.status === 'done' && (row.versionCount ?? 1) > 1)
     }
   }
 
   function trust(result: LibrarySelectionResult) {
-    for (const id of result.readyIds) if (list.marked.value.has(id)) ready.add(id)
-    for (const id of result.manageIds) if (list.marked.value.has(id)) manageable.add(id)
+    const readySet = new Set(result.readyIds)
+    const manageSet = new Set(result.manageIds)
+    const retrySet = new Set(result.retryIds ?? [])
+    const multiSet = new Set(result.multiVersionIds ?? [])
+    for (const id of result.ids) {
+      if (!list.marked.value.has(id)) continue
+      flag(ready, id, readySet.has(id))
+      flag(manageable, id, manageSet.has(id))
+      flag(retryable, id, retrySet.has(id))
+      flag(multiVersion, id, multiSet.has(id))
+    }
   }
 
   const list = useAppList<LibraryPage>('library', context, {
@@ -56,7 +75,7 @@ export function useLibrary(
       if (canFilterMine.value) params.set('mine', String(mine))
     },
     select(ids, rows) {
-      for (const flags of [ready, manageable])
+      for (const flags of [ready, manageable, retryable, multiVersion])
         for (const id of flags) if (!ids.has(id)) flags.delete(id)
       track(rows, ids)
     },
@@ -77,8 +96,14 @@ export function useLibrary(
 
   const selectedIds = () => [...list.marked.value]
   const local = (id: string) => id === localTransfer?.value?.id
-  const canShare = computed(
-    () => list.marked.value.size > 0 && selectedIds().every((id) => !local(id) && ready.has(id)),
+  const readyIds = computed(() => selectedIds().filter((id) => !local(id) && ready.has(id)))
+  const retryIds = computed(() => selectedIds().filter((id) => !local(id) && retryable.has(id)))
+  const multiVersionIds = computed(() => readyIds.value.filter((id) => multiVersion.has(id)))
+  const canShare = computed(() => readyIds.value.length > 0)
+  const hasNonReadySelected = computed(() => list.marked.value.size > readyIds.value.length)
+  const hasMultiVersionSelected = computed(() => multiVersionIds.value.length > 0)
+  const canRetry = computed(
+    () => Boolean(state.value.account) && !state.value.mode.service && retryIds.value.length > 0,
   )
   const canManage = computed(
     () =>
@@ -125,7 +150,14 @@ export function useLibrary(
     ...list,
     mine: list.filter,
     canFilterMine,
+    readyIds,
+    retryIds,
+    multiVersionIds,
+    hasNonReadySelected,
+    hasMultiVersionSelected,
     canShare,
+    canRetry,
+    canRetryRow,
     canManage,
     canSelect: (_: LibraryItem) => true,
     selectedIds,

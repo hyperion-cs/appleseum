@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	DefaultVersionLimit = 5
+	DefVersionLimit = 5
 )
 
 const (
@@ -38,12 +38,34 @@ func (e *RemoteError) Unwrap() error { return e.Err }
 
 // Refresh replaces the saved purchase list with Apple's and caches its artwork.
 func Refresh(ctx context.Context, s *db.Db, icons *library.Icons, call account.Call, owner, sessionId string, progress func(float64)) error {
+	known, err := s.AppPlatforms(ctx, owner)
+	if err != nil {
+		return err
+	}
+	resolved := map[int64]bool{}
 	var apps []applekit.CatalogApp
-	err := call(ctx, func(session account.Session) error {
+	err = call(ctx, func(session account.Session) error {
 		var err error
+		if cached, ok := session.(account.CatalogCacheSession); ok {
+			for appId, isIos := range resolved {
+				known[appId] = isIos
+			}
+			apps, err = cached.CatalogWithOptions(ctx, applekit.CatalogOptions{
+				KnownIos: known,
+				OnPlatformResolved: func(appId int64, isIos bool) {
+					resolved[appId] = isIos
+				},
+			}, func(value float64) { progress(value * fetchWeight / 100) })
+			return err
+		}
 		apps, err = session.Catalog(ctx, func(value float64) { progress(value * fetchWeight / 100) })
 		return err
 	})
+	if len(resolved) > 0 && ctx.Err() == nil {
+		if saveErr := s.SaveAppPlatforms(ctx, owner, resolved); saveErr != nil && err == nil {
+			return saveErr
+		}
+	}
 	if err != nil {
 		return &RemoteError{err}
 	}
@@ -52,7 +74,7 @@ func Refresh(ctx context.Context, s *db.Db, icons *library.Icons, call account.C
 }
 
 func versionPage(input wire.VersionPageRequest) (paging.Page, error) {
-	page, err := paging.NewPage(cmp.Or(input.Limit, DefaultVersionLimit), input.Cursor, input.Move)
+	page, err := paging.NewPage(cmp.Or(input.Limit, DefVersionLimit), input.Cursor, input.Move)
 	if err != nil || page.After == nil {
 		return page, err
 	}
@@ -70,16 +92,16 @@ func authentication(err error) bool {
 }
 
 // Versions reads one page of an app's versions and asks Apple only for versions it has not described yet.
-func Versions(ctx context.Context, s *db.Db, call account.Call, owner string, appId int64, input wire.VersionPageRequest, progress func(int)) (wire.VersionPage, error) {
+func Versions(ctx context.Context, s *db.Db, call account.Call, scope db.Scope, appId int64, input wire.VersionPageRequest, progress func(int)) (wire.VersionPage, error) {
 	page, err := versionPage(input)
 	if err != nil {
 		return wire.VersionPage{}, err
 	}
-	name, err := s.CatalogName(ctx, owner, appId)
+	name, err := s.CatalogName(ctx, scope.Owner, appId)
 	if err != nil {
 		return wire.VersionPage{}, err
 	}
-	list, err := s.VersionList(ctx, owner, appId)
+	list, err := s.VersionList(ctx, scope.Owner, appId)
 	if err != nil {
 		return wire.VersionPage{}, err
 	}
@@ -92,11 +114,11 @@ func Versions(ctx context.Context, s *db.Db, call account.Call, owner string, ap
 		if err = call(ctx, func(session account.Session) error { ids, latest, err = session.Versions(ctx, appId); return err }); err != nil {
 			return wire.VersionPage{}, &RemoteError{err}
 		}
-		if list, err = s.SaveVersionList(ctx, owner, appId, latest, ids); err != nil {
+		if list, err = s.SaveVersionList(ctx, scope.Owner, appId, latest, ids); err != nil {
 			return wire.VersionPage{}, err
 		}
 	}
-	result, err := s.Versions(ctx, owner, appId, list, page)
+	result, err := s.Versions(ctx, scope, appId, list, page)
 	if err != nil {
 		return result, err
 	}
@@ -137,9 +159,14 @@ func Versions(ctx context.Context, s *db.Db, call account.Call, owner string, ap
 			item.Error = fault.VersionUnavailable
 			continue
 		}
-		item.Version, item.MinimumOs = metadata.Version, metadata.MinimumOs
-		if err = s.SaveVersionMetadata(ctx, owner, appId, item.Id, metadata); err != nil {
+		item.Version, item.MinimumOs, item.ReleasedAt = metadata.Version, metadata.MinimumOs, metadata.ReleasedAt
+		if err = s.SaveVersionMetadata(ctx, scope.Owner, appId, item.Id, metadata); err != nil {
 			return wire.VersionPage{}, err
+		}
+		if !item.InLibrary {
+			if inLib, checkErr := s.VersionInLibrary(ctx, scope, appId, item.Id, metadata.Version, metadata.Build); checkErr == nil {
+				item.InLibrary = inLib
+			}
 		}
 	}
 	return result, nil

@@ -11,7 +11,7 @@ import { ApiError } from './errors.ts'
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
 type RequestOptions = Pick<
   AxiosRequestConfig,
-  'adapter' | 'responseType' | 'onUploadProgress' | 'signal'
+  'adapter' | 'responseType' | 'onUploadProgress' | 'onDownloadProgress' | 'signal'
 > & { body?: unknown; headers?: Record<string, string> }
 
 let demo: Promise<ReturnType<typeof import('./demo.ts').createDemo>> | undefined
@@ -73,7 +73,10 @@ export async function request<T = unknown>(
     })
   if (response.headers['x-appleseum-session-reset'] === '1') credentials.reset()
   if (malformed || response.status < 200 || response.status >= 300) {
-    const binary = options.responseType === 'stream' || options.responseType === 'blob'
+    const binary =
+      options.responseType === 'stream' ||
+      options.responseType === 'blob' ||
+      options.responseType === 'text'
     const error = ApiError.from(
       binary
         ? await new Response(response.data as BodyInit).json().catch(() => null)
@@ -99,5 +102,5 @@ export const api = {
 
   put: <T>(path: string, body: unknown, signal?: AbortSignal) => json<T>('PUT', path, body, signal),
 
-  delete: (path: string) => json<void>('DELETE', path),
+  delete: <T = void>(path: string) => json<T>('DELETE', path),
 }

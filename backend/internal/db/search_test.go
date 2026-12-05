@@ -78,8 +78,11 @@ func TestSearchMatchesLiteralSubstrings(t *testing.T) {
 		queries = append(queries, string(runes[start:min(len(runes), start+1+random.IntN(7))]))
 	}
 	for _, query := range queries {
+		if utf8.RuneCountInString(query) == 2 {
+			continue
+		}
 		want := queryStrings(t, s.conn, "SELECT id FROM catalog WHERE instr(fold(name),fold(?))>0 ORDER BY id", query)
-		if utf8.RuneCountInString(query) < 3 {
+		if utf8.RuneCountInString(query) < 2 {
 			want = []string{}
 		}
 		if got := searchResults(t, s.conn, catalogSearch, query); !slices.Equal(got, want) {
@@ -101,7 +104,7 @@ func TestSearchUpdatesAndRollbacks(t *testing.T) {
 		source searchSource
 		name   string
 	}{{catalogSearch, "catalog"}, {packageSearch, "package"}, {shareSearch, "owner"}} {
-		for _, size := range []int{3, len(item.name)} {
+		for _, size := range []int{2, 3, len(item.name)} {
 			if got := searchResults(t, s.conn, item.source, item.name[:size]); !slices.Equal(got, []string{"same"}) {
 				t.Fatal(item, size, got)
 			}
@@ -142,6 +145,46 @@ func TestSearchUpdatesAndRollbacks(t *testing.T) {
 	}
 	if _, err = s.conn.Exec("INSERT INTO search_names(search_names,rank) VALUES('integrity-check',1)"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err = s.conn.Exec("INSERT INTO search_words(search_words,rank) VALUES('integrity-check',1)"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTwoCharWordPrefixSearch(t *testing.T) {
+	s := testStore(t)
+	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('fixture');
+ INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES
+ ('vk','fixture',1,'VK Музыка',0),
+ ('client','fixture',2,'Клиент VK',0),
+ ('vkon','fixture',3,'ВКонтакте (VK)',0),
+ ('wb','fixture',4,'WB Курьер',0),
+ ('sber','fixture',5,'СберБанк Онлайн',0),
+ ('yo','fixture',6,'Ёжик',0),
+ ('ye','fixture',7,'Ежевика',0),
+ ('mid','fixture',8,'abcde',0),
+ ('num','fixture',9,'1С:Предприятие',0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		query string
+		want  []string
+	}{
+		{"vk", []string{"client", "vk", "vkon"}},
+		{"VK", []string{"client", "vk", "vkon"}},
+		{"wb", []string{"wb"}},
+		{"сб", []string{"sber"}},
+		{"ёж", []string{"yo"}},
+		{"еж", []string{"ye"}},
+		{"1с", []string{"num"}},
+		{"cd", []string{}},
+		{"a ", []string{}},
+		{"--", []string{}},
+		{"\"\"", []string{}},
+	} {
+		if got := searchResults(t, s.conn, catalogSearch, item.query); !slices.Equal(got, item.want) {
+			t.Fatalf("2-char query %q: got %v, want %v", item.query, got, item.want)
+		}
 	}
 }
 

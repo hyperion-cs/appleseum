@@ -36,10 +36,13 @@ func (r *Resolver) UnmarshalText(text []byte) error {
 
 // Config describes caller-owned HTTP endpoints without depending on its server.
 // Ish enables same-device installation compatibility for iSH on iOS/iPadOS.
+// RemoteHost is a LAN-reachable host (e.g. appleseum.local or a single LAN IP)
+// substituted when a non-iSH local request arrives over loopback.
 type Config struct {
 	Ish, Public            bool
 	Resolver               Resolver
 	BonjourName            string
+	RemoteHost             string
 	LocalHosts             []string
 	HttpPort, ManifestPort string
 }
@@ -90,6 +93,19 @@ func (h Config) InstallUrl(r Request, manifestPath string) string {
 	return InstallUrl(h.url(r, true, manifestPath))
 }
 
+// RemoteInstallUrl returns an install link reachable from another device, or
+// false when a local manifest URL still points to a loopback address.
+func (h Config) RemoteInstallUrl(r Request, manifestPath string) (string, bool) {
+	manifestUrl := h.url(r, true, manifestPath)
+	if !h.Public {
+		u, err := url.Parse(manifestUrl)
+		if err != nil || u.Hostname() == "" || isLoopbackHost(u.Hostname()) {
+			return "", false
+		}
+	}
+	return InstallUrl(manifestUrl), true
+}
+
 // Manifest returns the manifest with ready-to-use package URLs.
 func (h Config) Manifest(r Request, apps []App) ([]byte, error) {
 	items := make([]ManifestItem, len(apps))
@@ -112,6 +128,9 @@ func (h Config) url(r Request, manifest bool, path string) string {
 	scheme, port := "http", h.HttpPort
 	if manifest {
 		scheme, port = "https", h.ManifestPort
+	}
+	if manifest && !h.Public && !h.Ish && isLoopbackHost(host) && h.RemoteHost != "" && slices.Contains(h.Hosts(), h.RemoteHost) {
+		host = h.RemoteHost
 	}
 	if h.Ish {
 		// A nip.io alias reached the manifest through outside DNS; the IPA itself
@@ -159,4 +178,16 @@ func nipHost(ip net.IP) string {
 		return ""
 	}
 	return "ipv6-" + strings.ReplaceAll(ip.String(), ":", "-") + ".nip.io"
+}
+
+func isLoopbackHost(host string) bool {
+	trimmed := strings.TrimSuffix(host, ".")
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		trimmed = trimmed[1 : len(trimmed)-1]
+	}
+	if strings.EqualFold(trimmed, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsLoopback()
 }

@@ -211,10 +211,34 @@ func ConnState(c net.Conn, state http.ConnState) {
 	r.connections.Store(c, state)
 }
 
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusRecorder) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusRecorder) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func route(r *http.Request) string {
 	switch r.URL.Path {
 	case "/api/login", "/api/state", "/api/health", "/api/profile", "/api/debug":
 		return r.URL.Path
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/api/store-admin/"); ok {
+		return storeAdminRoute(rest)
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		return "/api/<other>"
@@ -222,18 +246,91 @@ func route(r *http.Request) string {
 	return "<frontend-or-file>"
 }
 
+func storeAdminRoute(rest string) string {
+	rest = strings.TrimSuffix(rest, "/")
+	if rest == "stores" {
+		return "/api/store-admin/stores"
+	}
+	afterStores, ok := strings.CutPrefix(rest, "stores/")
+	if !ok {
+		return "/api/store-admin/<other>"
+	}
+	parts := strings.Split(afterStores, "/")
+	if len(parts) < 2 {
+		return "/api/store-admin/<other>"
+	}
+	sub := parts[2:]
+	switch {
+	case len(sub) == 0:
+		return "/api/store-admin/stores/<repo>"
+	case len(sub) == 1 && (sub[0] == "token" || sub[0] == "sync" || sub[0] == "push" || sub[0] == "tags" || sub[0] == "publish"):
+		return "/api/store-admin/stores/<repo>/" + sub[0]
+	case len(sub) == 2 && sub[0] == "token" && sub[1] == "check":
+		return "/api/store-admin/stores/<repo>/token/check"
+	case len(sub) == 2 && sub[0] == "icons":
+		return "/api/store-admin/stores/<repo>/icons/<icon>"
+	case len(sub) == 2 && sub[0] == "check" && sub[1] == "upload":
+		return "/api/store-admin/stores/<repo>/check/upload"
+	case len(sub) == 3 && sub[0] == "check" && sub[1] == "library":
+		return "/api/store-admin/stores/<repo>/check/library/<id>"
+	case len(sub) == 2 && sub[0] == "add" && sub[1] == "upload":
+		return "/api/store-admin/stores/<repo>/add/upload"
+	case len(sub) == 3 && sub[0] == "add" && sub[1] == "library":
+		return "/api/store-admin/stores/<repo>/add/library/<id>"
+	case len(sub) == 3 && sub[0] == "versions":
+		return "/api/store-admin/stores/<repo>/versions/<version>"
+	case len(sub) == 2 && sub[0] == "tags":
+		return "/api/store-admin/stores/<repo>/tags/<id>"
+	case len(sub) == 2 && sub[0] == "apps":
+		return "/api/store-admin/stores/<repo>/apps/<app>"
+	default:
+		return "/api/store-admin/<other>"
+	}
+}
+
+func resolvedRoute(r *http.Request) string {
+	if r.Pattern != "" {
+		path := r.Pattern
+		if _, cut, found := strings.Cut(path, " "); found {
+			path = cut
+		}
+		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/manifests/") || strings.HasPrefix(path, "/packages/") {
+			return path
+		}
+		return "<frontend-or-file>"
+	}
+	return route(r)
+}
+
 func Handler(next http.Handler) http.Handler {
 	if !Enabled() {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		end := Begin("HTTP " + r.Method + " " + route(r))
-		defer end()
-		next.ServeHTTP(w, r)
+		rec := current.Load()
+		if rec == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		id := rec.sequence.Add(1)
+		op := operation{"HTTP " + r.Method + " " + route(r), time.Now()}
+		rec.pending.Store(id, op)
+		rec.log("begin #%d %s", id, op.name)
+		rw := &statusRecorder{ResponseWriter: w}
+		defer func() {
+			rec.pending.Delete(id)
+			status := rw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			rec.log("end #%d HTTP %s %s status=%d duration=%s", id, r.Method, resolvedRoute(r), status, time.Since(op.start))
+		}()
+		next.ServeHTTP(rw, r)
 	})
 }
 
 type traceKey struct{}
+type httpTraceKey struct{ label string }
 
 // Trace preserves the request and transport, including the Apple TLS profile.
 func Trace(ctx context.Context) context.Context {
@@ -245,22 +342,35 @@ func Trace(ctx context.Context) context.Context {
 	}
 	ctx = context.WithValue(ctx, traceKey{}, true)
 	ctx = applekit.WithDnsObserver(ctx, observeDns)
+	return TraceHttp(ctx, "apple")
+}
+
+// TraceHttp attaches a ClientTrace labeled for diagnostics without logging URLs, headers, or bodies.
+func TraceHttp(ctx context.Context, label string) context.Context {
+	if !Enabled() {
+		return ctx
+	}
+	key := httpTraceKey{label: label}
+	if ctx.Value(key) != nil {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, key, true)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		DNSStart: func(i httptrace.DNSStartInfo) { Log("apple DNS begin host=%s", i.Host) },
+		DNSStart: func(i httptrace.DNSStartInfo) { Log("%s DNS begin host=%s", label, i.Host) },
 		DNSDone: func(i httptrace.DNSDoneInfo) {
-			Log("apple DNS end addresses=%d ips=%v error=%s", len(i.Addrs), i.Addrs[:min(len(i.Addrs), 32)], Error(i.Err))
+			Log("%s DNS end addresses=%d ips=%v error=%s", label, len(i.Addrs), i.Addrs[:min(len(i.Addrs), 32)], Error(i.Err))
 		},
-		ConnectStart: func(network, address string) { Log("apple connect begin network=%s address=%s", network, address) },
+		ConnectStart: func(network, address string) { Log("%s connect begin network=%s address=%s", label, network, address) },
 		ConnectDone: func(network, address string, err error) {
-			Log("apple connect end network=%s address=%s error=%s", network, address, Error(err))
+			Log("%s connect end network=%s address=%s error=%s", label, network, address, Error(err))
 		},
-		TLSHandshakeStart: func() { Log("apple TLS begin") },
+		TLSHandshakeStart: func() { Log("%s TLS begin", label) },
 		TLSHandshakeDone: func(state tls.ConnectionState, err error) {
-			Log("apple TLS end error=%s version=%s cipher=%s protocol=%s", Error(err), tls.VersionName(state.Version), tls.CipherSuiteName(state.CipherSuite), state.NegotiatedProtocol)
+			Log("%s TLS end error=%s version=%s cipher=%s protocol=%s", label, Error(err), tls.VersionName(state.Version), tls.CipherSuiteName(state.CipherSuite), state.NegotiatedProtocol)
 		},
-		GotConn:              func(i httptrace.GotConnInfo) { Log("apple connection acquired reused=%t idle=%t", i.Reused, i.WasIdle) },
-		WroteRequest:         func(i httptrace.WroteRequestInfo) { Log("apple request written error=%s", Error(i.Err)) },
-		GotFirstResponseByte: func() { Log("apple first response byte") },
+		GotConn:              func(i httptrace.GotConnInfo) { Log("%s connection acquired reused=%t idle=%t", label, i.Reused, i.WasIdle) },
+		WroteRequest:         func(i httptrace.WroteRequestInfo) { Log("%s request written error=%s", label, Error(i.Err)) },
+		GotFirstResponseByte: func() { Log("%s first response byte", label) },
 	})
 }
 

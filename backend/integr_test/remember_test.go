@@ -26,7 +26,8 @@ type rememberedApple struct {
 	fakeApple
 	reject       bool
 	failure      error
-	profileCalls atomic.Int32
+	catalogCalls atomic.Int32
+	versionCalls atomic.Int32
 	signedInAt   time.Time
 }
 
@@ -40,22 +41,27 @@ func (f *rememberedApple) SessionParameters() applekit.SessionParameters {
 	return p
 }
 
-func (f *rememberedApple) Profile(context.Context) (applekit.AccountProfile, error) {
-	f.profileCalls.Add(1)
-	if f.failure != nil {
-		return applekit.AccountProfile{}, f.failure
-	}
-	if f.reject {
-		return applekit.AccountProfile{}, &applekit.SessionRejection{Operation: "profile", Reason: "authentication", Status: 401}
-	}
-	return applekit.AccountProfile{Nickname: "renewed"}, nil
-}
-
 func (f *rememberedApple) Catalog(ctx context.Context, progress func(float64)) ([]applekit.CatalogApp, error) {
+	f.catalogCalls.Add(1)
+	if f.failure != nil {
+		return nil, f.failure
+	}
 	if f.reject {
 		return nil, &applekit.SessionRejection{Operation: "purchases", Reason: "authentication", Status: 401}
 	}
 	return f.fakeApple.Catalog(ctx, progress)
+}
+
+func (f *rememberedApple) Versions(context.Context, int64) ([]string, string, error) {
+	f.versionCalls.Add(1)
+	if f.reject {
+		return nil, "", &applekit.SessionRejection{Operation: "versions", Reason: "authentication", Status: 401}
+	}
+	return []string{"100"}, "100", nil
+}
+
+func (f *rememberedApple) VersionInfo(context.Context, int64, string, func(float64)) (applekit.VersionMetadata, error) {
+	return applekit.VersionMetadata{Version: "1.0", Build: "100", MinimumOs: "16.0"}, nil
 }
 
 func rememberedHarness(t *testing.T, cfg server.Config) *harness {
@@ -101,7 +107,7 @@ func catalogResult(t *testing.T, h *harness) wire.State {
 	}
 }
 
-func TestRememberedCredentialsSurviveRestartAndRenewProfile(t *testing.T) {
+func TestRememberedCredentialsSurviveRestartAndRenewCatalog(t *testing.T) {
 	dir := t.TempDir()
 	old := &rememberedApple{fakeApple: fakeApple{owner: "remember"}, reject: true, signedInAt: time.Unix(1_700_000_000, 0)}
 	fresh := &rememberedApple{fakeApple: fakeApple{owner: "remember"}, signedInAt: old.signedInAt.Add(time.Hour)}
@@ -135,14 +141,17 @@ func TestRememberedCredentialsSurviveRestartAndRenewProfile(t *testing.T) {
 	if signedInAt(state) != old.signedInAt.UTC().Format(time.RFC3339) || profile.SignedInAt != signedInAt(state) {
 		t.Fatal("restored sign-in time changed before renewal", signedInAt(state), profile.SignedInAt)
 	}
-	if logins.Load() != 1 || old.profileCalls.Load() != 0 || profile.Apple != nil {
+	if !profile.PasswordSaved {
+		t.Fatal("profile did not report saved password after restart")
+	}
+	if logins.Load() != 1 || old.catalogCalls.Load() != 0 {
 		t.Fatal("opening profile triggered remembered login/Apple request")
 	}
-	body := h.request(t, "POST", "/api/profile/refresh", nil, 200, &profile)
-	if profile.Apple == nil || profile.Apple.Nickname != "renewed" || profile.AppleError != "" || logins.Load() != 2 || old.profileCalls.Load() != 1 || fresh.profileCalls.Load() != 1 {
-		t.Fatal("profile not transparently renewed", profile, logins.Load())
+	state = catalogResult(t, h)
+	h.request(t, "GET", "/api/profile", nil, 200, &profile)
+	if state.Catalog.Status != wire.CatalogReady || !profile.PasswordSaved || logins.Load() != 2 || old.catalogCalls.Load() != 1 || fresh.catalogCalls.Load() != 1 {
+		t.Fatal("session not transparently renewed", state, profile, logins.Load())
 	}
-	h.request(t, "GET", "/api/state", nil, 200, &state)
 	if signedInAt(state) != fresh.signedInAt.UTC().Format(time.RFC3339) || profile.SignedInAt != signedInAt(state) {
 		t.Fatal("automatic sign-in did not publish its new time", signedInAt(state), profile.SignedInAt)
 	}
@@ -155,20 +164,16 @@ func TestRememberedCredentialsSurviveRestartAndRenewProfile(t *testing.T) {
 	if signedInAt(state) != fresh.signedInAt.UTC().Format(time.RFC3339) || logins.Load() != 2 {
 		t.Fatal("restart changed renewed sign-in time or signed in again", signedInAt(state))
 	}
-	h.request(t, "GET", "/api/profile", nil, 200, nil)
-	if logins.Load() != 2 || fresh.profileCalls.Load() != 1 {
-		t.Fatal("cache made another login")
+	h.request(t, "GET", "/api/profile", nil, 200, &profile)
+	if logins.Load() != 2 || fresh.catalogCalls.Load() != 1 || !profile.PasswordSaved || credentialCount(t, dir) != 1 {
+		t.Fatal("reopening profile triggered Apple call or lost credentials")
 	}
+	var body []byte
 	for _, path := range []string{"/api/state", "/api/debug", "/api/profile"} {
 		body = append(body, h.request(t, "GET", path, nil, 200, nil)...)
 	}
 	if strings.Contains(string(body), "private-password-marker") {
 		t.Fatal("password leaked through API/debug")
-	}
-	h.request(t, "DELETE", "/api/profile", nil, 204, nil)
-	h.request(t, "GET", "/api/profile", nil, 200, &profile)
-	if profile.Apple != nil || profile.AppleError != "" || credentialCount(t, dir) != 1 || logins.Load() != 2 {
-		t.Fatal("profile clear forgot credentials, fetched Apple or kept cache")
 	}
 	h.request(t, "POST", "/api/logout", nil, 204, nil)
 	if credentialCount(t, dir) != 0 {
@@ -177,6 +182,10 @@ func TestRememberedCredentialsSurviveRestartAndRenewProfile(t *testing.T) {
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "remember@example.test", Password: "private-password-marker"}, 200, nil)
 	if credentialCount(t, dir) != 0 {
 		t.Fatal("unchecked login stored credentials")
+	}
+	h.request(t, "GET", "/api/profile", nil, 200, &profile)
+	if profile.PasswordSaved {
+		t.Fatal("profile reported saved password when remember was unchecked")
 	}
 }
 
@@ -211,7 +220,7 @@ func TestRememberedCatalogRenewsOnceAndKeepsOwner(t *testing.T) {
 			defer stopRemembered(h)
 			h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "same@example.test", Password: "fixture", Remember: true}, 200, nil)
 			if mode == "network operation" {
-				h.request(t, "POST", "/api/profile/refresh", nil, 200, nil)
+				catalogResult(t, h)
 				if logins.Load() != 1 {
 					t.Fatal("network error retried login")
 				}
@@ -267,7 +276,7 @@ func TestRememberedLoginNeedsOnlyNewVerificationCode(t *testing.T) {
 	}}})
 	defer stopRemembered(h)
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "verify@example.test", Password: "remembered-password", Remember: true}, 200, nil)
-	h.request(t, "POST", "/api/profile/refresh", nil, 200, nil)
+	catalogResult(t, h)
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
 	if state.Auth.State == wire.AuthReady || state.Auth.State != wire.AuthCode || logins.Load() != 2 {
@@ -311,10 +320,11 @@ func TestFailedLoginNeverStoresCredentials(t *testing.T) {
 }
 
 func TestRememberedConcurrentReadsShareOneRenewal(t *testing.T) {
+	dir := t.TempDir()
 	old := &rememberedApple{fakeApple: fakeApple{owner: "shared"}, reject: true}
 	fresh := &rememberedApple{fakeApple: fakeApple{owner: "shared"}}
 	var logins atomic.Int32
-	h := rememberedHarness(t, server.Config{DataDir: t.TempDir(), Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
+	h := rememberedHarness(t, server.Config{DataDir: dir, Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
 		if logins.Add(1) == 1 {
 			return old, nil
 		}
@@ -322,19 +332,28 @@ func TestRememberedConcurrentReadsShareOneRenewal(t *testing.T) {
 	}}})
 	defer stopRemembered(h)
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "shared@example.test", Password: "fixture", Remember: true}, 200, nil)
+	conn, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES(?,?,?,?,?)", "01900000-0000-7000-8000-000000000001", "shared", 1, "Fixture", false)
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var group sync.WaitGroup
 	for range 2 {
 		group.Go(func() {
-			var p wire.ProfileSummary
-			h.request(t, "POST", "/api/profile/refresh", nil, 200, &p)
-			if p.Apple == nil || p.AppleError != "" {
-				t.Error("concurrent profile did not recover", p)
+			var page wire.VersionPage
+			h.request(t, "POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: 2}, 200, &page)
+			if len(page.Items) == 0 {
+				t.Error("concurrent versions did not recover", page)
 			}
 		})
 	}
 	group.Wait()
-	if logins.Load() != 2 || fresh.profileCalls.Load() != 1 {
-		t.Fatal("concurrent reads duplicated renewal/fetch", logins.Load(), fresh.profileCalls.Load())
+	if logins.Load() != 2 || fresh.versionCalls.Load() != 1 {
+		t.Fatal("concurrent reads duplicated renewal/fetch", logins.Load(), fresh.versionCalls.Load())
 	}
 }
 
@@ -343,10 +362,10 @@ type rememberedDownload struct {
 	calls atomic.Int32
 }
 
-func (f *rememberedDownload) PrepareDownload(ctx context.Context, id int64, versionId string) (applekit.Download, error) {
+func (f *rememberedDownload) PrepareDownload(ctx context.Context, id int64, versionId string) (applekit.Download, applekit.DownloadInfo, error) {
 	f.calls.Add(1)
 	if f.reject {
-		return nil, &applekit.SessionRejection{Operation: "download", Reason: "token_expired", Status: 200}
+		return nil, applekit.DownloadInfo{}, &applekit.SessionRejection{Operation: "download", Reason: "token_expired", Status: 200}
 	}
 	return f.fakeApple.PrepareDownload(ctx, id, versionId)
 }
@@ -445,7 +464,7 @@ func TestManualUncheckedLoginRemovesPreviousCredentials(t *testing.T) {
 	}}})
 	defer stopRemembered(h)
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "optout@example.test", Password: "old", Remember: true}, 200, nil)
-	h.request(t, "POST", "/api/profile/refresh", nil, 200, nil)
+	catalogResult(t, h)
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "optout@example.test", Password: "new", Remember: false}, 200, nil)
 	if credentialCount(t, dir) != 0 {
 		t.Fatal("opt-out retained old credentials")

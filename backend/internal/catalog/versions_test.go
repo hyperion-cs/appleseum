@@ -27,7 +27,7 @@ func TestVersionCursorBounds(t *testing.T) {
 		t.Fatal("cursor without revision accepted")
 	}
 	input := wire.VersionPageRequest{Cursor: paging.Token(paging.Key{Id: "1", Value: float64(math.MaxInt32)}), Revision: revision}
-	if page, err := versionPage(input); err != nil || page.Limit != DefaultVersionLimit {
+	if page, err := versionPage(input); err != nil || page.Limit != DefVersionLimit {
 		t.Fatal(page, err)
 	}
 }

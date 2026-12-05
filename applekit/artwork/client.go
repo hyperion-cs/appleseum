@@ -62,7 +62,7 @@ func (c *Client) Fetch(ctx context.Context, raw string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", httpx.DefaultConfiguratorUserAgent)
+	req.Header.Set("User-Agent", httpx.DefConfiguratorUserAgent)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("artwork request failed")

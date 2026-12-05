@@ -2,9 +2,40 @@
 // Only the top dialog owns Escape, Tab and back navigation.
 const dialogs: string[] = []
 const focusable =
-  'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]'
+  'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]'
 const sheetMargin = 24
 let bodyOverflow = ''
+let orphanedHistoryEntry: string | null = null
+let pendingModalBacks = 0
+
+export function waitModalClose(): Promise<void> {
+  if (typeof window === 'undefined' || !history.state?.modal) return Promise.resolve()
+  return new Promise((resolve) => {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      window.removeEventListener('popstate', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, 300)
+    window.addEventListener('popstate', finish, { once: true })
+  })
+}
+
+function suppressUnmountedPopstate(event: PopStateEvent) {
+  if (pendingModalBacks <= 0) return
+  pendingModalBacks -= 1
+  if (pendingModalBacks === 0)
+    window.removeEventListener('popstate', suppressUnmountedPopstate, true)
+  const top = dialogs.at(-1)
+  if (!top) return
+  event.stopImmediatePropagation()
+  if (history.state?.modal !== top && typeof history.replaceState === 'function') {
+    history.replaceState({ ...history.state, modal: top }, '')
+  }
+}
 </script>
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
@@ -13,7 +44,7 @@ import Icon from './Icon.vue'
 import { t } from '../i18n/index.ts'
 
 const props = withDefaults(
-  defineProps<{ title: string; sheet?: boolean; dismissible?: boolean }>(),
+  defineProps<{ title: string; sheet?: boolean; wide?: boolean; dismissible?: boolean }>(),
   { dismissible: true },
 )
 const emit = defineEmits<{ close: [] }>()
@@ -81,7 +112,18 @@ onMounted(() => {
   }
   dialogs.push(entry)
   prior = document.activeElement
-  history.pushState({ ...history.state, modal: entry }, '')
+  const nextState = { ...history.state, modal: entry }
+  if (
+    orphanedHistoryEntry !== null &&
+    history.state?.modal === orphanedHistoryEntry &&
+    typeof history.replaceState === 'function'
+  ) {
+    orphanedHistoryEntry = null
+    history.replaceState(nextState, '')
+  } else {
+    orphanedHistoryEntry = null
+    history.pushState(nextState, '')
+  }
   root.value?.focus()
   if (props.sheet) fitViewport()
 })
@@ -91,22 +133,35 @@ onBeforeUnmount(() => {
   if (!dialogs.length) document.body.style.overflow = bodyOverflow
   if (wasTop && prior instanceof HTMLElement && prior.isConnected)
     prior.focus({ preventScroll: true })
-  if (history.state?.modal === entry) history.back()
+  if (history.state?.modal === entry) {
+    orphanedHistoryEntry = entry
+    queueMicrotask(() => {
+      if (orphanedHistoryEntry === entry) {
+        orphanedHistoryEntry = null
+        if (history.state?.modal === entry) {
+          if (pendingModalBacks === 0) {
+            window.addEventListener('popstate', suppressUnmountedPopstate, true)
+          }
+          pendingModalBacks += 1
+          history.back()
+        }
+      }
+    })
+  }
 })
 </script>
 <template>
   <Teleport to="body">
     <div
       class="overlay"
-      :class="{ 'sheet-overlay': sheet }"
+      :class="{ 'sheet-overlay': sheet, 'wide-overlay': wide }"
       :style="frame && { top: frame.top + 'px', height: frame.height + 'px', bottom: 'auto' }"
       @click.self="close"
     >
       <section
         ref="root"
         class="modal"
-        :class="{ 'sheet-modal': sheet }"
-        data-scrollbar
+        :class="{ 'sheet-modal': sheet, 'wide-modal': wide }"
         :style="frame && { maxHeight: frame.height - sheetMargin + 'px' }"
         role="dialog"
         aria-modal="true"
@@ -124,7 +179,7 @@ onBeforeUnmount(() => {
             <Icon name="close" />
           </button>
         </header>
-        <div class="modal-body" :data-scrollbar="sheet ? '' : undefined"><slot /></div>
+        <div class="modal-body" data-scrollbar><slot /></div>
       </section>
     </div>
   </Teleport>
@@ -142,6 +197,8 @@ onBeforeUnmount(() => {
   z-index: 10;
 }
 .modal {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: var(--narrow);
   border: 1px solid var(--subtle-line);
@@ -150,13 +207,20 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow);
   max-height: 90vh;
   max-height: 90dvh;
-  overflow: auto;
+  overflow: hidden;
   outline: none;
+}
+.wide-overlay {
+  padding: var(--s5) var(--s8);
+}
+.wide-modal {
+  max-width: calc(var(--max) - 2 * var(--s8));
 }
 .modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: var(--s4);
   padding: var(--s4) var(--s5);
   border-bottom: 1px solid var(--subtle-line);
@@ -165,6 +229,9 @@ onBeforeUnmount(() => {
   font-size: var(--lg);
 }
 .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   padding: var(--s5);
 }
 .modal-body p {
@@ -175,22 +242,26 @@ onBeforeUnmount(() => {
   align-items: flex-end;
   padding: var(--s3);
 }
-.sheet-modal {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.sheet-modal .modal-header {
-  flex-shrink: 0;
-}
 .sheet-modal .modal-body {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  overflow: auto;
 }
 .sheet-modal .choice-results {
   height: 50dvh;
   max-height: 50dvh;
+}
+@media (max-width: 820px) {
+  .wide-overlay {
+    padding: var(--s5);
+  }
+}
+@media (max-width: 600px) {
+  .overlay {
+    padding: var(--s3);
+  }
+  .modal-header,
+  .modal-body {
+    padding: var(--s3) var(--s4);
+  }
 }
 </style>

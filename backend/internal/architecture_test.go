@@ -25,9 +25,9 @@ var dependencies = map[string][]string{
 	"rawlog":       nil,
 	"artwork":      nil,
 	"netcompat":    {"rawlog"},
-	"crashreport":  {"rawlog"},
 	"distribution": nil,
-	"wire":         {"fault"},
+	"storeindex":   {"artwork"},
+	"wire":         {"fault", "storeindex"},
 	"paging":       {"fault", "wire"},
 	"db":           {"fault", "wire", "paging", "artwork"},
 	"debuglog":     {"fault", "wire", "paging", "rawlog", "product"},
@@ -36,14 +36,16 @@ var dependencies = map[string][]string{
 	"sharing":      {"fault", "wire", "db"},
 	"catalog":      {"fault", "wire", "paging", "db", "account", "library"},
 	"session":      {"fault", "wire", "db", "account", "library", "catalog", "sharing", "rawlog"},
-	"api":          {"fault", "wire", "paging", "db", "account", "library", "sharing", "session", "debuglog", "artwork", "rawlog"},
-	"app":          {"api", "session", "library", "db", "account", "debuglog", "product", "rawlog"},
+	"storeadmin":   {"fault", "wire", "db", "account", "storeindex", "artwork", "rawlog"},
+	"storeclient":  {"fault", "wire", "paging", "db", "library", "storeindex", "rawlog"},
+	"api":          {"fault", "wire", "paging", "db", "account", "library", "sharing", "session", "debuglog", "artwork", "rawlog", "storeadmin", "storeclient", "storeindex"},
+	"app":          {"api", "session", "library", "db", "account", "debuglog", "product", "rawlog", "storeadmin", "storeclient"},
 }
 
 // Only these packages may use the database or serve HTTP.
 var (
 	sqlUsers  = []string{"db"}
-	httpUsers = []string{"api", "app", "debuglog", "rawlog", "session", "account"}
+	httpUsers = []string{"api", "app", "debuglog", "rawlog", "session", "account", "storeadmin", "storeclient"}
 )
 
 var sqlStatement = regexp.MustCompile(`(?i)^\s*(SELECT|INSERT|UPDATE|CREATE|DROP|PRAGMA)\s|^\s*DELETE\s+FROM\s`)

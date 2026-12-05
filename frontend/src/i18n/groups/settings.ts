@@ -39,6 +39,37 @@ export const ru = {
   deviceCreate: 'Создать',
   deviceNewConfirm:
     'ID устройства и GUID будут заменены, данные IdMS и AMD удалены. Apple распознает новое устройство: если включена двухфакторная аутентификация, при следующем входе потребуется снова ввести код подтверждения. Настройки языка и региона, скачанные IPA и каталог сохранятся.',
+  drmKeyringTitle: 'Связка DRM-ключей',
+  drmKeyringDescription:
+    'Сохранённые DRM-ключи аккаунтов (FairPlay). Позволяют проверять и переупаковывать приложения под нужный аккаунт.',
+  drmKeyringEmpty: 'Сохранённых DRM-ключей пока нет.',
+  drmKeyringAdd: 'Добавить ключ',
+  drmKeyringExport: 'Экспортировать',
+  drmKeyringCurrentAccount: 'Текущий аккаунт',
+  drmKeyringSourceAuto: 'Получен автоматически',
+  drmKeyringSourceImported: 'Импортирован',
+  drmKeyringSourceOneTime: 'Одноразовый вход',
+  drmKeyringAccount: 'Аккаунт',
+  drmKeyringDsid: 'DSID',
+  drmKeyringKeyIds: 'Поколение',
+  drmKeyringSource: 'Источник',
+  drmKeyringUpdatedAt: 'Обновлён',
+  drmKeyringSearch: 'Поиск ключей',
+  drmKeyringDeleteSelectedTitle: (count: number) =>
+    count === 1 ? 'Удалить DRM-ключ?' : `Удалить выбранные DRM-ключи (${count} шт.)?`,
+  drmKeyringAddTitle: 'Добавить DRM-ключ',
+  drmKeyringImportLabel: 'Метка аккаунта (необязательно)',
+  drmKeyringImportData: 'Содержимое ключа',
+  drmKeyringImportHint: 'Вставьте скопированный ключ или выберите файл .json.',
+  drmKeyringChooseFile: 'Выбрать файл',
+  drmKeyringExportTitle: 'Экспортировать DRM-ключ',
+  drmKeyringExportHint:
+    'Храните ключ в надёжном месте. Вы можете скопировать его в буфер обмена или сохранить в файл .json.',
+  drmKeyringCopy: 'Скопировать',
+  drmKeyringCopied: 'Скопировано',
+  drmKeyringDownloadFile: 'Скачать файл',
+  drmKeyringDeleteConfirmText:
+    'DRM-ключ (FairPlay) выбранного аккаунта будет удалён из связки на этом сервере. Скачанные .ipa и данные для привязки сохранятся.',
 }
 
 export const en: typeof ru = {
@@ -82,4 +113,35 @@ export const en: typeof ru = {
   deviceCreate: 'Create',
   deviceNewConfirm:
     'The device ID and GUID will be replaced and IdMS and AMD data deleted. Apple will recognize a new device: if two-factor authentication is enabled, you will need to enter a verification code again at your next sign-in. Language and region settings, downloaded IPAs and the catalog will be kept.',
+  drmKeyringTitle: 'DRM keyring',
+  drmKeyringDescription:
+    'Saved account DRM keys (FairPlay). Used to verify and prepare apps for target accounts.',
+  drmKeyringEmpty: 'No DRM keys saved yet.',
+  drmKeyringAdd: 'Add key',
+  drmKeyringExport: 'Export',
+  drmKeyringCurrentAccount: 'Current account',
+  drmKeyringSourceAuto: 'Obtained automatically',
+  drmKeyringSourceImported: 'Imported',
+  drmKeyringSourceOneTime: 'One-time sign-in',
+  drmKeyringAccount: 'Account',
+  drmKeyringDsid: 'DSID',
+  drmKeyringKeyIds: 'Generation',
+  drmKeyringSource: 'Source',
+  drmKeyringUpdatedAt: 'Updated',
+  drmKeyringSearch: 'Search keys',
+  drmKeyringDeleteSelectedTitle: (count: number) =>
+    count === 1 ? 'Delete DRM key?' : `Delete selected DRM keys (${count})?`,
+  drmKeyringAddTitle: 'Add DRM key',
+  drmKeyringImportLabel: 'Account label (optional)',
+  drmKeyringImportData: 'Key content',
+  drmKeyringImportHint: 'Paste the copied key or choose a .json file.',
+  drmKeyringChooseFile: 'Choose file',
+  drmKeyringExportTitle: 'Export DRM key',
+  drmKeyringExportHint:
+    'Keep this key safe. You can copy it to the clipboard or download it as a .json file.',
+  drmKeyringCopy: 'Copy',
+  drmKeyringCopied: 'Copied',
+  drmKeyringDownloadFile: 'Download file',
+  drmKeyringDeleteConfirmText:
+    'This account’s FairPlay DRM key will be removed from the server keyring. Downloaded apps and rebinding data will be kept.',
 }

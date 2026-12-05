@@ -31,13 +31,13 @@ func (p Platform) Validate() error {
 
 func (p Platform) Defaults() Platform {
 	if p.Model == "" {
-		p.Model = DefaultDeviceModel
+		p.Model = DefDeviceModel
 	}
 	if p.Version == "" {
-		p.Version = DefaultMacOsVersion
+		p.Version = DefMacOsVersion
 	}
 	if p.Build == "" {
-		p.Build = DefaultMacOsBuild
+		p.Build = DefMacOsBuild
 	}
 	return p
 }
@@ -45,7 +45,7 @@ func (p Platform) Defaults() Platform {
 func (p Platform) UserAgent(profile Profile) string {
 	p = p.Defaults()
 	suffix := " (Macintosh; OS X " + p.Version + "; " + p.Build + ") AppleWebKit/1624.2.5.11.4 AMS/1 (dt:1)"
-	return strings.Replace(profile.UserAgent(), DefaultMacUserAgentSuffix, suffix, 1)
+	return strings.Replace(profile.UserAgent(), DefMacUserAgentSuffix, suffix, 1)
 }
 
 func (p Platform) ClientInfo(application string) string {

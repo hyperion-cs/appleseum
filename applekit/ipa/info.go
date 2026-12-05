@@ -4,7 +4,6 @@ package ipa
 import (
 	"archive/zip"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/hyperion-cs/appleseum/applekit/artwork"
@@ -25,6 +24,8 @@ type Metadata struct {
 	// DisplayVersion is CFBundleShortVersionString, falling back to Version.
 	DisplayVersion string
 	MinimumOs      string
+	VersionId      string
+	ReleasedAt     string
 }
 
 // Inspect reads the main app metadata without contacting Apple.
@@ -34,35 +35,50 @@ func Inspect(path string) (Metadata, error) {
 		return Metadata{}, err
 	}
 	defer archive.Close()
+	var meta Metadata
+	var found bool
+	var itunesFile *zip.File
 	for _, file := range archive.File {
-		if bundle.MainName(file.Name) == "" {
-			continue
+		switch {
+		case !found && bundle.MainName(file.Name) != "":
+			body, err := readZipBytes(file, maxMetadataBytes)
+			if err != nil {
+				return Metadata{}, err
+			}
+			info, err := bundle.Decode(body)
+			if err != nil {
+				return Metadata{}, err
+			}
+			if info.Bundle == "" || info.Version == "" {
+				return Metadata{}, fmt.Errorf("missing bundle identifier or version")
+			}
+			appPrefix := strings.TrimSuffix(file.Name, "Info.plist")
+			meta = Metadata{
+				Bundle:         info.Bundle,
+				Version:        info.Version,
+				Name:           info.Name,
+				DisplayVersion: info.DisplayVersion,
+				MinimumOs:      info.MinimumOs,
+				ReleasedAt:     bundle.ReleaseTime(archive.File, appPrefix, info.Executable),
+			}
+			found = true
+		case file.Name == "iTunesMetadata.plist":
+			itunesFile = file
 		}
-		if file.UncompressedSize64 > maxMetadataBytes {
-			return Metadata{}, fmt.Errorf("app metadata is too large")
-		}
-		r, err := file.Open()
-		if err != nil {
-			return Metadata{}, err
-		}
-		body, err := io.ReadAll(io.LimitReader(r, maxMetadataBytes+1))
-		r.Close()
-		if err != nil {
-			return Metadata{}, err
-		}
-		if len(body) > maxMetadataBytes {
-			return Metadata{}, fmt.Errorf("app metadata is too large")
-		}
-		info, err := bundle.Decode(body)
-		if err != nil {
-			return Metadata{}, err
-		}
-		if info.Bundle == "" || info.Version == "" {
-			return Metadata{}, fmt.Errorf("missing bundle identifier or version")
-		}
-		return Metadata{Bundle: info.Bundle, Version: info.Version, Name: info.Name, DisplayVersion: info.DisplayVersion, MinimumOs: info.MinimumOs}, nil
 	}
-	return Metadata{}, fmt.Errorf("app Info.plist not found")
+	if !found {
+		return Metadata{}, fmt.Errorf("app Info.plist not found")
+	}
+	if itunesFile != nil {
+		if rawMeta, err := readZipBytes(itunesFile, maxMetadataBytes); err == nil {
+			metaInfo := inspectItunesMetadata(rawMeta)
+			meta.VersionId = metaInfo.versionId
+			if metaInfo.itemName != "" {
+				meta.Name = metaInfo.itemName
+			}
+		}
+	}
+	return meta, nil
 }
 
 // Artwork returns decodable artwork bytes from an IPA, without UI resizing.
@@ -74,15 +90,7 @@ func Artwork(path string) ([]byte, error) {
 	defer archive.Close()
 
 	read := func(file *zip.File) ([]byte, error) {
-		if file.UncompressedSize64 > artwork.MaxBytes {
-			return nil, fmt.Errorf("icon too large")
-		}
-		reader, err := file.Open()
-		if err != nil {
-			return nil, err
-		}
-		defer reader.Close()
-		return io.ReadAll(io.LimitReader(reader, artwork.MaxBytes+1))
+		return readZipBytes(file, artwork.MaxBytes)
 	}
 
 	for _, file := range archive.File {

@@ -84,7 +84,7 @@ func TestPackagePublicationRollsBackFileAndMetadataAndCanRetry(t *testing.T) {
 				if imported {
 					return s.PublishImport(ctx, id, "", -2, partial, metadata, int64(len(raw)))
 				}
-				return s.PublishDownload(ctx, id, partial, metadata, int64(len(raw)))
+				return s.PublishDownload(ctx, Scope{}, id, partial, metadata, int64(len(raw)), "")
 			}
 			read := func() (size sql.NullInt64, version, status string) {
 				t.Helper()

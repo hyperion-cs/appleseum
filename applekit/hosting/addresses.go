@@ -6,29 +6,42 @@ import (
 	"strings"
 )
 
-type localIpv4 struct {
+type interfaceAddress struct {
 	name string
 	ip   net.IP
 }
 
 // Docker bridges stay in the complete inventory, but not the suggested links.
-func interfaceAddresses() (all, preferred []net.IP, err error) {
+func interfaceIpv4s(addresses []interfaceAddress) (all, preferred []net.IP) {
 	all = []net.IP{net.IPv4(127, 0, 0, 1)}
 	preferred = append(preferred, all...)
-	addresses, err := localIpv4s()
-	if err != nil {
-		return nil, nil, err
-	}
 	for _, address := range addresses {
 		ip := address.ip
-		if !ip.IsLoopback() && !ip.IsUnspecified() {
+		if ip.To4() != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
 			all = append(all, ip)
 			if !dockerBridge(address.name) {
 				preferred = append(preferred, ip)
 			}
 		}
 	}
-	return all, preferred, nil
+	return all, preferred
+}
+
+func interfaceNames(addresses []interfaceAddress) map[string]string {
+	names := make(map[string]string, len(addresses))
+	for _, address := range addresses {
+		if address.name == "" {
+			continue
+		}
+		ip := address.ip.String()
+		if name, exists := names[ip]; exists && name != address.name {
+			// A URL for a shared IP does not identify a single interface.
+			names[ip] = ""
+			continue
+		}
+		names[ip] = address.name
+	}
+	return names
 }
 
 func dockerBridge(name string) bool {

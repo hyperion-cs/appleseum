@@ -63,9 +63,12 @@ func TestPreparedDownloadsRunConcurrentlyAfterSessionRelease(t *testing.T) {
 	})
 	var transfers []Download
 	for i := 1; i <= 3; i++ {
-		transfer, err := s.PrepareDownload(context.Background(), int64(i), "7")
+		transfer, info, err := s.PrepareDownload(context.Background(), int64(i), "7")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if info.VersionId != "7" {
+			t.Fatalf("unexpected download info: %+v", info)
 		}
 		transfers = append(transfers, transfer)
 	}

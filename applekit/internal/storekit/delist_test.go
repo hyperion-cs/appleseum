@@ -30,11 +30,14 @@ func TestLookupMetadataUsesOneBatch(t *testing.T) {
 	}
 }
 
-func TestUnknownCountryDoesNotFallBackToAnotherStore(t *testing.T) {
-	session, _ := catalogBackend(t, applebackemu.InMemory)
-	client := session.Client
-	if _, err := lookupStoreApps(context.Background(), client, "", []int64{1}, nil); err == nil {
-		t.Fatal("unknown country silently queried another store")
+func TestUnknownCountryFallsBackToUsStore(t *testing.T) {
+	session, backend := catalogBackend(t, applebackemu.InMemory, lookupStep(t, "us", []int64{1}, `{"results":[{"trackId":1,"fileSizeBytes":"10"}]}`))
+	apps, err := lookupStoreApps(context.Background(), session.Client, "", []int64{1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.Requests()) != 1 || apps[1].Size == nil || *apps[1].Size != 10 {
+		t.Fatalf("unexpected fallback result: %+v", apps)
 	}
 }
 

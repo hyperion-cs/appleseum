@@ -1,4 +1,4 @@
-// Package kbsync derives the 196-byte hardware/DSID keybag.
+// Package kbsync derives hardware/DSID keybag sync packets for legacy and Store transactions.
 package kbsync
 
 import (
@@ -33,7 +33,35 @@ func Derive(hw []byte, dsid uint64) ([]byte, error) {
 		return nil, err
 	}
 	message, nonce := bodyInputs()
+	defer clear(message[:])
+	defer clear(nonce[:])
 	key := deriveBodyKey(h, nonce, dsid)
+	defer clear(key[:])
 	blob := sealBody(message, nonce, key)
 	return blob[:], nil
+}
+
+// DeriveMachineAuthorize computes the Store keybag sync profile requested by
+// machine authorization with transaction type 2.
+func DeriveMachineAuthorize(hw []byte, dsid uint64) ([]byte, error) {
+	blob, payload, err := DeriveMachineAuthorizeWithPayload(hw, dsid)
+	clear(payload[:])
+	return blob, err
+}
+
+// DeriveMachineAuthorizeWithPayload computes the type-2 Store kbsync packet
+// and also returns the 52-byte random payload needed for keybag import.
+func DeriveMachineAuthorizeWithPayload(hw []byte, dsid uint64) ([]byte, [52]byte, error) {
+	var empty [52]byte
+	h, err := normalizeHw(hw)
+	if err != nil {
+		return nil, empty, err
+	}
+	message, nonce, payload := storeBodyInputs(2)
+	defer clear(message[:])
+	defer clear(nonce[:])
+	key := deriveBodyKey(h, nonce, dsid)
+	defer clear(key[:])
+	blob := sealStoreBody(message, nonce, key)
+	return blob[:], payload, nil
 }

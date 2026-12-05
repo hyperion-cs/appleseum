@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -169,9 +170,13 @@ func startSmoke(t *testing.T, binary, data string, addresses []string, debug boo
 	for _, arg := range extraArgs {
 		public = public || arg == "--public"
 	}
-	if !public {
+	started := " started"
+	if public {
+		started += " (public mode)"
+	} else {
 		args = append(args, "--https", addresses[1])
 	}
+	startupOutput := started + "\nData directory: " + data + "\nHTTP: "
 	args = append(args, extraArgs...)
 	if debug {
 		args = append(args, "--settings", "--debug")
@@ -235,10 +240,7 @@ func startSmoke(t *testing.T, binary, data string, addresses []string, debug boo
 		if err == nil {
 			io.Copy(io.Discard, response.Body)
 			response.Body.Close()
-			if response.StatusCode == http.StatusOK {
-				if !strings.Contains(output.String(), "Data directory: "+data+"\n") {
-					t.Fatalf("startup output did not report the data directory: %s", output.String())
-				}
+			if response.StatusCode == http.StatusOK && strings.Contains(output.String(), startupOutput) {
 				if public {
 					for _, line := range strings.Split(output.String(), "\n") {
 						if value, ok := strings.CutPrefix(strings.TrimSpace(line), "Password: "); ok {
@@ -320,6 +322,7 @@ func TestStandaloneBinary(t *testing.T) {
 		if info, err := os.Stat(filepath.Join(data, "packages")); err != nil || !info.IsDir() {
 			t.Fatal("first launch did not create package storage", err)
 		}
+		var indexHtml []byte
 		for _, path := range []string{"/", "/login", "/available", "/downloads", "/downloaded", "/profile", "/appstore", "/localLibrary", "/debug", "/settings"} {
 			for _, encoding := range []string{"identity", "gzip"} {
 				body, header := c.request("GET", path, nil, 200, http.Header{"Accept-Encoding": {encoding}})
@@ -336,9 +339,32 @@ func TestStandaloneBinary(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+				} else if path == "/" {
+					indexHtml = body
 				}
 				if !strings.HasPrefix(header.Get("Content-Type"), "text/html") || !bytes.Contains(body, []byte("<title>Appleseum</title>")) {
 					t.Fatalf("%s: invalid HTML response", path)
+				}
+			}
+		}
+		assetPaths := regexp.MustCompile(`/assets/[^"'\s<>]+`).FindAllString(string(indexHtml), -1)
+		if len(assetPaths) == 0 {
+			t.Fatal("index page referenced no /assets/ files")
+		}
+		seenAssets := make(map[string]struct{}, len(assetPaths))
+		for _, assetPath := range assetPaths {
+			if _, ok := seenAssets[assetPath]; ok {
+				continue
+			}
+			seenAssets[assetPath] = struct{}{}
+			body, _ := c.request("GET", assetPath, nil, 200, http.Header{"Accept-Encoding": {"identity"}})
+			if len(body) == 0 {
+				t.Fatalf("%s: empty asset response", assetPath)
+			}
+			if ext := filepath.Ext(assetPath); ext == ".js" || ext == ".css" || ext == ".svg" {
+				compressedBody, compressedHeader := c.request("GET", assetPath, nil, 200, http.Header{"Accept-Encoding": {"gzip"}})
+				if compressedHeader.Get("Content-Encoding") != "gzip" || len(compressedBody) == 0 {
+					t.Fatalf("%s: missing gzip encoding for asset", assetPath)
 				}
 			}
 		}
@@ -477,10 +503,15 @@ func TestStandaloneBinary(t *testing.T) {
 		c.request("GET", "/api/catalog", nil, 401)
 		c.request("GET", "/api/admin/device", nil, 404)
 		c.request("GET", "/manifests/missing.plist", nil, 404)
-		for _, name := range []string{"local.key", "logs"} {
-			if _, err = os.Stat(filepath.Join(publicData, name)); !os.IsNotExist(err) {
-				t.Fatal("public mode created local key or debug logs", err)
-			}
+		if _, err = os.Stat(filepath.Join(publicData, "local.key")); !os.IsNotExist(err) {
+			t.Fatal("public mode created local key", err)
+		}
+		entries, err := os.ReadDir(filepath.Join(publicData, "logs"))
+		if err != nil {
+			t.Fatal("public mode with --debug=raw did not create raw debug log directory", err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "debug.log" {
+			t.Fatalf("public mode with --debug=raw created unexpected log entries: %v", entries)
 		}
 		if connection, err := net.DialTimeout("tcp", addresses[1], time.Second); err == nil {
 			connection.Close()

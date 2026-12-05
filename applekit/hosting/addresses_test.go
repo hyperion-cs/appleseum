@@ -22,7 +22,21 @@ func TestDockerBridgeNamesPreserveLanAndVpnInterfaces(t *testing.T) {
 	}
 }
 
-func TestExplicitListenersSkipInterfaceDiscovery(t *testing.T) {
+func TestInterfaceNamesIncludeLoopback(t *testing.T) {
+	addresses := []interfaceAddress{
+		{"lo0", net.ParseIP("127.0.0.1")}, {"lo0", net.IPv6loopback},
+		{"en0", net.ParseIP("192.0.2.10")}, {"en0", net.ParseIP("192.0.2.10")},
+		{"en0", net.ParseIP("192.0.2.11")}, {"en1", net.ParseIP("192.0.2.11")},
+	}
+	names := interfaceNames(addresses)
+	for ip, want := range map[string]string{"127.0.0.1": "lo0", "::1": "lo0", "192.0.2.10": "en0", "192.0.2.11": ""} {
+		if got := names[ip]; got != want {
+			t.Errorf("interface name for %s = %q, want %q", ip, got, want)
+		}
+	}
+}
+
+func TestExplicitListenIps(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		addresses []string

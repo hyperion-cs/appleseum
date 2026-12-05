@@ -62,8 +62,8 @@ func NewPage(limit int, cursor, move string) (Page, error) {
 }
 
 // ParsePage reads the limit, cursor and move query parameters.
-func ParsePage(limit, cursor, move string, defaultLimit int) (Page, error) {
-	value := defaultLimit
+func ParsePage(limit, cursor, move string, defLimit int) (Page, error) {
+	value := defLimit
 	if limit != "" {
 		var err error
 		if value, err = strconv.Atoi(limit); err != nil {

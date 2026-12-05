@@ -50,11 +50,21 @@ func TestCompressedIndexAndStaticChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := []byte("<!doctype html><title>Test</title>")
-	var compressed bytes.Buffer
+	helper := []byte("export const helper = 1;")
+	var compressed, compressedHelper bytes.Buffer
 	gz := gzip.NewWriter(&compressed)
 	gz.Write(html)
 	gz.Close()
-	assets := fstest.MapFS{"index.html": {Data: html}, "index.html.gz": {Data: compressed.Bytes()}, "assets/Workspace-test.js": {Data: []byte("export default {}")}}
+	gzHelper := gzip.NewWriter(&compressedHelper)
+	gzHelper.Write(helper)
+	gzHelper.Close()
+	assets := fstest.MapFS{
+		"index.html":                {Data: html},
+		"index.html.gz":             {Data: compressed.Bytes()},
+		"assets/Workspace-test.js":  {Data: []byte("export default {}")},
+		"assets/_helper-test.js":    {Data: helper},
+		"assets/_helper-test.js.gz": {Data: compressedHelper.Bytes()},
+	}
 	app, err := newTestServer(server.Config{DataDir: dir, Web: assets})
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +109,33 @@ func TestCompressedIndexAndStaticChunks(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatal("static chunk unavailable without account")
 	}
+	for _, encoding := range []string{"identity", "gzip"} {
+		req, _ := http.NewRequest("GET", httpServer.URL+"/assets/_helper-test.js", nil)
+		req.Header.Set("Accept-Encoding", encoding)
+		resp, err := httpServer.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("underscore asset (%s) returned %d", encoding, resp.StatusCode)
+		}
+		if encoding == "gzip" {
+			if resp.Header.Get("Content-Encoding") != "gzip" {
+				t.Fatal("underscore asset gzip compression not served")
+			}
+			reader, err := gzip.NewReader(bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ = io.ReadAll(reader)
+			reader.Close()
+		}
+		if !bytes.Equal(body, helper) {
+			t.Fatal("underscore asset body mismatch")
+		}
+	}
 }
 
 func TestCompressedRouteAndEncodingPreferences(t *testing.T) {
@@ -133,5 +170,90 @@ func TestCompressedRouteAndEncodingPreferences(t *testing.T) {
 				t.Fatalf("status=%d type=%s encoding=%s body=%q", w.Code, w.Header().Get("Content-Type"), w.Header().Get("Content-Encoding"), w.Body.String())
 			}
 		})
+	}
+}
+
+func TestUnknownPageRedirectsToRoot(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(dir+"/packages", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	assets := fstest.MapFS{
+		"index.html":    {Data: []byte("<!doctype html><title>Index</title>")},
+		"settings":      {Data: []byte("<!doctype html><title>Settings</title>")},
+		"assets/app.js": {Data: []byte("export default {}")},
+	}
+	app, err := newTestServer(server.Config{DataDir: dir, Web: assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/store-admin"},
+		{http.MethodGet, "/store-admin/"},
+		{http.MethodGet, "/nested/missing/page"},
+		{http.MethodHead, "/store-admin"},
+	} {
+		r := httptest.NewRequest(tc.method, "http://localhost"+tc.path, nil)
+		w := httptest.NewRecorder()
+		app.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusFound || w.Header().Get("Location") != "/" || w.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s %s: status=%d location=%q cache=%q", tc.method, tc.path, w.Code, w.Header().Get("Location"), w.Header().Get("Cache-Control"))
+		}
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "http://localhost/settings", nil)
+	w := httptest.NewRecorder()
+	app.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /settings: status=%d", w.Code)
+	}
+
+	for _, path := range []string{
+		"/assets/missing.js",
+		"/assets",
+		"/assets/",
+		"/favicon.ico",
+		"/missing.txt",
+		"/.env",
+		"/.well-known/test",
+		"/api/missing",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
+		w := httptest.NewRecorder()
+		app.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET %s: status=%d, want 404", path, w.Code)
+		}
+	}
+
+	r = httptest.NewRequest(http.MethodPost, "http://localhost/store-admin", nil)
+	w = httptest.NewRecorder()
+	app.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /store-admin: status=%d, want 405", w.Code)
+	}
+
+	dirNoIndex := t.TempDir()
+	if err := os.Mkdir(dirNoIndex+"/packages", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	noIndexApp, err := newTestServer(server.Config{
+		DataDir: dirNoIndex,
+		Web:     fstest.MapFS{"assets/app.js": {Data: []byte("export default {}")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer noIndexApp.Close()
+
+	for _, path := range []string{"/", "/store-admin"} {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
+		w := httptest.NewRecorder()
+		noIndexApp.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("no index %s: status=%d, want 404", path, w.Code)
+		}
 	}
 }

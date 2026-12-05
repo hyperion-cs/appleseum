@@ -10,7 +10,7 @@ export interface UploadProgress {
 }
 
 // A header carries Latin-1 only; RFC 8187 spells the UTF-8 name in percent escapes.
-function attachment(name: string) {
+export function attachment(name: string) {
   const encoded = encodeURIComponent(name).replace(
     /['()*]/g,
     (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase(),

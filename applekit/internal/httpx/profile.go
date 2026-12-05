@@ -21,17 +21,17 @@ const (
 )
 
 const (
-	ConfiguratorVersion          = "2.21"
-	AccountsVersion              = "113"
-	DefaultDeviceModel           = "MacBookPro18,1"
-	DefaultMacOsVersion          = "26.5"
-	DefaultMacOsBuild            = "25F71"
-	DefaultMacUserAgentSuffix    = " (Macintosh; OS X " + DefaultMacOsVersion + "; " + DefaultMacOsBuild + ") AppleWebKit/1624.2.5.11.4 AMS/1 (dt:1)"
-	DefaultConfiguratorUserAgent = "Configurator/" + ConfiguratorVersion + " Configurator/" + ConfiguratorVersion + DefaultMacUserAgentSuffix
-	DefaultAccountsUserAgent     = "com.apple.accountsd/" + AccountsVersion + DefaultMacUserAgentSuffix
-	DefaultAuthKitUserAgent      = "akd/1.0 CFNetwork/3860.600.21 Darwin/25.5.0"
-	DefaultAmsAccountsUserAgent  = "com.apple.amsaccountsd/1.0" + DefaultMacUserAgentSuffix
-	DefaultMacAppStoreUserAgent  = "MacAppStore/3.0 MacAppStore/3.0" + DefaultMacUserAgentSuffix
+	ConfiguratorVersion      = "2.21"
+	AccountsVersion          = "113"
+	DefDeviceModel           = "MacBookPro18,1"
+	DefMacOsVersion          = "26.5"
+	DefMacOsBuild            = "25F71"
+	DefMacUserAgentSuffix    = " (Macintosh; OS X " + DefMacOsVersion + "; " + DefMacOsBuild + ") AppleWebKit/1624.2.5.11.4 AMS/1 (dt:1)"
+	DefConfiguratorUserAgent = "Configurator/" + ConfiguratorVersion + " Configurator/" + ConfiguratorVersion + DefMacUserAgentSuffix
+	DefAccountsUserAgent     = "com.apple.accountsd/" + AccountsVersion + DefMacUserAgentSuffix
+	DefAuthKitUserAgent      = "akd/1.0 CFNetwork/3860.600.21 Darwin/25.5.0"
+	DefAmsAccountsUserAgent  = "com.apple.amsaccountsd/1.0" + DefMacUserAgentSuffix
+	DefMacAppStoreUserAgent  = "MacAppStore/3.0 MacAppStore/3.0" + DefMacUserAgentSuffix
 )
 
 // NativeAuthentication uses accountsd's TLS profile on behalf of Configurator.
@@ -57,15 +57,15 @@ func UserAgentFor(ctx context.Context) string {
 func (p Profile) UserAgent() string {
 	switch p {
 	case MacAppStore:
-		return DefaultMacAppStoreUserAgent
+		return DefMacAppStoreUserAgent
 	case Accounts:
-		return DefaultAccountsUserAgent
+		return DefAccountsUserAgent
 	case AuthKit, AuthKitPostData:
-		return DefaultAuthKitUserAgent
+		return DefAuthKitUserAgent
 	case AmsAccounts:
-		return DefaultAmsAccountsUserAgent
+		return DefAmsAccountsUserAgent
 	default:
-		return DefaultConfiguratorUserAgent
+		return DefConfiguratorUserAgent
 	}
 }
 

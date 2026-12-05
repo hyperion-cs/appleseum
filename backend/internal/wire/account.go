@@ -51,18 +51,19 @@ type MacOsVersion struct {
 	Version string `json:"version"`
 }
 
-// AppleProfile is what the profile screen shows of the account's Apple profile.
-type AppleProfile struct {
-	Nickname      string `json:"nickname"`
-	FamilyRole    string `json:"familyRole"`
-	Balance       string `json:"balance"`
-	Subscriptions *int64 `json:"subscriptions"`
+// DrmAccountStatus reports the current account's FairPlay DRM key readiness.
+type DrmAccountStatus struct {
+	Status    DrmKeyStatus `json:"status"`
+	Error     fault.Code   `json:"error"`
+	UserHex   string       `json:"userHex"`
+	KeyIds    []int64      `json:"keyIds"`
+	UpdatedAt string       `json:"updatedAt"`
 }
 
 type ProfileSummary struct {
-	CatalogApps  int64         `json:"catalogApps"`
-	DelistedApps int64         `json:"delistedApps"`
-	SignedInAt   string        `json:"signedInAt"`
-	Apple        *AppleProfile `json:"apple"`
-	AppleError   fault.Code    `json:"appleError"`
+	CatalogApps   int64            `json:"catalogApps"`
+	DelistedApps  int64            `json:"delistedApps"`
+	SignedInAt    string           `json:"signedInAt"`
+	PasswordSaved bool             `json:"passwordSaved"`
+	Drm           DrmAccountStatus `json:"drm"`
 }

@@ -15,7 +15,7 @@ function compare(a: Version, b: Version) {
 }
 
 // iPadOS presents itself as a Mac; only its touch screen tells them apart.
-function ios(userAgent: string, touchPoints: number) {
+export function ios(userAgent: string, touchPoints: number) {
   return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && touchPoints > 1)
 }
 

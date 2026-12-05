@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
+
 	"appleseum/backend/internal/artwork"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
@@ -52,13 +54,49 @@ func (a *Server) libraryPage(r *http.Request, v visit) (wire.LibraryPage, error)
 	return page, err
 }
 
-// catalogSelection resolves "select all" and re-checks selected apps: only
-// those that can still be downloaded remain.
+func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, error) {
+	id := r.PathValue("id")
+	if !wire.Uuid(id) {
+		return wire.PackageDetails{}, fault.NotFound
+	}
+	mine := r.URL.Query().Get("mine") == "true"
+	auth, err := v.space.DrmDetailsAuth(r.Context())
+	if err != nil {
+		return wire.PackageDetails{}, err
+	}
+	return a.library.Details(r.Context(), v.actor.Scope(), mine, id, auth)
+}
+
+func (a *Server) unbindPackage(r *http.Request, v visit) (wire.PackageDetails, error) {
+	id := r.PathValue("id")
+	if !wire.Uuid(id) {
+		return wire.PackageDetails{}, fault.NotFound
+	}
+	mine := r.URL.Query().Get("mine") == "true"
+	auth, err := v.space.DrmDetailsAuth(r.Context())
+	if err != nil {
+		return wire.PackageDetails{}, err
+	}
+	return a.library.Unbind(r.Context(), v.actor.Scope(), mine, id, auth)
+}
+
+func (a *Server) libraryVersions(r *http.Request, v visit, input wire.LibraryVersionsRequest) (wire.LibraryVersionsResult, error) {
+	groups, err := a.db.LibraryVersionGroups(r.Context(), v.actor.Scope(), input.Mine, input.Ids)
+	if err != nil {
+		return wire.LibraryVersionsResult{}, err
+	}
+	for i := range groups {
+		groups[i].Icon = library.IconUrl(groups[i].Icon)
+	}
+	return wire.LibraryVersionsResult{Groups: groups}, nil
+}
+
+// catalogSelection resolves "select all" and re-checks selected apps.
 func (a *Server) catalogSelection(r *http.Request, v visit, input wire.Selection) (wire.SelectionResult, error) {
 	if err := input.For(wire.CatalogTable); err != nil {
 		return wire.SelectionResult{}, err
 	}
-	apps, err := a.db.CatalogSelection(r.Context(), v.actor.Scope(), input, true)
+	apps, err := a.db.CatalogSelection(r.Context(), v.actor.Scope(), input)
 	result := wire.SelectionResult{Ids: make([]string, len(apps))}
 	for i, app := range apps {
 		result.Ids[i] = strconv.FormatInt(app, 10)
@@ -66,26 +104,39 @@ func (a *Server) catalogSelection(r *http.Request, v visit, input wire.Selection
 	return result, err
 }
 
-// librarySelection resolves "select all" and re-checks selected files: which
-// are ready and which the requester may change.
+// librarySelection resolves "select all" and re-checks selected grouped rows:
+// which are ready, manageable, retryable, or represent multiple downloaded versions.
 func (a *Server) librarySelection(r *http.Request, v visit, input wire.Selection) (wire.LibrarySelectionResult, error) {
 	if err := input.For(wire.LibraryTable); err != nil {
 		return wire.LibrarySelectionResult{}, err
 	}
 	scope := v.actor.Scope()
-	entries, err := a.db.LibrarySelection(r.Context(), scope, input, true)
+	canRetryAppStore := v.actor.SignedIn && !v.actor.Service
+	entries, err := a.db.LibraryGroupedSelection(r.Context(), scope, input, true)
 	if fault.Is(err, fault.NotFound) {
 		// A selected file that is gone invalidates the selection, not the request.
 		err = fault.InvalidSelection
 	}
-	result := wire.LibrarySelectionResult{Ids: []string{}, ReadyIds: []string{}, ManageIds: []string{}}
+	result := wire.LibrarySelectionResult{
+		Ids:             []string{},
+		ReadyIds:        []string{},
+		ManageIds:       []string{},
+		RetryIds:        []string{},
+		MultiVersionIds: []string{},
+	}
 	for _, entry := range entries {
 		result.Ids = append(result.Ids, entry.Id)
 		if entry.Status == wire.Done {
 			result.ReadyIds = append(result.ReadyIds, entry.Id)
+			if entry.VersionCount > 1 {
+				result.MultiVersionIds = append(result.MultiVersionIds, entry.Id)
+			}
 		}
-		if scope.Owns(entry.Owner) {
+		if entry.CanManage {
 			result.ManageIds = append(result.ManageIds, entry.Id)
+		}
+		if library.CanRetry(entry.LibraryEntry, scope, entry.CanManage, canRetryAppStore) {
+			result.RetryIds = append(result.RetryIds, entry.Id)
 		}
 	}
 	return result, err
@@ -93,6 +144,22 @@ func (a *Server) librarySelection(r *http.Request, v visit, input wire.Selection
 
 func (a *Server) queueDownloads(r *http.Request, v visit, input wire.DownloadRequest) (none, error) {
 	return none{}, v.space.Queue(r.Context(), input)
+}
+
+func (a *Server) retryDownloads(r *http.Request, v visit, input wire.Selection) (none, error) {
+	canRetryAppStore := v.actor.SignedIn && !v.actor.Service
+	sessionKeyReady := !a.cfg.Public || v.space.Unlocked()
+	appCount, storeCount, err := a.library.Retry(r.Context(), v.actor.Scope(), v.space.Id, canRetryAppStore, sessionKeyReady, input)
+	if err != nil {
+		return none{}, err
+	}
+	if appCount > 0 {
+		v.space.WakeDownloads()
+	}
+	if storeCount > 0 && a.store != nil {
+		a.store.Wake()
+	}
+	return none{}, nil
 }
 
 func (a *Server) cancelDownload(r *http.Request, v visit) (none, error) {
@@ -103,22 +170,29 @@ func (a *Server) cancelDownload(r *http.Request, v visit) (none, error) {
 	return none{}, a.library.Cancel(r.Context(), v.actor.Scope(), id)
 }
 
-func (a *Server) deleteFiles(r *http.Request, v visit, input wire.Selection) (none, error) {
-	if err := input.For(wire.LibraryTable); err != nil {
+func (a *Server) deleteFiles(r *http.Request, v visit, input wire.LibraryDeleteRequest) (none, error) {
+	sel := input.Selection()
+	if err := sel.For(wire.LibraryTable); err != nil {
 		return none{}, err
 	}
-	return none{}, a.library.Delete(r.Context(), v.actor.Scope(), input)
+	return none{}, a.library.Delete(r.Context(), v.actor.Scope(), v.actor.ShareScope(), sel, input.StopShares)
 }
 
-func (a *Server) prepareExport(r *http.Request, v visit, input wire.Selection) (wire.FileExport, error) {
-	if err := input.For(wire.LibraryTable); err != nil {
-		return wire.FileExport{}, err
+func (a *Server) resolveDrmTarget(r *http.Request, v visit, targetDsid string) func() (ipa.TargetKey, error) {
+	return func() (ipa.TargetKey, error) {
+		if v.actor.Service {
+			return ipa.TargetKey{}, fault.DrmKeyMissing
+		}
+		return v.space.ResolveTargetDrmKey(r.Context(), targetDsid)
 	}
-	id, err := a.library.Prepare(r.Context(), &v.space.Exports, v.actor.Scope(), input)
+}
+
+func (a *Server) prepareExport(r *http.Request, v visit, input wire.ExportRequest) (wire.FileExport, error) {
+	id, err := a.library.Prepare(r.Context(), &v.space.Exports, v.actor.Scope(), input, a.resolveDrmTarget(r, v, input.TargetDsid))
 	return wire.FileExport{Url: "/api/library/exports/" + id}, err
 }
 
-// downloadExport sends one IPA as it is, several as an uncompressed archive.
+// downloadExport sends one IPA (directly or via zero-copy overlay), or several as an uncompressed archive.
 func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit) error {
 	files, release, err := a.library.Open(r.Context(), &v.space.Exports, v.actor.Scope(), r.PathValue("id"))
 	if err != nil {
@@ -130,14 +204,17 @@ func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit)
 		return mime.FormatMediaType("attachment", map[string]string{"filename": name})
 	}
 	if len(files) == 1 {
-		file, err := os.Open(a.db.PackagePath(files[0].Id))
+		content, modTime, _, err := openServedIpa(a.db.PackagePath(files[0].Id), files[0].Sinfs)
 		if err != nil {
-			return fault.MissingPackage
+			if os.IsNotExist(err) {
+				return fault.MissingPackage
+			}
+			return err
 		}
-		defer file.Close()
+		defer content.Close()
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", attachment(files[0].Name))
-		http.ServeContent(w, r, files[0].Name, files[0].Info.ModTime(), file)
+		http.ServeContent(w, r, files[0].Name, modTime, content)
 		return nil
 	}
 	w.Header().Set("Content-Type", "application/zip")
@@ -160,16 +237,16 @@ func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit)
 }
 
 func addToArchive(archive *zip.Writer, path string, item library.ExportFile) error {
-	file, err := os.Open(path)
+	content, modTime, _, err := openServedIpa(path, item.Sinfs)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer content.Close()
 	header := &zip.FileHeader{Name: item.Name, Method: zip.Store}
-	header.SetModTime(item.Info.ModTime())
+	header.SetModTime(modTime)
 	entry, err := archive.CreateHeader(header)
 	if err == nil {
-		_, err = io.Copy(entry, file)
+		_, err = io.Copy(entry, content)
 	}
 	return err
 }

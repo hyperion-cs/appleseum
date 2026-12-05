@@ -14,7 +14,7 @@ import (
 const (
 	MaxSelectionSize  = 512
 	MaxPageSize       = 128
-	MinSearchLength   = 3
+	MinSearchLength   = 2
 	MaxFilenameBytes  = 512
 	MaxMetadataLength = 256
 	MaxBundleIdLength = 255
@@ -28,6 +28,8 @@ const (
 	maxVersionCursorLength = 1_024
 	maxNameLength          = 100
 	maxNumberLength        = 32
+	maxDrmKeyImportBytes   = 65_536
+	maxDrmKeyLabelRunes    = 128
 )
 
 // Text reports whether value is valid UTF-8 of at most max bytes without control characters.
@@ -35,7 +37,7 @@ func Text(value string, max int) bool {
 	return len(value) <= max && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
-// Search reports whether a query is empty or long enough for the trigram index.
+// Search reports whether a query is empty or long enough for the search index.
 func Search(value string) bool {
 	return Text(value, maxQueryLength) && (value == "" || utf8.RuneCountInString(value) >= MinSearchLength)
 }
@@ -85,8 +87,26 @@ func (s Selection) Validate() error {
 	return nil
 }
 
+func validBundleId(value string) bool {
+	return value != "" && Text(value, MaxBundleIdLength) && !strings.ContainsFunc(value, unicode.IsSpace)
+}
+
+func distinctBundleIds(ids []string) bool {
+	if len(ids) > MaxSelectionSize {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !validBundleId(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 // For checks a selection of a table's rows: catalog apps by App Store id,
-// library files and shares by UUID, each list with only its own filter.
+// store apps by bundle id, library files and shares by UUID, each list with only its own filter.
 func (s Selection) For(table Table) error {
 	if err := s.Validate(); err != nil {
 		return err
@@ -94,10 +114,14 @@ func (s Selection) For(table Table) error {
 	if f := s.Filter; f != nil && (f.Delisted && table != CatalogTable || f.Mine && table != LibraryTable) {
 		return fault.InvalidRequest
 	}
-	if table == CatalogTable {
+	switch table {
+	case CatalogTable:
 		return invalid(numbers(s.Ids))
+	case StoreTable:
+		return invalid(distinctBundleIds(s.Ids))
+	default:
+		return invalid(distinctUuids(s.Ids))
 	}
-	return invalid(distinctUuids(s.Ids))
 }
 
 func (r DownloadRequest) Validate() error {
@@ -110,15 +134,18 @@ func (r DownloadRequest) Validate() error {
 	return invalid(!slices.ContainsFunc(r.Versions, func(v DownloadVersion) bool { return !Number(v.AppId) || !Number(v.VersionId) }))
 }
 
-func (r LoginRequest) Validate() error {
-	if !Text(r.Email, maxLoginLength) || !Text(r.Password, maxPasswordLength) {
+func validateCredentials(email, password, code string) error {
+	if !Text(email, maxLoginLength) || !Text(password, maxPasswordLength) {
 		return fault.InvalidCredentials
 	}
-	code := r.Code == "" || len(r.Code) == verificationCodeLength && strings.Trim(r.Code, "0123456789") == ""
-	if !code {
+	if code != "" && (len(code) != verificationCodeLength || strings.Trim(code, "0123456789") != "") {
 		return fault.InvalidCredentials
 	}
 	return nil
+}
+
+func (r LoginRequest) Validate() error {
+	return validateCredentials(r.Email, r.Password, r.Code)
 }
 
 func (r VersionPageRequest) Validate() error {
@@ -135,6 +162,8 @@ func order(sort string, direction Direction) error {
 }
 
 func (v CatalogView) Validate() error { return order(v.Sort, v.Direction) }
+
+func (v StoreView) Validate() error { return order(v.Sort, v.Direction) }
 
 func (v LibraryView) Validate() error { return order(v.Sort, v.Direction) }
 
@@ -161,4 +190,51 @@ func (r DebugExportRequest) Validate() error {
 		seen[id] = true
 	}
 	return nil
+}
+
+func (r DrmKeyImportRequest) Validate() error {
+	trimmed := strings.TrimSpace(r.Data)
+	if trimmed == "" || len(trimmed) > maxDrmKeyImportBytes || !utf8.ValidString(trimmed) {
+		return fault.InvalidDrmKey
+	}
+	label := strings.TrimSpace(r.Label)
+	if !utf8.ValidString(label) || utf8.RuneCountInString(label) > maxDrmKeyLabelRunes || strings.ContainsFunc(label, unicode.IsControl) {
+		return fault.InvalidDrmKey
+	}
+	return nil
+}
+
+func (r OneTimeDrmLoginRequest) Validate() error {
+	return validateCredentials(r.Email, r.Password, r.Code)
+}
+
+func (r ShareRequest) Validate() error {
+	if err := r.Selection().For(LibraryTable); err != nil {
+		return err
+	}
+	return invalid(r.TargetDsid == "" || Number(r.TargetDsid))
+}
+
+func (r ExportRequest) Validate() error {
+	if err := r.Selection().For(LibraryTable); err != nil {
+		return err
+	}
+	if r.Mode != "" && !slices.Contains(ExportModes, r.Mode) {
+		return fault.InvalidRequest
+	}
+	return invalid(r.TargetDsid == "" || Number(r.TargetDsid))
+}
+
+func (r LibraryDeleteRequest) Validate() error {
+	return r.Selection().For(LibraryTable)
+}
+
+func (r LibraryVersionsRequest) Validate() error {
+	if len(r.Ids) == 0 {
+		return fault.InvalidSelection
+	}
+	if len(r.Ids) > MaxSelectionSize {
+		return fault.SelectionTooLarge
+	}
+	return invalid(distinctUuids(r.Ids))
 }

@@ -40,12 +40,14 @@ type VersionLoadEvent struct {
 }
 
 type AppVersion struct {
-	Cursor    string     `json:"cursor"`
-	Id        string     `json:"id"`
-	Version   string     `json:"version"`
-	MinimumOs string     `json:"minimumOs"`
-	Latest    bool       `json:"latest"`
-	Error     fault.Code `json:"error"`
+	Cursor     string     `json:"cursor"`
+	Id         string     `json:"id"`
+	Version    string     `json:"version"`
+	MinimumOs  string     `json:"minimumOs"`
+	ReleasedAt string     `json:"releasedAt"`
+	Latest     bool       `json:"latest"`
+	InLibrary  bool       `json:"inLibrary"`
+	Error      fault.Code `json:"error"`
 }
 
 type VersionPage struct {

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -232,7 +233,6 @@ func (w *Workspace) install(ctx context.Context, session account.Session, input 
 		return err
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if !automatic {
 		w.accountCancel()
 		w.accountCtx, w.accountCancel = context.WithCancel(w.ctx)
@@ -245,6 +245,11 @@ func (w *Workspace) install(ctx context.Context, session account.Session, input 
 		w.transport = transport
 	}
 	w.wakeWorker()
+	label := cmp.Or(identity.Account.Email, identity.Account.Name)
+	w.mu.Unlock()
+	if !automatic {
+		w.startDrmFetch(identity.Owner, label)
+	}
 	return nil
 }
 
@@ -271,7 +276,12 @@ func (w *Workspace) Logout(ctx context.Context) (ended bool, err error) {
 	w.identity = nil
 	w.login = loginState{busy: w.login.busy}
 	w.catalog = catalogState{status: catalogIdle}
+	w.drm.running = false
+	w.drm.owner = ""
+	w.drm.done = nil
+	w.drm.autoCheckedOwner = ""
 	w.auth.CancelVerification()
+	w.cancelOneTimeLocked()
 	w.mu.Unlock()
 	if !w.r.cfg.Public {
 		return false, nil

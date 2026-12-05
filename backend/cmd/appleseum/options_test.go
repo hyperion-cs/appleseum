@@ -22,6 +22,7 @@ func TestParseOptions(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"--public", "--debug"},
+		{"--public", "--store-admin"},
 		{"--public", "--https", "8443"},
 		{"--shared-library"},
 		{"--http", "localhost:80"},
@@ -41,6 +42,10 @@ func TestParseOptions(t *testing.T) {
 	o, err = parseOptions([]string{"--localhost-resolver=nip"})
 	if err != nil || o.resolver != "nip" {
 		t.Fatalf("nip options = %+v, %v", o, err)
+	}
+	o, err = parseOptions([]string{"--store-admin"})
+	if err != nil || !o.storeAdmin {
+		t.Fatalf("store-admin options = %+v, %v", o, err)
 	}
 	usage(io.Discard)
 }

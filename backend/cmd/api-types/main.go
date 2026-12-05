@@ -13,6 +13,7 @@ import (
 
 	"appleseum/backend/internal/api"
 	"appleseum/backend/internal/product"
+	"appleseum/backend/internal/storeindex"
 	"appleseum/backend/internal/wire"
 )
 
@@ -93,7 +94,7 @@ func (g *generator) ts(t reflect.Type) string {
 		return "string"
 	case reflect.Bool:
 		return "boolean"
-	case reflect.Int, reflect.Int64, reflect.Float64:
+	case reflect.Int, reflect.Int64, reflect.Uint64, reflect.Float64:
 		return "number"
 	case reflect.Pointer:
 		return g.ts(t.Elem()) + " | null"
@@ -152,17 +153,34 @@ func main() {
 		{reflect.TypeFor[wire.Direction](), union(wire.Directions)},
 		{reflect.TypeFor[wire.AuthState](), union(wire.AuthStates)},
 		{reflect.TypeFor[wire.InstallationStage](), union(wire.InstallationStages)},
+		{reflect.TypeFor[wire.CodeSignStatus](), union(wire.CodeSignStatuses)},
+		{reflect.TypeFor[wire.CodeSignIntegrity](), union(wire.CodeSignIntegrities)},
+		{reflect.TypeFor[wire.FairPlayVerifyStatus](), union(wire.FairPlayVerifyStatuses)},
+		{reflect.TypeFor[wire.SinfPresence](), union(wire.SinfPresences)},
+		{reflect.TypeFor[wire.RecipeStatus](), union(wire.RecipeStatuses)},
+		{reflect.TypeFor[wire.MetadataPrivacy](), union(wire.MetadataPrivacies)},
+		{reflect.TypeFor[wire.PortableManifestStatus](), union(wire.PortableManifestStatuses)},
+		{reflect.TypeFor[wire.DrmKeyStatus](), union(wire.DrmKeyStatuses)},
+		{reflect.TypeFor[wire.DrmKeySource](), union(wire.DrmKeySources)},
+		{reflect.TypeFor[wire.FilePrivacy](), union(wire.FilePrivacies)},
+		{reflect.TypeFor[wire.PreflightFairPlay](), union(wire.PreflightFairPlays)},
+		{reflect.TypeFor[wire.PreflightSignature](), union(wire.PreflightSignatures)},
+		{reflect.TypeFor[wire.ExportMode](), union(wire.ExportModes)},
+		{reflect.TypeFor[wire.PackageSource](), union(wire.PackageSources)},
+		{reflect.TypeFor[wire.StoreTokenSource](), union(wire.StoreTokenSources)},
+		{reflect.TypeFor[wire.StoreAddStage](), union(wire.StoreAddStages)},
+		{reflect.TypeFor[storeindex.TagColor](), union(storeindex.TagColors)},
 	}
 	g := &generator{done: map[reflect.Type]bool{}, generic: map[string]bool{}, enums: map[reflect.Type]string{}}
 	for _, enum := range enums {
 		g.enums[enum.t] = enum.values
 	}
 	out := &g.out
-	port, err := strconv.Atoi(product.DefaultHttpPort)
+	port, err := strconv.Atoi(product.DefHttpPort)
 	if err != nil {
 		panic(err)
 	}
-	fmt.Fprintf(out, "export const productName = %q\nexport const defaultHttpPort = %s\n", product.Name, digits(port))
+	fmt.Fprintf(out, "export const productName = %q\nexport const defHttpPort = %s\n", product.Name, digits(port))
 	fmt.Fprintf(out, "export const productDisplayName = %q\nexport const productTagline = %q\nexport const productTaglineRu = %q\n", product.DisplayName, product.Tagline, product.TaglineRu)
 	fmt.Fprintf(out, "export const productVersion = %q\nexport const repositoryUrl = %q\n", product.Version, product.RepositoryUrl)
 	fmt.Fprintf(out, "export const maxSelectionSize = %s\nexport const maxPageSize = %s\nexport const minSearchLength = %s\n",
@@ -180,7 +198,7 @@ func main() {
 	for _, alias := range []struct {
 		name string
 		t    reflect.Type
-	}{{"CatalogPage", reflect.TypeFor[wire.CatalogPage]()}, {"LibraryPage", reflect.TypeFor[wire.LibraryPage]()}, {"SharePage", reflect.TypeFor[wire.SharePage]()}, {"DebugPage", reflect.TypeFor[wire.DebugPage]()}} {
+	}{{"CatalogPage", reflect.TypeFor[wire.CatalogPage]()}, {"StoreCatalogPage", reflect.TypeFor[wire.StoreCatalogPage]()}, {"LibraryPage", reflect.TypeFor[wire.LibraryPage]()}, {"SharePage", reflect.TypeFor[wire.SharePage]()}, {"DebugPage", reflect.TypeFor[wire.DebugPage]()}} {
 		fmt.Fprintf(out, "export type %s = %s\n", alias.name, g.ts(alias.t))
 	}
 	if *check {

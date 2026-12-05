@@ -1,5 +1,5 @@
 // Package account holds what an Apple session is made of: the session itself,
-// its sealed secrets, sign-in failures, device settings and the cached profile.
+// its sealed secrets, sign-in failures and device settings.
 package account
 
 import (
@@ -19,16 +19,25 @@ type Session interface {
 	SessionParameters() applekit.SessionParameters
 	SessionSecrets() (applekit.SessionSecrets, error)
 	Catalog(ctx context.Context, progress func(float64)) ([]applekit.CatalogApp, error)
-	PrepareDownload(ctx context.Context, appId int64, versionId string) (applekit.Download, error)
+	PrepareDownload(ctx context.Context, appId int64, versionId string) (applekit.Download, applekit.DownloadInfo, error)
 	Versions(ctx context.Context, appId int64) ([]string, string, error)
 	VersionInfo(ctx context.Context, appId int64, versionId string, progress func(float64)) (applekit.VersionMetadata, error)
-	Profile(ctx context.Context) (applekit.AccountProfile, error)
+}
+
+// CatalogCacheSession is optionally implemented by Apple sessions that accept cached platform hints.
+type CatalogCacheSession interface {
+	CatalogWithOptions(ctx context.Context, options applekit.CatalogOptions, progress func(float64)) ([]applekit.CatalogApp, error)
 }
 
 // Apple signs in on a device and reopens saved sessions; tests substitute synthetic sessions.
 type Apple interface {
 	SignIn(ctx context.Context, device *applekit.Authenticator, login, password, code string) (Session, error)
 	Open(device *applekit.Authenticator, identity db.Identity, secrets applekit.SessionSecrets, transport *http.Client) (Session, error)
+}
+
+// FairPlayFetcher is optionally implemented by Apple backends that support FairPlay machine authorization.
+type FairPlayFetcher interface {
+	FetchFairPlayKeys(ctx context.Context, device *applekit.Authenticator, session Session, machineName string) (applekit.FairPlayAccountKeys, error)
 }
 
 // AppleKit talks to Apple.
@@ -48,6 +57,14 @@ func (AppleKit) Open(device *applekit.Authenticator, identity db.Identity, secre
 		return nil, err
 	}
 	return client, err
+}
+
+func (AppleKit) FetchFairPlayKeys(ctx context.Context, device *applekit.Authenticator, session Session, machineName string) (applekit.FairPlayAccountKeys, error) {
+	client, ok := session.(*applekit.Client)
+	if !ok {
+		return applekit.FairPlayAccountKeys{}, applekit.ErrSessionExpired
+	}
+	return device.FetchFairPlayKeys(ctx, client, machineName)
 }
 
 // Register saves what a live session changed in its device's registration.

@@ -39,7 +39,6 @@ export function useVersionPicker(
       compatibility: osCompatibility(item.minimumOs, currentOs),
     })),
   )
-  const failed = computed(() => !!errorCode.value || !!page.value?.items.some((item) => item.error))
 
   function stop() {
     latest.cancel()
@@ -135,7 +134,6 @@ export function useVersionPicker(
     progress,
     navigating,
     errorCode,
-    failed,
     choosePageSize,
     navigate,
     retry,

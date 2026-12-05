@@ -33,6 +33,7 @@ async function lists(page: Page, downloadsActive = false) {
               service: false,
               debug: false,
               admin: false,
+              storeAdmin: false,
               ish: false,
             },
             auth: { state: 'ready', busy: false, error: '' },
@@ -236,7 +237,7 @@ test('live download status changes shrink the page without refetching, and compl
   expect(requests).toHaveLength(3)
 })
 
-test('version picker stays fixed at five and does not offer height fitting', async ({ page }) => {
+test('version picker stays fixed at three and does not offer height fitting', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 470 })
   await lists(page)
   const limits: number[] = []
@@ -250,7 +251,7 @@ test('version picker stays fixed at five and does not offer height fitting', asy
           total: 20,
           next: 'next-versions',
           previous: false,
-          items: Array.from({ length: 5 }, (_, i) => ({
+          items: Array.from({ length: 3 }, (_, i) => ({
             id: String(i + 1),
             version: `1.${i}`,
             minimumOs: '16.0',
@@ -266,10 +267,10 @@ test('version picker stays fixed at five and does not offer height fitting', asy
   await page.getByRole('button', { name: /^Скачать/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Скачать', exact: true })
   await dialog.getByRole('radio', { name: 'Выбрать конкретную версию', exact: true }).check()
-  await expect(dialog.locator('tbody tr')).toHaveCount(5)
-  expect(limits).toEqual([5])
+  await expect(dialog.locator('tbody tr')).toHaveCount(3)
+  expect(limits).toEqual([3])
   const size = dialog.getByRole('button', { name: 'Строк', exact: true })
-  await expect(size).toHaveText('5')
+  await expect(size).toHaveText('3')
   await size.click()
   const options = page.getByRole('dialog', { name: 'Строк', exact: true })
   await expect(

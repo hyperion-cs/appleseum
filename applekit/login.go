@@ -59,7 +59,7 @@ func NewAuthenticator(options AuthenticatorOptions) (*Authenticator, error) {
 		}
 		options.Store = fileDeviceStore(options.StatePath)
 	}
-	defaults := DefaultDeviceSettings()
+	defaults := DefDeviceSettings()
 	options.Language = cmp.Or(options.Language, defaults.Language)
 	options.Locale = cmp.Or(options.Locale, defaults.Locale)
 	options.TimeZone = cmp.Or(options.TimeZone, defaults.TimeZone)
@@ -67,7 +67,7 @@ func NewAuthenticator(options AuthenticatorOptions) (*Authenticator, error) {
 	if err := options.settings().validate(); err != nil {
 		return nil, err
 	}
-	options.Storefront = cmp.Or(options.Storefront, DefaultStorefront)
+	options.Storefront = cmp.Or(options.Storefront, DefStorefront)
 	if err := (ams.RequestContext{Actor: ams.Configurator, Storefront: options.Storefront, Language: options.Language}).Validate(); err != nil {
 		return nil, err
 	}
@@ -225,25 +225,25 @@ func (a *Authenticator) CancelVerification() {
 	}
 }
 
-var defaultLogin struct {
+var defLogin struct {
 	sync.Once
 	auth *Authenticator
 	err  error
 }
 
-func defaultAuthenticator() (*Authenticator, error) {
-	defaultLogin.Do(func() {
+func defAuthenticator() (*Authenticator, error) {
+	defLogin.Do(func() {
 		dir, err := os.UserConfigDir()
 		if err != nil {
-			defaultLogin.err = err
+			defLogin.err = err
 			return
 		}
-		path, err := defaultStatePath(dir)
+		path, err := defStatePath(dir)
 		if err != nil {
-			defaultLogin.err = err
+			defLogin.err = err
 			return
 		}
-		defaultLogin.auth, defaultLogin.err = NewAuthenticator(AuthenticatorOptions{StatePath: path})
+		defLogin.auth, defLogin.err = NewAuthenticator(AuthenticatorOptions{StatePath: path})
 	})
-	return defaultLogin.auth, defaultLogin.err
+	return defLogin.auth, defLogin.err
 }

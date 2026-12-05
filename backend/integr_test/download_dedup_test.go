@@ -26,6 +26,22 @@ func requireAppCopies(t *testing.T, dir string, appId int64, files, jobs int) {
 	}
 }
 
+func requireAppFiles(t *testing.T, dir string, appId int64, files int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "metadata.db")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var gotFiles int
+	if err := db.QueryRow("SELECT count(*) FROM packages WHERE size IS NOT NULL AND app_id=?", appId).Scan(&gotFiles); err != nil {
+		t.Fatal(err)
+	}
+	if gotFiles != files {
+		t.Fatalf("app %d: files=%d, want %d", appId, gotFiles, files)
+	}
+}
+
 func TestDownloadsSkipSavedAppsAcrossAccounts(t *testing.T) {
 	dir := t.TempDir()
 	h := launch(t, dir, nil)
@@ -36,19 +52,18 @@ func TestDownloadsSkipSavedAppsAcrossAccounts(t *testing.T) {
 	h.waitDone(t, 1)
 	for range 2 {
 		h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}}, 202, nil)
-		requireAppCopies(t, dir, 1, 1, 1)
 	}
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1", "2"}}}, 202, nil)
 	h.waitDone(t, 2)
-	requireAppCopies(t, dir, 1, 1, 1)
-	requireAppCopies(t, dir, 2, 1, 1)
+	requireAppFiles(t, dir, 1, 1)
+	requireAppFiles(t, dir, 2, 1)
 	h.request(t, "POST", "/api/logout", nil, 204, nil)
 	h.login(t, "second")
 	h.refresh(t)
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1", "3"}}}, 202, nil)
 	h.waitDone(t, 1)
-	requireAppCopies(t, dir, 1, 1, 1)
-	requireAppCopies(t, dir, 3, 1, 1)
+	requireAppFiles(t, dir, 1, 1)
+	requireAppFiles(t, dir, 3, 1)
 	var library wire.LibraryPage
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	if library.Total != 3 {
@@ -61,10 +76,10 @@ func TestDownloadsSkipSavedAppsAcrossAccounts(t *testing.T) {
 	}
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}}, 202, nil)
 	h.waitDone(t, 2)
-	requireAppCopies(t, dir, 1, 1, 1) // Removing the IPA permits a fresh download.
+	requireAppFiles(t, dir, 1, 1) // Removing the IPA permits a fresh download.
 }
 
-func TestCatalogSelectionExcludesSavedAndActiveApps(t *testing.T) {
+func TestCatalogSelectionIncludesSavedAppsAndDeduplicatesActiveLatest(t *testing.T) {
 	dir := t.TempDir()
 	h := launch(t, dir, nil)
 	defer h.close()
@@ -74,20 +89,20 @@ func TestCatalogSelectionExcludesSavedAndActiveApps(t *testing.T) {
 	h.waitDone(t, 1)
 	var selected wire.SelectionResult
 	h.request(t, "POST", "/api/catalog/selection", wire.Selection{Ids: []string{"1", "2"}}, 200, &selected)
-	if len(selected.Ids) != 1 || selected.Ids[0] != "2" {
-		t.Fatal("stale selected ID was not removed", selected)
+	if len(selected.Ids) != 2 {
+		t.Fatal("saved app was excluded from catalog selection", selected)
 	}
 	h.request(t, "POST", "/api/catalog/selection", wire.Selection{Filter: &wire.Filter{Query: "App 0"}}, 200, &selected)
-	if len(selected.Ids) != 8 {
-		t.Fatal("select-all included a saved IPA", selected)
+	if len(selected.Ids) != 9 {
+		t.Fatal("select-all excluded a saved IPA", selected)
 	}
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Filter: &wire.Filter{Query: "App 0"}}}, 202, nil)
 	h.waitDone(t, 9)
-	requireAppCopies(t, dir, 1, 1, 1)
+	requireAppFiles(t, dir, 1, 1)
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"32"}}}, 202, nil)
 	h.request(t, "POST", "/api/catalog/selection", wire.Selection{Ids: []string{"32"}}, 200, &selected)
-	if len(selected.Ids) != 0 {
-		t.Fatal("select-all offered an active download")
+	if len(selected.Ids) != 1 {
+		t.Fatal("active app excluded from selection", selected)
 	}
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"32"}}}, 202, nil)
 	requireAppCopies(t, dir, 32, 0, 1)

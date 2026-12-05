@@ -321,7 +321,7 @@ func TestPublicLocalActionsDoNotNeedSessionKey(t *testing.T) {
 	if err := conn.QueryRow("SELECT secrets FROM sessions WHERE secrets IS NOT NULL LIMIT 1").Scan(&saved); err != nil || !bytes.Equal(saved, sealed) {
 		t.Fatal("local operations rewrote Apple secrets", err)
 	}
-	for _, path := range []string{"/api/catalog/refresh", "/api/profile/refresh", "/api/downloads"} {
+	for _, path := range []string{"/api/catalog/refresh", "/api/downloads"} {
 		b.request("POST", path, wire.Selection{Ids: []string{"1"}}, 401, nil)
 	}
 	b.request("POST", "/api/admin/device/reset", nil, 200, nil)
@@ -562,18 +562,51 @@ func TestPublicLibraryVisibility(t *testing.T) {
 			}
 			var downloadable wire.SelectionResult
 			two.request("POST", "/api/catalog/selection", wire.Selection{Ids: []string{"1"}}, 200, &downloadable)
-			if len(downloadable.Ids) != 1-int(expected) {
-				t.Fatal("foreign IPA blocked a private download", downloadable)
+			if len(downloadable.Ids) != 1 {
+				t.Fatal("catalog selection dropped app 1", downloadable)
 			}
 			if shared {
-				two.request("POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}}, 202, nil)
-				requireAppCopies(t, dir, 1, 1, 1)
+				two.request("POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1", "3"}}}, 202, nil)
+				deadline := time.Now().Add(3 * time.Second)
+				settled := false
+				for time.Now().Before(deadline) {
+					var lib wire.LibraryPage
+					two.request("GET", "/api/library?limit=128", nil, 200, &lib)
+					hasApp3 := false
+					allDone := true
+					for _, entry := range lib.Items {
+						if entry.Status != wire.Done {
+							allDone = false
+							break
+						}
+						if entry.AppId == "3" {
+							hasApp3 = true
+						}
+					}
+					if hasApp3 && allDone {
+						settled = true
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				if !settled {
+					t.Fatal("shared download deduplication did not settle")
+				}
+				requireAppFiles(t, dir, 1, 1)
+				// Clean up app 3 so the root library total check below matches 3-expected.
+				var lib wire.LibraryPage
+				two.request("GET", "/api/library?limit=128", nil, 200, &lib)
+				for _, entry := range lib.Items {
+					if entry.AppId == "3" {
+						two.request("POST", "/api/library/delete", wire.Selection{Ids: []string{entry.Id}}, 204, nil)
+					}
+				}
 			} else {
 				ownItem := two.download("1")
 				if ownItem.Id == item.Id || !ownItem.CanManage {
 					t.Fatal("private account did not get its own IPA", ownItem)
 				}
-				requireAppCopies(t, dir, 1, 2, 2)
+				requireAppFiles(t, dir, 1, 2)
 			}
 			root.login("root@appleseum", app.ServicePassword())
 			root.request("GET", "/api/library?limit=128", nil, 200, &page)

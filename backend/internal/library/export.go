@@ -1,11 +1,15 @@
 package library
 
 import (
+	"archive/zip"
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
@@ -20,11 +24,14 @@ const (
 type ExportFile struct {
 	Id, Name string
 	Info     os.FileInfo
+	Sinfs    map[string][]byte
 }
 
 type ticket struct {
 	owner   string
+	mode    wire.ExportMode
 	ids     []string
+	sinfs   map[string]map[string][]byte
 	expires time.Time
 }
 
@@ -35,27 +42,35 @@ type Exports struct {
 	tickets map[string]ticket
 }
 
-func (s *Service) exportFiles(ctx context.Context, scope db.Scope, input wire.Selection) ([]ExportFile, error) {
-	entries, err := s.db.LibrarySelection(ctx, scope, input, true)
+func (s *Service) readyRecords(ctx context.Context, scope db.Scope, input wire.Selection) ([]db.LibraryEntry, []db.ExportRecord, error) {
+	entries, err := s.db.SelectReadyEntries(ctx, scope, input)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(entries) == 0 {
-		return nil, fault.InvalidSelection
+		return nil, nil, fault.InvalidSelection
 	}
 	ids := make([]string, len(entries))
 	for i, entry := range entries {
 		if entry.Status != wire.Done {
-			return nil, fault.ActionUnavailable
+			return nil, nil, fault.ActionUnavailable
 		}
 		ids[i] = entry.Id
 	}
 	records, err := s.db.ExportRecords(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(records) != len(entries) {
-		return nil, fault.NotFound
+		return nil, nil, fault.NotFound
+	}
+	return entries, records, nil
+}
+
+func (s *Service) exportFiles(ctx context.Context, scope db.Scope, input wire.Selection) ([]ExportFile, error) {
+	_, records, err := s.readyRecords(ctx, scope, input)
+	if err != nil {
+		return nil, err
 	}
 	files := make([]ExportFile, len(records))
 	names := map[string]bool{}
@@ -75,8 +90,8 @@ func (s *Service) exportFiles(ctx context.Context, scope db.Scope, input wire.Se
 }
 
 // Prepare checks the selection and returns a link id for it.
-func (s *Service) Prepare(ctx context.Context, exports *Exports, scope db.Scope, input wire.Selection) (string, error) {
-	files, err := s.exportFiles(ctx, scope, input)
+func (s *Service) Prepare(ctx context.Context, exports *Exports, scope db.Scope, input wire.ExportRequest, resolveTarget func() (ipa.TargetKey, error)) (string, error) {
+	files, err := s.exportFiles(ctx, scope, input.Selection())
 	if err != nil {
 		return "", err
 	}
@@ -84,6 +99,33 @@ func (s *Service) Prepare(ctx context.Context, exports *Exports, scope db.Scope,
 	for i, file := range files {
 		ids[i] = file.Id
 	}
+
+	var ticketSinfs map[string]map[string][]byte
+	if input.Mode == wire.ExportAccount {
+		var target ipa.TargetKey
+		targetResolved := false
+		defer target.Clear()
+		s.files.RLock()
+		for _, file := range files {
+			synthesized, hasManifest, synthErr := ipa.ReadAndSynthesizePortableSinfs(s.db.PackagePath(file.Id), &target, &targetResolved, resolveTarget)
+			if synthErr != nil {
+				s.files.RUnlock()
+				if errors.Is(synthErr, ipa.ErrInvalidPortableManifest) {
+					return "", fault.InvalidIpa
+				}
+				return "", synthErr
+			}
+			if !hasManifest {
+				continue
+			}
+			if ticketSinfs == nil {
+				ticketSinfs = make(map[string]map[string][]byte)
+			}
+			ticketSinfs[file.Id] = synthesized
+		}
+		s.files.RUnlock()
+	}
+
 	now := time.Now()
 	exports.mu.Lock()
 	defer exports.mu.Unlock()
@@ -102,7 +144,7 @@ func (s *Service) Prepare(ctx context.Context, exports *Exports, scope db.Scope,
 		delete(exports.tickets, oldest)
 	}
 	id := db.NewId()
-	exports.tickets[id] = ticket{owner: scope.Owner, ids: ids, expires: now.Add(exportLifetime)}
+	exports.tickets[id] = ticket{owner: scope.Owner, mode: input.Mode, ids: ids, sinfs: ticketSinfs, expires: now.Add(exportLifetime)}
 	return id, nil
 }
 
@@ -118,6 +160,24 @@ func (s *Service) Open(ctx context.Context, exports *Exports, scope db.Scope, id
 	if files, err = s.exportFiles(ctx, scope, wire.Selection{Ids: t.ids}); err != nil {
 		s.files.RUnlock()
 		return nil, nil, err
+	}
+	for i := range files {
+		files[i].Sinfs = t.sinfs[files[i].Id]
+		if t.mode == wire.ExportAccount && len(files[i].Sinfs) == 0 {
+			manifest, readErr := ipa.ReadPortableManifest(s.db.PackagePath(files[i].Id))
+			if readErr == nil {
+				manifest.Clear()
+				s.files.RUnlock()
+				return nil, nil, fault.NotFound
+			}
+			if !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, zip.ErrFormat) {
+				s.files.RUnlock()
+				if errors.Is(readErr, ipa.ErrInvalidPortableManifest) {
+					return nil, nil, fault.InvalidIpa
+				}
+				return nil, nil, readErr
+			}
+		}
 	}
 	return files, s.files.RUnlock, nil
 }

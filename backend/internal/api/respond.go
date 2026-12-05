@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/wire"
 )
@@ -27,6 +28,7 @@ var statuses = map[fault.Code]int{
 	fault.SelectionTooLarge:     http.StatusBadRequest,
 	fault.InvalidCredentials:    http.StatusBadRequest,
 	fault.InvalidIpa:            http.StatusBadRequest,
+	fault.InvalidDrmKey:         http.StatusBadRequest,
 	fault.InvalidDeviceSettings: http.StatusBadRequest,
 	fault.ImportFailed:          http.StatusBadRequest,
 
@@ -40,10 +42,13 @@ var statuses = map[fault.Code]int{
 	fault.VerificationExpired:           http.StatusUnauthorized,
 	fault.ReauthenticationFailed:        http.StatusUnauthorized,
 	fault.PurchaseHistoryAuthentication: http.StatusUnauthorized,
+	fault.StoreTokenRequired:            http.StatusUnauthorized,
+	fault.StoreTokenRejected:            http.StatusUnauthorized,
 
 	fault.ReadOnly:                     http.StatusForbidden,
 	fault.DeviceAuthenticationRequired: http.StatusForbidden,
 	fault.NotFound:                     http.StatusNotFound,
+	fault.StoreInvalidTag:              http.StatusBadRequest,
 	fault.ImportTooLarge:               http.StatusRequestEntityTooLarge,
 	fault.RateLimited:                  http.StatusTooManyRequests,
 	fault.ImportBusy:                   http.StatusTooManyRequests,
@@ -59,6 +64,11 @@ var statuses = map[fault.Code]int{
 	fault.AppleDeviceVerificationFailed: http.StatusBadGateway,
 	fault.AppleSignInDenied:             http.StatusBadGateway,
 	fault.DeliveryVerificationFailed:    http.StatusBadGateway,
+	fault.DrmUnavailable:                http.StatusBadGateway,
+	fault.StoreGithubUnavailable:        http.StatusBadGateway,
+	fault.StoreUnavailable:              http.StatusBadGateway,
+	fault.StoreGithubRejected:           http.StatusUnprocessableEntity,
+	fault.StoreRepoEmpty:                http.StatusConflict,
 
 	fault.ServerUnavailable: http.StatusServiceUnavailable,
 }
@@ -108,6 +118,7 @@ func (a *Server) fail(w http.ResponseWriter, err error) {
 		status = refused.status
 	}
 	detail(w, string(code))
+	rawlog.Log("api failure status=%d code=%s", status, code)
 	writeJson(w, status, wire.Error{Code: code})
 }
 
@@ -176,7 +187,7 @@ func out[Out any](status int, op func(r *http.Request, v visit) (Out, error)) en
 
 // Types lists the JSON types of every route, for generating the frontend's types.
 func Types() []reflect.Type {
-	a := &Server{cfg: Config{Admin: true}}
+	a := &Server{cfg: Config{Admin: true, StoreAdmin: true}}
 	types := []reflect.Type{reflect.TypeFor[wire.Error]()}
 	for _, rt := range a.table() {
 		if rt.request != nil {

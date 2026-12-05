@@ -5,8 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hyperion-cs/appleseum/applekit"
-
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/catalog"
 	"appleseum/backend/internal/db"
@@ -17,7 +15,6 @@ import (
 const (
 	catalogRefreshTimeout = 15 * time.Minute
 	versionRequestTimeout = 3 * time.Minute
-	profileRequestTimeout = 2 * time.Minute
 )
 
 // signedIn returns the account and the context that ends when it leaves.
@@ -142,7 +139,9 @@ func (w *Workspace) Versions(ctx context.Context, appId int64, input wire.Versio
 		return wire.VersionPage{}, err
 	}
 	defer w.apple.Unlock()
-	page, err := catalog.Versions(ctx, w.r.db, w.call, identity.Owner, appId, input, progress)
+	scope := w.Actor().Scope()
+	scope.Owner = identity.Owner
+	page, err := catalog.Versions(ctx, w.r.db, w.call, scope, appId, input, progress)
 	return page, w.remote(ctx, err)
 }
 
@@ -163,51 +162,31 @@ func (w *Workspace) Queue(ctx context.Context, request wire.DownloadRequest) err
 	return nil
 }
 
-// Profile returns the account summary; refresh asks Apple for the profile again.
-func (w *Workspace) Profile(ctx context.Context, refresh bool) (wire.ProfileSummary, error) {
+// WakeDownloads starts the workspace's App Store download worker.
+func (w *Workspace) WakeDownloads() {
+	w.mu.Lock()
+	w.wakeWorker()
+	w.mu.Unlock()
+}
+
+// Profile returns the local account summary for the profile screen.
+func (w *Workspace) Profile(ctx context.Context) (wire.ProfileSummary, error) {
 	identity, accountCtx, err := w.signedIn()
 	if err != nil {
 		return wire.ProfileSummary{}, err
 	}
-	ctx, cancel := bound(w.r.cfg.Trace(ctx), accountCtx, profileRequestTimeout)
-	defer cancel()
 	var result wire.ProfileSummary
-	if refresh {
-		if err = w.apple.Lock(ctx); err != nil {
-			return result, err
-		}
-		result, err = account.RefreshProfile(ctx, w.r.db, identity.Owner, func(ctx context.Context) (profile applekit.AccountProfile, err error) {
-			err = w.call(ctx, func(session account.Session) error { profile, err = session.Profile(ctx); return err })
-			return profile, err
-		})
-		w.apple.Unlock()
-	} else {
-		result, err = account.Profile(ctx, w.r.db, identity.Owner)
-	}
-	// The account may have left or renewed its session while Apple answered.
-	now, _, gone := w.signedIn()
-	switch {
-	case accountCtx.Err() != nil || gone != nil || now.Owner != identity.Owner:
-		return result, fault.SignInRequired
-	case err != nil:
+	result.CatalogApps, result.DelistedApps, err = w.r.db.CatalogCounts(ctx, identity.Owner)
+	if err != nil {
 		return result, err
 	}
+	// The account may have left or renewed its session while reading counts.
+	now, _, gone := w.signedIn()
+	if accountCtx.Err() != nil || gone != nil || now.Owner != identity.Owner {
+		return result, fault.SignInRequired
+	}
 	result.SignedInAt = account.SignedInAt(now)
-	return result, nil
-}
-
-// ClearProfile forgets the cached Apple profile.
-func (w *Workspace) ClearProfile(ctx context.Context) error {
-	identity, accountCtx, err := w.signedIn()
-	if err != nil {
-		return err
-	}
-	if err = w.apple.Lock(ctx); err != nil {
-		return err
-	}
-	defer w.apple.Unlock()
-	if accountCtx.Err() != nil {
-		return fault.SignInRequired
-	}
-	return w.r.db.ClearProfile(ctx, identity.Owner)
+	result.PasswordSaved = w.passwordSaved(ctx)
+	result.Drm, err = w.DrmStatus(ctx, identity.Owner)
+	return result, err
 }

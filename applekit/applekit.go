@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	DefaultUserAgent = httpx.DefaultConfiguratorUserAgent
+	DefUserAgent = httpx.DefConfiguratorUserAgent
 
-	// Deprecated: use DefaultUserAgent.
-	UserAgent = DefaultUserAgent
+	// Deprecated: use DefUserAgent.
+	UserAgent = DefUserAgent
 )
 
 // ErrSessionExpired identifies an explicit authentication rejection from Apple.
@@ -50,7 +50,7 @@ func SignIn(ctx context.Context, appleId, password string) (*Client, error) {
 }
 
 func SignInWithCode(ctx context.Context, appleId, password, code string) (*Client, error) {
-	auth, err := defaultAuthenticator()
+	auth, err := defAuthenticator()
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +103,7 @@ func toApps(ps []storekit.Purchase) []App {
 func (c *Client) OwnerId() string { return c.s.Account.DirectoryServicesId }
 
 type CatalogApp = storekit.CatalogApp
+type CatalogOptions = storekit.CatalogOptions
 
 type AccountProfile = storekit.AccountProfile
 
@@ -117,15 +118,22 @@ func (c *Client) Catalog(ctx context.Context, progress func(float64)) ([]Catalog
 	return c.s.Catalog(ctx, progress)
 }
 
+// CatalogWithOptions lists purchases using cached platform hints for MacApp entries.
+func (c *Client) CatalogWithOptions(ctx context.Context, options CatalogOptions, progress func(float64)) ([]CatalogApp, error) {
+	return c.s.CatalogWithOptions(ctx, options, progress)
+}
+
 type DownloadProgress = storekit.DownloadProgress
 type Download = storekit.Download
+type DownloadInfo = storekit.DownloadInfo
 type DownloadOptions = storekit.DownloadOptions
+type SinfEntry = storekit.SinfEntry
 
 var ErrDownloadTooLarge = storekit.ErrDownloadTooLarge
 
 // PrepareDownload obtains a license. The returned transfer may run independently
 // of this client's lifetime and concurrently with other prepared transfers.
-func (c *Client) PrepareDownload(ctx context.Context, appId int64, versionId string) (Download, error) {
+func (c *Client) PrepareDownload(ctx context.Context, appId int64, versionId string) (Download, DownloadInfo, error) {
 	return c.s.PrepareDownload(ctx, appId, versionId)
 }
 

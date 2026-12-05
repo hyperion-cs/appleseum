@@ -24,6 +24,7 @@ const (
 
 type storeApp struct {
 	Id         int64
+	Kind       string
 	Size       *int64
 	ArtworkUrl string
 }
@@ -95,6 +96,7 @@ func lookupBatchApps(ctx context.Context, client *http.Client, country string, i
 
 type lookupRecord struct {
 	TrackId    int64           `json:"trackId"`
+	Kind       string          `json:"kind"`
 	Size       json.RawMessage `json:"fileSizeBytes"`
 	ArtworkUrl string          `json:"artworkUrl100"`
 }
@@ -121,7 +123,7 @@ func readLookup(body io.Reader, ids []int64) ([]storeApp, error) {
 		if !requested[record.TrackId] {
 			continue
 		}
-		app := storeApp{Id: record.TrackId, ArtworkUrl: record.ArtworkUrl}
+		app := storeApp{Id: record.TrackId, Kind: record.Kind, ArtworkUrl: record.ArtworkUrl}
 		var size json.Number
 		if json.Unmarshal(record.Size, &size) == nil {
 			if n, err := size.Int64(); err == nil && n > 0 {

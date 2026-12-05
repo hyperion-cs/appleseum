@@ -1,15 +1,19 @@
 package api
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/hosting"
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/wire"
 )
@@ -102,7 +106,9 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
+	unlock := a.library.LockFilesRead()
 	apps, packages, err := sharing.Manifest(r.Context(), a.db, id)
+	unlock()
 	// Only a traced GET belongs to an installation attempt; HEAD probes do not.
 	finish, delivered := func(bool) {}, false
 	if err == nil && trace != "" && r.Method == http.MethodGet {
@@ -117,6 +123,7 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 		body, err = a.cfg.Install.Manifest(hostingRequest(r), apps)
 	}
 	if err != nil {
+		rawlog.Log("delivery manifest apps=%d error=%s", len(apps), rawlog.Error(err))
 		deliveryFailure(w, r, err)
 		return
 	}
@@ -139,28 +146,53 @@ func (a *Server) sharedFile(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
-	path, size, err := sharing.File(r.Context(), a.db, share, file)
+	defer a.library.LockFilesRead()()
+	path, sinfs, err := sharing.File(r.Context(), a.db, share, file)
 	if err != nil {
+		rawlog.Log("delivery file lookup error=%s", rawlog.Error(err))
 		deliveryFailure(w, r, err)
 		return
 	}
-	// A traced GET counts even when the file then fails to open: the device asked for it.
+	content, modTime, size, err := openServedIpa(path, sinfs)
+	if err != nil {
+		rawlog.Log("delivery file open overlay=%t error=%s", len(sinfs) > 0, rawlog.Error(err))
+		if os.IsNotExist(err) {
+			http.NotFound(w, r)
+		} else {
+			deliveryFailure(w, r, err)
+		}
+		return
+	}
+	defer content.Close()
+	if r.Method == http.MethodGet {
+		rawlog.Log("delivery file serve overlay=%t sinfs=%d size=%d", len(sinfs) > 0, len(sinfs), size)
+	}
+	// A traced GET counts even when the file fails halfway: the device asked for it.
 	if trace != "" && r.Method == http.MethodGet {
 		observed := &deliveryProgress{ResponseWriter: w, transfer: a.progress.File(share, trace, file, size)}
 		defer observed.finish(r)
 		w = observed
 	}
-	content, err := os.Open(path)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer content.Close()
-	info, err := content.Stat()
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeContent(w, r, file+".ipa", info.ModTime(), content)
+	http.ServeContent(w, r, file+".ipa", modTime, content)
+}
+
+func openServedIpa(path string, sinfs map[string][]byte) (io.ReadSeekCloser, time.Time, int64, error) {
+	if len(sinfs) > 0 {
+		overlay, err := ipa.OpenSinfOverlay(path, sinfs)
+		if err != nil {
+			return nil, time.Time{}, 0, err
+		}
+		return overlay, overlay.ModTime(), overlay.Size(), nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, time.Time{}, 0, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, time.Time{}, 0, err
+	}
+	return file, info.ModTime(), info.Size(), nil
 }

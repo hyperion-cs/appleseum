@@ -6,22 +6,24 @@ import { createPageCache } from '../api/pageCache.ts'
 import type { PageDirection } from '../api/pagination.ts'
 import type {
   CatalogPage,
-  LibraryPage,
-  LibrarySelectionResult,
-  SelectionResult,
-  State,
   CatalogView,
   Direction,
+  LibraryPage,
+  LibrarySelectionResult,
   LibraryView,
   Selection,
+  SelectionResult,
+  State,
+  StoreCatalogPage,
+  StoreView,
 } from '../api/types.ts'
 import { useAlive, useLatest } from './lifetime.ts'
 import { usePager } from './usePager.ts'
 import { useSelectionSummary } from './useSelectionSummary.ts'
 import { useTableSettings } from './useTableSettings.ts'
 
-export type Resource = 'catalog' | 'library'
-type Page = CatalogPage | LibraryPage
+export type Resource = 'catalog' | 'store' | 'library'
+type Page = CatalogPage | StoreCatalogPage | LibraryPage
 
 export interface ListContext {
   state: Readonly<Ref<State>>
@@ -35,6 +37,7 @@ export interface ListHooks<Row> {
   // Rows shown besides the server page.
   rows?: (items: Row[]) => Row[]
   params?: (params: URLSearchParams, filter: boolean) => void
+  selectQuery?: () => string
   sortable?: (key: string, filter: boolean) => boolean
   // Adjusts a new selection before it applies; `rows` are the visible ones.
   select?: (ids: Set<string>, rows: Row[]) => void
@@ -45,27 +48,45 @@ export interface ListHooks<Row> {
 const searchDelayMs = 300
 const slowDelayMs = 300
 // The catalog's filter shows delisted apps; the library's shows the user's own files.
-type View = CatalogView | LibraryView
+type View = CatalogView | StoreView | LibraryView
 
-const defaultViews: Record<Resource, View> = {
+const listEndpoint: Record<Resource, string> = {
+  catalog: 'catalog',
+  store: 'store/catalog',
+  library: 'library',
+}
+
+const selectionEndpoint: Record<Resource, string> = {
+  catalog: '/catalog/selection',
+  store: '/store/selection',
+  library: '/library/selection',
+}
+
+const defViews: Record<Resource, View> = {
   catalog: { sort: 'purchasedAt', direction: 'desc', delisted: true },
+  store: { sort: 'name', direction: 'asc' },
   library: { sort: 'createdAt', direction: 'desc', mine: true },
 }
 
-const filterOf = (view: View) => ('delisted' in view ? view.delisted : view.mine)
+const filterOf = (view: View) =>
+  'delisted' in view ? view.delisted : 'mine' in view ? view.mine : false
 
 function viewOf(resource: Resource, sort: string, direction: Direction, filter: boolean): View {
-  return resource === 'catalog'
-    ? { sort, direction, delisted: filter }
-    : { sort, direction, mine: filter }
+  if (resource === 'catalog') return { sort, direction, delisted: filter }
+  if (resource === 'library') return { sort, direction, mine: filter }
+  return { sort, direction }
 }
 
-// Apple reports no status for delisted apps, so that view cannot be sorted by it.
+// Apple reports no status for delisted apps, and Appleseum Store has no status column.
 function normalize(resource: Resource, value: View): View {
   const view = viewOf(resource, value.sort, value.direction, filterOf(value))
-  return resource === 'catalog' && filterOf(view) && view.sort === 'status'
-    ? viewOf(resource, 'name', 'asc', true)
-    : view
+  if (resource === 'catalog' && filterOf(view) && view.sort === 'status') {
+    return viewOf(resource, 'name', 'asc', true)
+  }
+  if (resource === 'store' && view.sort === 'status') {
+    return viewOf(resource, 'name', 'asc', false)
+  }
+  return view
 }
 
 // One server-paged app table: search, sorting, one filter switch, paging and selection.
@@ -78,7 +99,7 @@ export function useAppList<P extends Page>(
   type Row = P['items'][number]
   const alive = useAlive()
   const latest = useLatest()
-  let saved = normalize(resource, state.value.tables?.[resource]?.value ?? defaultViews[resource])
+  let saved = normalize(resource, state.value.tables?.[resource]?.value ?? defViews[resource])
 
   const query = ref('')
   const sort = ref(saved.sort)
@@ -142,8 +163,9 @@ export function useAppList<P extends Page>(
         mine: resource === 'library' && filtered,
       },
     }
+    const suffix = hooks.selectQuery?.() ?? ''
     const result = await api.post<SelectionResult | LibrarySelectionResult>(
-      `/${resource}/selection`,
+      selectionEndpoint[resource] + (suffix ? '?' + suffix : ''),
       input,
     )
     if (!alive() || query.value !== search || filter.value !== filtered) return false
@@ -186,7 +208,7 @@ export function useAppList<P extends Page>(
     if (!alive() || !active.value || (background && loading.value)) return
     invalidate()
     const current = latest.start()
-    const key = resource + '?' + pager.query(params(), background)
+    const key = listEndpoint[resource] + '?' + pager.query(params(), background)
     if (!background) {
       loaded.value = pages.peek(key) ?? loaded.value
       error.value = ''

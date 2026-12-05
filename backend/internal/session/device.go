@@ -98,7 +98,7 @@ func (w *Workspace) ChangeDevice(ctx context.Context, change DeviceChange, input
 			settings.OsVersion = input.OsVersion
 		}
 	case DeviceDefaults:
-		settings = applekit.DefaultDeviceSettings()
+		settings = applekit.DefDeviceSettings()
 	}
 	running, err := w.r.db.SessionTransfersRunning(ctx, w.Id)
 	if err != nil {
@@ -156,6 +156,7 @@ func (w *Workspace) deviceReplaced(deviceId string) {
 	w.login.required, w.login.verification, w.login.err = false, false, ""
 	w.catalog = catalogState{status: catalogIdle}
 	w.auth.CancelVerification()
+	w.cancelOneTimeLocked()
 	w.r.cfg.Report("device_reload", w.renewAuthenticator())
 }
 

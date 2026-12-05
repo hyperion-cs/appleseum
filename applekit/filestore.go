@@ -56,7 +56,7 @@ func (p fileDeviceStore) saveRaw(raw []byte) error {
 	return os.Rename(name, path)
 }
 
-func defaultStatePath(configDir string) (string, error) {
+func defStatePath(configDir string) (string, error) {
 	path := filepath.Join(configDir, "applekit", "apple-device.json")
 	if _, err := os.Stat(path); err == nil {
 		return path, nil

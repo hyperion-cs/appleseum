@@ -110,6 +110,11 @@ test('install link opens in a new tab without displaying its raw URL', async ({ 
 
 test('copy install link over HTTP without displaying a link field', async ({ page }) => {
   await fakeApi(page)
+  let qrTrace = ''
+  await page.route('**/api/shares/*/qr*', (route) => {
+    qrTrace = new URL(route.request().url()).searchParams.get('trace_id') ?? ''
+    return route.fallback()
+  })
   await page.goto('/downloads')
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
@@ -124,12 +129,117 @@ test('copy install link over HTTP without displaying a link field', async ({ pag
   await page.getByRole('button', { name: /^Раздать/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
   await expect(dialog.getByRole('link', { name: 'Установить', exact: true })).toHaveCount(0)
+  await expect(
+    dialog.getByRole('img', { name: 'QR-код для установки приложений', exact: true }),
+  ).toBeVisible()
+  expect(qrTrace).toMatch(/^[a-z0-9]{7}$/)
   const expected =
-    'itms-services://localhost/?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist'
+    'itms-services://localhost/?action=download-manifest&url=' +
+    encodeURIComponent(`https://192.168.50.10:8443/manifests/test.plist?trace_id=${qrTrace}`)
   await dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Скопировано', exact: true })).toBeVisible()
-  await expect(page.locator('html')).toHaveAttribute('data-copied-install-link', expected!)
+  await expect(page.locator('html')).toHaveAttribute('data-copied-install-link', expected)
   await expect(page.locator('textarea')).toHaveCount(0)
+})
+
+test('desktop QR passively tracks installation progress once scanned', async ({ page }) => {
+  await page.clock.install()
+  await fakeApi(page)
+  let qrTrace = ''
+  let progress = { stage: 'waiting', percent: 0, skipped: 0 }
+  const seenTraces: string[] = []
+  await page.route('**/api/shares/*/qr*', (route) => {
+    qrTrace = new URL(route.request().url()).searchParams.get('trace_id') ?? ''
+    return route.fallback()
+  })
+  await page.route('**/api/shares/*/progress/*', (route) => {
+    seenTraces.push(new URL(route.request().url()).pathname.split('/').at(-1)!)
+    return route.fulfill({ json: progress })
+  })
+  await page.goto('/downloads')
+  await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
+  await page.getByRole('button', { name: /^Раздать/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
+  await expect(
+    dialog.getByRole('img', { name: 'QR-код для установки приложений', exact: true }),
+  ).toBeVisible()
+  expect(qrTrace).toMatch(/^[a-z0-9]{7}$/)
+  await page.clock.runFor(11_000)
+  expect(seenTraces).toContain(qrTrace)
+  await expect(dialog.locator('.install-feedback')).toHaveCount(0)
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+
+  progress = { stage: 'manifest', percent: 0, skipped: 0 }
+  await page.clock.runFor(1_100)
+  await expect(dialog.getByRole('status')).toHaveText('Загрузка манифеста…')
+
+  progress = { stage: 'transferring', percent: 43, skipped: 0 }
+  await page.clock.runFor(1_100)
+  await expect(dialog.getByRole('status')).toHaveText('Загрузка IPA-файлов (43%)…')
+
+  progress = { stage: 'complete', percent: 100, skipped: 0 }
+  await page.clock.runFor(1_100)
+  await expect(dialog.getByRole('status')).toContainText('Все файлы переданы')
+})
+
+test('desktop falls back to Safari instructions when QR returns 204', async ({ page }) => {
+  await fakeApi(page)
+  await page.route('**/api/shares/*/qr*', (route) => route.fulfill({ status: 204 }))
+  await page.goto('/downloads')
+  await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
+  await page.getByRole('button', { name: /^Раздать/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
+  await expect(dialog).toContainText('Откройте эту страницу в Safari на iPhone/iPad')
+  await expect(dialog.locator('img.share-qr-image')).toHaveCount(0)
+})
+
+test('non-Safari iOS browser skips QR and passively tracks copied link', async ({ page }) => {
+  await page.clock.install()
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1',
+    })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    document.execCommand = (command) => {
+      const input = document.activeElement as HTMLTextAreaElement
+      if (command !== 'copy' || input.tagName !== 'TEXTAREA') return false
+      document.documentElement.dataset.copiedInstallLink = input.value
+      return true
+    }
+  })
+  await fakeApi(page)
+  let qrRequests = 0
+  let progress = { stage: 'waiting', percent: 0, skipped: 0 }
+  const traces: string[] = []
+  await page.route('**/api/shares/*/qr*', (route) => {
+    qrRequests++
+    return route.fallback()
+  })
+  await page.route('**/api/shares/*/progress/*', (route) => {
+    traces.push(new URL(route.request().url()).pathname.split('/').at(-1)!)
+    return route.fulfill({ json: progress })
+  })
+  await page.goto('/downloads')
+  await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
+  await page.getByRole('button', { name: /^Раздать/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
+  await expect(dialog).toContainText('Откройте эту страницу в Safari на iPhone/iPad')
+  await expect(dialog.locator('img.share-qr-image')).toHaveCount(0)
+  expect(qrRequests).toBe(0)
+  expect(traces).toHaveLength(0)
+
+  await dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Скопировано', exact: true })).toBeVisible()
+  const copied = await page.locator('html').getAttribute('data-copied-install-link')
+  const trace = new URL(new URL(copied!).searchParams.get('url')!).searchParams.get('trace_id')!
+  expect(trace).toMatch(/^[a-z0-9]{7}$/)
+  await expect.poll(() => traces.includes(trace)).toBe(true)
+  await expect(dialog.locator('.install-feedback')).toHaveCount(0)
+
+  progress = { stage: 'manifest', percent: 0, skipped: 0 }
+  await page.clock.runFor(1_100)
+  await expect(dialog.getByRole('status')).toHaveText('Загрузка манифеста…')
 })
 
 for (const width of [375, 1_280]) {
@@ -367,13 +477,23 @@ for (const width of [375, 1_440]) {
       await table.locator('thead').getByRole('checkbox').click()
       await expect(table.locator('tbody [aria-checked="true"]')).toHaveCount(0)
     }
-    await table
-      .getByRole('button', { name: 'Посмотреть раздачу — Shared app 01', exact: true })
-      .click()
+    await firstCheck.click()
+    await expect(firstCheck).toHaveAttribute('aria-checked', 'true')
+    if (width > 600) {
+      await region.getByRole('button', { name: 'Посмотреть раздачу', exact: true }).click()
+    } else {
+      await region.getByRole('button', { name: 'Ещё', exact: true }).click()
+      await page
+        .getByRole('dialog', { name: 'Ещё', exact: true })
+        .getByRole('button', { name: 'Детали', exact: true })
+        .click()
+    }
     const view = page.getByRole('dialog', { name: 'Приложения готовы к установке', exact: true })
     await expect(view).toBeVisible()
-    await expect(firstCheck).toHaveAttribute('aria-checked', 'false')
     await view.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await expect(firstCheck).toHaveAttribute('aria-checked', 'true')
+    await firstCheck.click()
+    await expect(firstCheck).toHaveAttribute('aria-checked', 'false')
     await table.getByRole('checkbox', { name: 'Shared app 01', exact: true }).click()
     await region.getByRole('button', { name: 'Вперёд', exact: true }).click()
     await expect(

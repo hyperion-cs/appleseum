@@ -3,8 +3,20 @@ import { computed, defineAsyncComponent, reactive, ref, toRef, useTemplateRef, w
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
 import { fetchState } from '../api/state.ts'
-import type { FileExport, LibraryItem, Selection, Share, State } from '../api/types.ts'
-import { useActive, useAlive } from '../composables/lifetime.ts'
+import type {
+  FileExport,
+  LibraryDeleteRequest,
+  LibraryItem,
+  LibraryVersionGroup,
+  LibraryVersionsRequest,
+  LibraryVersionsResult,
+  Selection,
+  Share,
+  SharePreflight,
+  State,
+} from '../api/types.ts'
+import { useActive, useAlive, useLatest } from '../composables/lifetime.ts'
+import { unbindPackages } from '../composables/unbind.ts'
 import { useReadError } from '../composables/useAction.ts'
 import { useFileDrop } from '../composables/useFileDrop.ts'
 import { useIpaImport } from '../composables/useIpaImport.ts'
@@ -22,16 +34,26 @@ import Modal from '../components/Modal.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import AppTable from './AppTable.vue'
+import ExportDialog from './ExportDialog.vue'
+import ShareDialog from './ShareDialog.vue'
 import SharesView from './SharesView.vue'
 import { appColumns } from './columns.ts'
-import { loadShareDialog, warm } from './lazy.ts'
+import {
+  loadLibraryVersionPickerDialog,
+  loadPackageDetailsDialog,
+  loadSharePrepareDialog,
+  warm,
+} from './lazy.ts'
 
-const ShareDialog = defineAsyncComponent(loadShareDialog)
+const LibraryVersionPickerDialog = defineAsyncComponent(loadLibraryVersionPickerDialog)
+const PackageDetailsDialog = defineAsyncComponent(loadPackageDetailsDialog)
+const SharePrepareDialog = defineAsyncComponent(loadSharePrepareDialog)
 const props = defineProps<{ state: State; systemNotice?: boolean; downloadsStarted?: number }>()
 const emit = defineEmits<{ expired: []; state: [value: State] }>()
 const section = defineModel<'downloads' | 'shares'>('section', { required: true })
 const alive = useAlive()
 const active = useActive()
+const sharePoll = useLatest()
 const { code: errorCode, message: error } = useErrorMessage()
 
 const {
@@ -93,8 +115,11 @@ const confirmation = computed(() => {
   const all = dialog.value === 'deleteAll'
   return {
     title: all ? t.value.confirmDeleteAll : t.value.confirmDelete,
-    confirm: () =>
-      remove(all ? { ids: [], filter: { query: '', delisted: false, mine: false } } : selection()),
+    confirm: (stopShares = false) =>
+      remove(
+        all ? { ids: [], filter: { query: '', delisted: false, mine: false } } : selection(),
+        stopShares,
+      ),
   }
 })
 const dialogTitle = computed(() => {
@@ -146,27 +171,131 @@ watch(active, () => {
   if (dialog.value === 'import') closeDialog()
 })
 
+const detailsTarget = ref<{ id: string; name: string; icon?: string } | null>(null)
+const canViewDetails = computed(() => list.marked.size === 1 && list.readyIds.length === 1)
+
+function openDetailsFor(row: { id: string; name: string; icon?: string }) {
+  if (!row.id) return
+  closeDialog()
+  detailsTarget.value = { id: row.id, name: row.name, icon: row.icon }
+}
+
+function openDetails() {
+  if (!canViewDetails.value) return
+  const [id] = list.selectedIds()
+  if (!id) return
+  const row = list.rows.find((item) => item.id === id)
+  openDetailsFor({ id, name: row?.name ?? '', icon: row?.icon })
+}
+
 const share = ref<Share | null>(null)
+const prepareShare = ref<{ selection: Selection; preflight: SharePreflight } | null>(null)
+const exportModal = ref<{ selection: Selection; preflight: SharePreflight } | null>(null)
+const versionPicker = ref<{
+  mode: 'share' | 'export' | 'delete'
+  groups: LibraryVersionGroup[]
+  extraDeleteIds: string[]
+} | null>(null)
 const sharesView = useTemplateRef('sharesView')
 
 async function syncShares() {
-  const next = await fetchState()
+  try {
+    const next = await fetchState()
+    if (!alive()) return
+    emit('state', next)
+    await sharesView.value?.refresh()
+  } catch (e) {
+    if (alive()) errorCode.value = apiErrorCode(e)
+  }
+}
+
+function reloadPackages() {
+  list.clearPages()
+  void list.load(true)
+}
+
+function canFastShare(preflight: SharePreflight) {
+  return preflight.items.every((item) => item.signature === 'ok' && item.fairPlay === 'open')
+}
+
+async function finishShareStarted(started: Share, ids: string[]) {
+  prepareShare.value = null
+  list.deselect([...ids, ...list.readyIds])
+  section.value = 'shares'
+  share.value = started
+  await syncShares()
+}
+
+async function unbindUnlockable(
+  requested: Selection,
+  preflight: SharePreflight,
+): Promise<SharePreflight> {
+  const unlockIds = preflight.items
+    .filter((item) => item.fairPlay === 'bound' && item.canUnbind && item.canManage)
+    .map((item) => item.id)
+  if (unlockIds.length === 0) return preflight
+  const unbound = await unbindPackages(unlockIds, true)
+  if (!alive() || unbound === 0) return preflight
+  reloadPackages()
+  return api.post<SharePreflight>('/shares/preflight', requested)
+}
+
+const mixedAction = ref<'share' | 'export' | null>(null)
+
+async function performShare(ids: string[]) {
+  const requested = selection(ids)
+  let preflight = await api.post<SharePreflight>('/shares/preflight', requested)
   if (!alive()) return
-  emit('state', next)
-  await sharesView.value?.refresh()
+  preflight = await unbindUnlockable(requested, preflight)
+  if (!alive()) return
+  if (!canFastShare(preflight)) {
+    prepareShare.value = { selection: requested, preflight }
+    return
+  }
+  const started = await api.post<Share>('/shares', {
+    ids: requested.ids,
+    filter: requested.filter,
+    targetDsid: '',
+  })
+  if (!alive()) return
+  await finishShareStarted(started, requested.ids)
+}
+
+function runShare(ids: string[]) {
+  return run(() => performShare(ids), 'share')
+}
+
+async function openVersionPicker(
+  mode: 'share' | 'export' | 'delete',
+  readyIds: string[],
+  extraDeleteIds: string[] = [],
+) {
+  return run(async () => {
+    const { groups } = await api.post<LibraryVersionsResult>('/library/versions', {
+      ids: readyIds,
+      mine: list.canFilterMine && list.mine,
+    } satisfies LibraryVersionsRequest)
+    if (!alive()) return
+    dialog.value = null
+    errorCode.value = ''
+    if (!groups.some((group) => group.versions.length > 1)) {
+      if (mode === 'share') return performShare(readyIds)
+      if (mode === 'export') return performExport(readyIds)
+      return openDialog('delete')
+    }
+    versionPicker.value = { mode, groups, extraDeleteIds }
+  }, mode)
 }
 
 function startShare() {
-  if (!chosen()) return
-  return run(async () => {
-    const requested = selection()
-    const started = await api.post<Share>('/shares', requested)
-    if (!alive()) return
-    list.deselect(requested.ids)
-    section.value = 'shares'
-    share.value = started
-    await syncShares()
-  }, 'share')
+  if (!chosen() || !list.canShare) return
+  if (list.hasNonReadySelected) {
+    dialog.value = null
+    mixedAction.value = 'share'
+    return
+  }
+  if (list.hasMultiVersionSelected) return openVersionPicker('share', list.readyIds)
+  return runShare(list.readyIds)
 }
 
 function showShare(active: Share) {
@@ -184,43 +313,119 @@ watch(
   async () => {
     const id = share.value?.id
     if (!id || busyTask.value === 'share') return
+    const currentPoll = sharePoll.start()
     try {
       const current = await api.get<Share>('/shares/' + id)
-      if (alive() && share.value?.id === id) share.value = current
+      if (currentPoll() && alive() && share.value?.id === id) share.value = current
     } catch (e) {
       const ended = ['not_found', 'sign_in_required'].includes(apiErrorCode(e, ''))
-      if (ended && alive() && share.value?.id === id) share.value = null
+      if (ended && currentPoll() && alive() && share.value?.id === id) share.value = null
     }
   },
 )
 
-function exportSelected() {
-  if (!list.canShare) return
-  return run(async () => {
-    const { url } = await api.post<FileExport>('/library/export', selection())
+async function performExport(ids: string[]) {
+  const requested = selection(ids)
+  let preflight = await api.post<SharePreflight>('/shares/preflight', requested)
+  if (!alive()) return
+  preflight = await unbindUnlockable(requested, preflight)
+  if (!alive()) return
+  const hasAttention = preflight.items.some(
+    (item) => item.fairPlay === 'bound' || item.fairPlay === 'missing_license',
+  )
+  const hasPortable = preflight.items.some((item) => item.fairPlay === 'portable')
+  if (!hasAttention && (!hasPortable || props.state.mode.service)) {
+    const { url } = await api.post<FileExport>('/library/export', {
+      ids: requested.ids,
+      filter: requested.filter,
+      mode: 'portable',
+      targetDsid: '',
+    })
     if (!alive()) return
     downloadFile(url)
     dialog.value = null
-  }, 'export')
+    return
+  }
+  dialog.value = null
+  errorCode.value = ''
+  exportModal.value = {
+    selection: requested,
+    preflight,
+  }
+}
+
+function runExport(ids: string[]) {
+  return run(() => performExport(ids), 'export')
+}
+
+function exportSelected() {
+  if (!list.canShare) return
+  if (list.hasNonReadySelected) {
+    dialog.value = null
+    mixedAction.value = 'export'
+    return
+  }
+  if (list.hasMultiVersionSelected) return openVersionPicker('export', list.readyIds)
+  return runExport(list.readyIds)
+}
+
+function confirmMixedAction() {
+  const action = mixedAction.value
+  mixedAction.value = null
+  if (action === 'share') {
+    if (list.hasMultiVersionSelected) return openVersionPicker('share', list.readyIds)
+    return runShare(list.readyIds)
+  }
+  if (action === 'export') {
+    if (list.hasMultiVersionSelected) return openVersionPicker('export', list.readyIds)
+    return runExport(list.readyIds)
+  }
 }
 
 function requestRemoval() {
-  if (chosen() && list.canManage) openDialog('delete')
+  if (!chosen() || !list.canManage) return
+  if (list.hasMultiVersionSelected) {
+    const readySet = new Set(list.readyIds)
+    const extraDeleteIds = list.selectedIds().filter((id) => !readySet.has(id))
+    return openVersionPicker('delete', list.readyIds, extraDeleteIds)
+  }
+  openDialog('delete')
 }
 
-function remove(input: Selection) {
-  return run(async () => {
-    const localId = browserTransfer.value?.id
-    if (localId && (input.filter || input.ids.includes(localId))) {
-      await cancelBrowserImport(localId)
-      input.ids = input.ids.filter((id) => id !== localId)
-    }
-    if (input.filter || input.ids.length) await api.post('/library/delete', input)
-    closeDialog()
-    list.setSelection([])
-    list.clearPages()
-    await list.load()
-  }, 'delete')
+function confirmVersionPicker(ids: string[], stopShares = false) {
+  const mode = versionPicker.value?.mode
+  if (!mode) return
+  if (mode === 'delete') return remove(selection(ids), stopShares)
+  versionPicker.value = null
+  if (mode === 'share') return runShare(ids)
+  return runExport(ids)
+}
+
+function remove(input: Selection, stopShares = false) {
+  return run(
+    async () => {
+      const localId = browserTransfer.value?.id
+      if (localId && (input.filter || input.ids.includes(localId))) {
+        await cancelBrowserImport(localId)
+        input.ids = input.ids.filter((id) => id !== localId)
+      }
+      if (input.filter || input.ids.length) {
+        await api.post('/library/delete', {
+          ids: input.ids,
+          filter: input.filter,
+          stopShares,
+        } satisfies LibraryDeleteRequest)
+      }
+      versionPicker.value = null
+      closeDialog()
+      list.setSelection([])
+      list.clearPages()
+      if (stopShares) await syncShares()
+      if (!alive()) return
+      await list.load()
+    },
+    stopShares ? 'forceDelete' : 'delete',
+  )
 }
 
 function cancelDownload(id: string) {
@@ -231,6 +436,21 @@ function cancelDownload(id: string) {
     list.clearPages()
     await list.load(true)
   }, 'cancel:' + id)
+}
+
+function retryDownloads(ids: string[], task: string) {
+  if (!ids.length) return
+  return run(async () => {
+    await api.post('/downloads/retry', { ids, filter: null } satisfies Selection)
+    if (!alive()) return
+    dialog.value = null
+    list.deselect(ids)
+    const next = await fetchState()
+    if (!alive()) return
+    emit('state', next)
+    list.clearPages()
+    await list.load(true)
+  }, task)
 }
 </script>
 <template>
@@ -289,12 +509,24 @@ function cancelDownload(id: string) {
             :aria-label="t.share"
             :title="t.share"
             @click="startShare"
-            @pointerenter="list.canShare && warm(loadShareDialog)"
-            @focus="list.canShare && warm(loadShareDialog)"
+            @pointerenter="list.canShare && warm(loadSharePrepareDialog)"
+            @focus="list.canShare && warm(loadSharePrepareDialog)"
           >
             <Icon name="share" :size="18" />
             <span>{{ t.share }}</span>
-            <span v-if="list.marked.size">({{ list.marked.size }})</span>
+            <span v-if="list.readyIds.length">{{ t.countInParens(list.readyIds.length) }}</span>
+          </button>
+          <button
+            class="desktop-only"
+            :disabled="busy || !canViewDetails"
+            :aria-label="t.details"
+            :title="t.details"
+            @click="openDetails"
+            @pointerenter="canViewDetails && warm(loadPackageDetailsDialog)"
+            @focus="canViewDetails && warm(loadPackageDetailsDialog)"
+          >
+            <Icon name="eye" :size="18" />
+            <span>{{ t.details }}</span>
           </button>
           <button
             class="danger"
@@ -330,13 +562,26 @@ function cancelDownload(id: string) {
           :marked="list.marked.has(row.id)"
           :busy="busy"
           :canceling="busyTask === 'cancel:' + row.id"
+          :can-retry="list.canRetryRow(row)"
+          :retrying="busyTask === 'retry:' + row.id"
           @toggle="toggle(row)"
           @cancel="cancelDownload(row.id)"
+          @retry="retryDownloads([row.id], 'retry:' + row.id)"
+          @activate="row.status === 'done' && openDetailsFor(row)"
         />
       </AppTable>
     </section>
     <MessageDialog
-      v-if="!dialog && !share && (errorCode || notice || (!importing && importFailures.length))"
+      v-if="
+        !dialog &&
+        !mixedAction &&
+        !versionPicker &&
+        !share &&
+        !prepareShare &&
+        !exportModal &&
+        !detailsTarget &&
+        (errorCode || notice || (!importing && importFailures.length))
+      "
       :code="errorCode"
       :message="notice"
       :details="importing ? [] : importFailures"
@@ -347,11 +592,25 @@ function cancelDownload(id: string) {
         v-if="confirmation"
         :action="t.remove"
         :busy="busy"
-        :error="errorCode"
+        :error="errorCode || (busyTask === 'forceDelete' ? 'shared_files' : '')"
         @close="closeDialog"
-        @confirm="confirmation.confirm"
+        @confirm="confirmation.confirm(false)"
       >
         <p>{{ t.deleteText }}</p>
+        <template #error-actions>
+          <button
+            v-if="errorCode === 'shared_files' || busyTask === 'forceDelete'"
+            type="button"
+            class="danger"
+            :disabled="busy"
+            :aria-busy="busyTask === 'forceDelete'"
+            @click="confirmation.confirm(true)"
+          >
+            <span v-if="busyTask === 'forceDelete'" class="spinner"></span>
+            <Icon v-else name="stop" :size="18" />
+            {{ t.stopSharesAndDelete }}
+          </button>
+        </template>
       </ConfirmationContent>
       <div
         v-else-if="dialog === 'import'"
@@ -393,6 +652,16 @@ function cancelDownload(id: string) {
       >
         <ToggleSwitch v-if="list.canFilterMine" v-model="list.mine" :label="t.mineOnly" />
         <MenuButton
+          icon="eye"
+          class="mobile-only"
+          :disabled="busy || !canViewDetails"
+          @click="openDetails"
+          @pointerenter="canViewDetails && warm(loadPackageDetailsDialog)"
+          @focus="canViewDetails && warm(loadPackageDetailsDialog)"
+        >
+          {{ t.details }}
+        </MenuButton>
+        <MenuButton
           v-if="canImport"
           icon="import"
           :disabled="busy || importing"
@@ -402,12 +671,21 @@ function cancelDownload(id: string) {
           {{ t.importIpa }}
         </MenuButton>
         <MenuButton
+          v-if="state.account && !state.mode.service && list.canRetry"
+          icon="refresh"
+          :disabled="busy"
+          :busy="busyTask === 'retry'"
+          @click="retryDownloads(list.retryIds, 'retry')"
+        >
+          {{ t.retryDownload }} {{ t.countInParens(list.retryIds.length) }}
+        </MenuButton>
+        <MenuButton
           icon="download"
           :disabled="busy || !list.canShare"
           :busy="busyTask === 'export'"
           @click="exportSelected"
         >
-          {{ list.marked.size > 1 ? t.exportZip : t.exportIpa }}
+          {{ t.exportIpa }}
         </MenuButton>
         <MenuButton
           icon="trash"
@@ -419,6 +697,70 @@ function cancelDownload(id: string) {
         </MenuButton>
       </ListMenu>
     </Modal>
+    <PackageDetailsDialog
+      v-if="detailsTarget"
+      :key="detailsTarget.id"
+      :id="detailsTarget.id"
+      :name="detailsTarget.name"
+      :icon="detailsTarget.icon"
+      :mine="list.canFilterMine && list.mine"
+      :signed-in="Boolean(state.account)"
+      :service-mode="state.mode.service"
+      @updated="reloadPackages"
+      @close="detailsTarget = null"
+    />
+    <LibraryVersionPickerDialog
+      v-if="versionPicker"
+      :mode="versionPicker.mode"
+      :groups="versionPicker.groups"
+      :extra-delete-ids="versionPicker.extraDeleteIds"
+      :busy="busy"
+      :busy-task="busyTask"
+      :error="errorCode"
+      @confirm="confirmVersionPicker"
+      @change="errorCode = ''"
+      @close="((versionPicker = null), (errorCode = ''))"
+    />
+    <SharePrepareDialog
+      v-if="prepareShare"
+      :selection="prepareShare.selection"
+      :initial-preflight="prepareShare.preflight"
+      :current-account="state.account"
+      :service-mode="state.mode.service"
+      @started="finishShareStarted($event, prepareShare.selection.ids)"
+      @updated="reloadPackages"
+      @close="prepareShare = null"
+    />
+    <Modal
+      v-if="mixedAction"
+      :dismissible="!busy"
+      :title="t.mixedSelectionTitle"
+      @close="mixedAction = null"
+    >
+      <div class="mixed-selection-warning">
+        <p>
+          {{
+            mixedAction === 'share'
+              ? t.mixedShareWarning(list.readyIds.length, list.marked.size)
+              : t.mixedExportWarning(list.readyIds.length, list.marked.size)
+          }}
+        </p>
+        <div class="modal-actions">
+          <button type="button" :disabled="busy" @click="mixedAction = null">{{ t.cancel }}</button>
+          <button type="button" class="primary" :disabled="busy" @click="confirmMixedAction">
+            {{ mixedAction === 'share' ? t.shareReadyOnly : t.exportReadyOnly }}
+          </button>
+        </div>
+      </div>
+    </Modal>
+    <ExportDialog
+      v-if="exportModal"
+      :selection="exportModal.selection"
+      :initial-preflight="exportModal.preflight"
+      :service-mode="state.mode.service"
+      @updated="reloadPackages"
+      @close="exportModal = null"
+    />
     <ShareDialog
       v-if="share"
       :key="share.id"
@@ -433,6 +775,13 @@ function cancelDownload(id: string) {
 <style>
 .library-sections {
   margin: 0 auto var(--s3);
+}
+.mixed-selection-warning {
+  display: grid;
+  gap: var(--s4);
+}
+.mixed-selection-warning p {
+  margin: 0;
 }
 .import-picker > svg {
   color: var(--muted);

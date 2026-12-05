@@ -11,6 +11,7 @@ async function setup(
   admin = false,
   service = false,
   publicMode = true,
+  storeAdmin = false,
 ) {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -29,6 +30,7 @@ async function setup(
           signedIn: authenticated.value,
           debug: debugging,
           admin,
+          storeAdmin,
           service,
           public: publicMode,
         },
@@ -73,13 +75,16 @@ test('a guest goes to login and returns to the requested section after signing i
   }
 })
 
-test('the service account opens downloads and cannot open Apple or device sections', async () => {
+test('the service account opens downloads and available, and cannot open Apple or device sections', async () => {
   const { router, authenticated, stop } = await setup('/login', false, false, true)
   try {
     const arrived = nextNavigation(router)
     authenticated.value = true
     assert.equal(await arrived, 'library')
-    for (const path of [routePaths.catalog, routePaths.profile, routePaths.settings]) {
+    await router.push(routePaths.catalog)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(router.currentRoute.value.name, 'catalog')
+    for (const path of [routePaths.profile, routePaths.settings]) {
       await router.push(path)
       await new Promise((resolve) => setTimeout(resolve, 0))
       assert.equal(router.currentRoute.value.name, 'library')
@@ -139,24 +144,27 @@ test('settings requires admin independently of authentication and debug', async 
   }
 })
 
-test('local guests can open the library and login; Apple sections lead to the library', async () => {
+test('local guests can open available, the library, and login; profile leads to available', async () => {
   for (const path of ['/available', '/downloads', '/profile', '/login']) {
     const { router, authenticated, stop } = await setup(path, false, false, false, false)
     try {
       authenticated.value = false
       await new Promise((resolve) => setTimeout(resolve, 0))
-      assert.equal(router.currentRoute.value.name, path === '/login' ? 'login' : 'library')
+      const expected = path === '/login' ? 'login' : path === '/downloads' ? 'library' : 'catalog'
+      assert.equal(router.currentRoute.value.name, expected)
       await router.push('/login')
       assert.equal(router.currentRoute.value.name, 'login')
       await router.push('/downloads')
       assert.equal(router.currentRoute.value.name, 'library')
+      await router.push('/available')
+      assert.equal(router.currentRoute.value.name, 'catalog')
     } finally {
       stop()
     }
   }
 })
 
-test('local sign-out returns to the library and sign-in unlocks Apple sections', async () => {
+test('local sign-out returns to available and sign-in unlocks Apple sections', async () => {
   const { router, authenticated, stop } = await setup('/login', false, false, false, false)
   try {
     authenticated.value = false
@@ -166,7 +174,7 @@ test('local sign-out returns to the library and sign-in unlocks Apple sections',
     await router.push('/profile')
     arrived = nextNavigation(router)
     authenticated.value = false
-    assert.equal(await arrived, 'library')
+    assert.equal(await arrived, 'catalog')
     await router.push('/login')
     arrived = nextNavigation(router)
     authenticated.value = true
@@ -199,6 +207,43 @@ test('the router rejects a forbidden destination before committing it', async ()
     assert.deepEqual(visited, ['catalog', 'profile'])
   } finally {
     remove()
+    stop()
+  }
+})
+
+test('store-admin is accessible before and after login only when enabled and not service', async () => {
+  for (const enabled of [false, true]) {
+    const { router, authenticated, stop } = await setup(
+      routePaths.storeAdmin,
+      false,
+      false,
+      false,
+      false,
+      enabled,
+    )
+    try {
+      const arrived = enabled ? null : nextNavigation(router)
+      authenticated.value = false
+      if (arrived) assert.equal(await arrived, 'library')
+      else assert.equal(router.currentRoute.value.name, 'storeAdmin')
+      if (enabled) {
+        authenticated.value = true
+        assert.equal(router.currentRoute.value.name, 'storeAdmin')
+      }
+    } finally {
+      stop()
+    }
+  }
+
+  const { router, authenticated, stop } = await setup('/login', false, false, true, false, true)
+  try {
+    const arrived = nextNavigation(router)
+    authenticated.value = true
+    assert.equal(await arrived, 'library')
+    await router.push(routePaths.storeAdmin)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(router.currentRoute.value.name, 'library')
+  } finally {
     stop()
   }
 })

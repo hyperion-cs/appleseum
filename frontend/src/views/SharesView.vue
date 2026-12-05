@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, ref } from 'vue'
+import { apiErrorCode } from '../api/errors.ts'
+import { api } from '../api/http.ts'
 import { minSearchLength, type Share, type State } from '../api/types.ts'
+import { useAlive } from '../composables/lifetime.ts'
 import { useShares } from '../composables/useShares.ts'
 import { date } from '../i18n/format.ts'
 import { t, errorText, useErrorMessage } from '../i18n/index.ts'
@@ -8,15 +11,16 @@ import AppArtwork from '../components/AppArtwork.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import DataTable from '../components/DataTable.vue'
 import Icon from '../components/Icon.vue'
+import ListMenu from '../components/ListMenu.vue'
 import MenuButton from '../components/MenuButton.vue'
 import MessageDialog from '../components/MessageDialog.vue'
 import Modal from '../components/Modal.vue'
-import SortOptions from '../components/SortOptions.vue'
 import TableRow from '../components/TableRow.vue'
 import TableToolbar from '../components/TableToolbar.vue'
 
 const props = defineProps<{ state: State; active: boolean; systemNotice?: boolean }>()
 const emit = defineEmits<{ view: [share: Share]; changed: []; stopped: [ids: string[]] }>()
+const alive = useAlive()
 const { code: errorCode, message: error } = useErrorMessage()
 const shares = reactive(
   useShares(
@@ -25,14 +29,39 @@ const shares = reactive(
     errorCode,
   ),
 )
+const viewing = ref(false)
+const canViewSelected = computed(() => shares.selected.size === 1)
 const columns = computed(() => [
   { key: 'name', label: t.value.name, class: 'share-app' },
   ...(props.state.mode.service
     ? [{ key: 'owner', label: t.value.shareOwner, class: 'share-owner' }]
     : []),
   { key: 'createdAt', label: t.value.shareStarted, class: 'share-created' },
-  { key: 'actions', label: '', class: 'share-view', sortable: false },
+  ...(shares.compact ? [{ key: 'actions', label: '', class: 'share-view', sortable: false }] : []),
 ])
+
+async function viewSelected() {
+  if (!canViewSelected.value || viewing.value || shares.stopping) return
+  const [id] = [...shares.selected]
+  if (!id) return
+  shares.menu = false
+  const row = shares.rows.find((item) => item.id === id)
+  if (row) {
+    emit('view', row)
+    return
+  }
+  viewing.value = true
+  errorCode.value = ''
+  try {
+    const current = await api.get<Share>('/shares/' + id)
+    if (!alive()) return
+    emit('view', current)
+  } catch (e) {
+    if (alive()) errorCode.value = apiErrorCode(e)
+  } finally {
+    if (alive()) viewing.value = false
+  }
+}
 
 function closeDialog() {
   shares.menu = false
@@ -86,6 +115,16 @@ defineExpose({ refresh: shares.refresh })
           @menu="shares.menu = true"
         >
           <button
+            class="desktop-only"
+            :aria-label="t.viewShare"
+            :title="t.viewShare"
+            :disabled="shares.stopping || viewing || !canViewSelected"
+            @click="viewSelected"
+          >
+            <Icon name="eye" :size="18" />
+            <span>{{ t.details }}</span>
+          </button>
+          <button
             class="sharing-button"
             :aria-label="t.stop"
             :disabled="shares.stopping || !shares.selected.size"
@@ -93,7 +132,7 @@ defineExpose({ refresh: shares.refresh })
           >
             <Icon name="stop" :size="18" />
             <span>{{ t.stop }}</span>
-            <span v-if="shares.selected.size">({{ shares.selected.size }})</span>
+            <span v-if="shares.selected.size">{{ t.countInParens(shares.selected.size) }}</span>
           </button>
         </TableToolbar>
       </template>
@@ -107,10 +146,12 @@ defineExpose({ refresh: shares.refresh })
         :key="row.id"
         :selection="!shares.compact"
         :selectable="!shares.compact"
+        activatable
         :selected="!shares.compact && shares.selected.has(row.id)"
         :disabled="shares.stopping"
         :label="row.name"
         @toggle="shares.toggle(row.id)"
+        @activate="emit('view', row)"
       >
         <td class="app-cell">
           <div class="app-summary">
@@ -118,6 +159,9 @@ defineExpose({ refresh: shares.refresh })
             <div class="share-info">
               <strong>{{ row.name }}</strong>
               <span v-if="row.count > 1" class="muted">{{ t.moreSharedFiles(row.count - 1) }}</span>
+              <span v-if="row.targetAccount" class="app-meta share-target-meta">
+                {{ row.targetAccount }}
+              </span>
               <span v-if="state.mode.service" class="mobile-only app-meta">{{ row.owner }}</span>
               <span class="mobile-only app-meta">{{ date(row.createdAt) }}</span>
             </div>
@@ -127,7 +171,7 @@ defineExpose({ refresh: shares.refresh })
         <td class="share-created" :title="shares.compact ? t.shareStarted : undefined">
           {{ date(row.createdAt) }}
         </td>
-        <td class="share-view">
+        <td v-if="shares.compact" class="share-view">
           <div class="share-buttons">
             <button
               class="icon-button"
@@ -138,7 +182,6 @@ defineExpose({ refresh: shares.refresh })
               <Icon name="eye" :size="18" />
             </button>
             <button
-              v-if="shares.compact"
               class="icon-button sharing-button"
               :disabled="shares.stopping"
               :aria-label="t.stop + ' — ' + row.name"
@@ -157,29 +200,28 @@ defineExpose({ refresh: shares.refresh })
       @close="errorCode = ''"
     />
     <Modal v-if="shares.menu" :title="t.more" @close="closeDialog">
-      <div class="menu-actions">
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <SortOptions
-          :columns="columns"
-          :sort="shares.sort"
-          :direction="shares.direction"
-          @change="shares.changeSort"
-        />
+      <ListMenu
+        :columns="columns"
+        :sort="shares.sort"
+        :direction="shares.direction"
+        :error="error"
+        :busy="shares.stopping || shares.selecting"
+        :searching="!!shares.query"
+        :rows="shares.page?.total ?? 0"
+        :selected="shares.selected.size"
+        @sort="shares.changeSort"
+        @select-all="shares.selectAll"
+        @clear="shares.clearSelection"
+      >
         <MenuButton
-          icon="selectAll"
-          :disabled="!shares.page?.total || shares.stopping || shares.selecting"
-          @click="shares.selectAll"
+          icon="eye"
+          class="mobile-only"
+          :disabled="shares.stopping || viewing || !canViewSelected"
+          @click="viewSelected"
         >
-          {{ shares.query ? t.found : t.all }}
+          {{ t.details }}
         </MenuButton>
-        <MenuButton
-          icon="deselectAll"
-          :disabled="!shares.selected.size || shares.stopping || shares.selecting"
-          @click="shares.clearSelection"
-        >
-          {{ t.clear }}
-        </MenuButton>
-      </div>
+      </ListMenu>
     </Modal>
     <ConfirmDialog
       v-if="shares.confirming"
@@ -193,7 +235,9 @@ defineExpose({ refresh: shares.refresh })
       @confirm="shares.stop"
     >
       <p>{{ t.stopShareText }}</p>
-      <p v-if="shares.confirming.length > 1">{{ t.stop }}: {{ shares.confirming.length }}</p>
+      <p v-if="shares.confirming.length > 1">
+        {{ t.stop }}: {{ t.itemCount(shares.confirming.length) }}
+      </p>
     </ConfirmDialog>
   </section>
 </template>
@@ -235,16 +279,17 @@ defineExpose({ refresh: shares.refresh })
   .shares-section .share-created {
     display: none;
   }
-  .shares-section .shares-table .app-cell {
+  .shares-section .shares-table table:not(.compact) .app-cell {
+    grid-column: 2 / -1;
+    grid-row: 1;
+  }
+  .shares-section .shares-table table.compact .app-cell {
     grid-column: 2;
     grid-row: 1;
   }
   .shares-section .share-view {
     grid-column: 3;
     grid-row: 1;
-  }
-  .shares-section .share-view {
-    width: 3.5rem;
   }
   .shares-section .compact .share-view {
     width: auto;

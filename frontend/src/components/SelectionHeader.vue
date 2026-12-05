@@ -13,7 +13,7 @@ defineEmits<{ toggle: [] }>()
     :class="{ checked: checked || partial }"
     role="checkbox"
     :aria-checked="checked ? true : partial ? 'mixed' : false"
-    :aria-label="checked ? t.clear : t.all"
+    :aria-label="checked || partial ? t.clear : t.all"
     :disabled="disabled"
     @click="$emit('toggle')"
   >

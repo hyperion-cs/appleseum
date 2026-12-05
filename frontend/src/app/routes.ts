@@ -5,6 +5,7 @@ export const routePaths = {
   profile: '/profile',
   debug: '/debug',
   settings: '/settings',
+  storeAdmin: '/store-admin',
 } as const
 
 export const routeRedirects = {

@@ -138,6 +138,7 @@ func checkConstantLayout(t *testing.T, set *token.FileSet, file *ast.File) {
 func checkIdentifierStyle(t *testing.T, set *token.FileSet, file *ast.File) {
 	t.Helper()
 	caps := regexp.MustCompile(`[A-Z]{2,}`)
+	bannedPrefix := regexp.MustCompile(`^[dD]efault[A-Z]`)
 	allowed := map[token.Pos]bool{}
 	for _, declaration := range file.Decls {
 		group, ok := declaration.(*ast.GenDecl)
@@ -164,8 +165,14 @@ func checkIdentifierStyle(t *testing.T, set *token.FileSet, file *ast.File) {
 	}
 
 	check := func(name *ast.Ident) {
-		if name != nil && !allowed[name.Pos()] && caps.MatchString(name.Name) {
+		if name == nil {
+			return
+		}
+		if !allowed[name.Pos()] && caps.MatchString(name.Name) {
 			t.Errorf("%s: capitalize acronyms as words in %s", set.Position(name.Pos()), name.Name)
+		}
+		if bannedPrefix.MatchString(name.Name) {
+			t.Errorf("%s: use def/Def prefix instead of default/Default in %s", set.Position(name.Pos()), name.Name)
 		}
 	}
 

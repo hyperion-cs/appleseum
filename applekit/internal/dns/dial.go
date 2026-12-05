@@ -19,12 +19,12 @@ import (
 )
 
 const (
-	DefaultTcpKeepAlive = 30 * time.Second
+	DefTcpKeepAlive = 30 * time.Second
 )
 
 const (
-	defaultLookupTimeout = 2 * time.Second
-	dialTimeout          = 30 * time.Second
+	defLookupTimeout = 2 * time.Second
+	dialTimeout      = 30 * time.Second
 )
 
 //go:embed resolvers.json
@@ -53,7 +53,7 @@ type dialer struct {
 	recovery   chan struct{}
 }
 
-var shared = newDialer(net.DefaultResolver, fallbackProviders(), defaultLookupTimeout)
+var shared = newDialer(net.DefaultResolver, fallbackProviders(), defLookupTimeout)
 
 func fallbackProviders() []provider {
 	var c struct {
@@ -153,7 +153,7 @@ func (d *dialer) dial(ctx context.Context, network, address string) (net.Conn, e
 	host, _, err := net.SplitHostPort(address)
 	_, literalErr := netip.ParseAddr(host)
 	if err != nil || literalErr == nil || (network != "tcp" && network != "tcp4" && network != "tcp6") {
-		return (&net.Dialer{KeepAlive: DefaultTcpKeepAlive}).DialContext(ctx, network, address)
+		return (&net.Dialer{KeepAlive: DefTcpKeepAlive}).DialContext(ctx, network, address)
 	}
 	observed := d.current()
 	tried := make(map[int]bool)
@@ -297,7 +297,7 @@ func (d *dialer) attempt(ctx context.Context, network, address, host string, ind
 			}
 		},
 	})
-	conn, err := (&net.Dialer{Resolver: s.resolver, KeepAlive: DefaultTcpKeepAlive}).DialContext(attemptCtx, network, address)
+	conn, err := (&net.Dialer{Resolver: s.resolver, KeepAlive: DefTcpKeepAlive}).DialContext(attemptCtx, network, address)
 	if err != nil && errors.Is(context.Cause(attemptCtx), errLookupTimeout) {
 		return nil, &net.OpError{Op: "dial", Net: network, Err: normalize(err)}
 	}

@@ -3,6 +3,11 @@ import { computed, defineAsyncComponent, onScopeDispose, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { productDisplayName, productVersion, repositoryUrl } from '../api/types.ts'
 import { useSession } from '../composables/useSession.ts'
+import {
+  readCatalogSection,
+  writeCatalogSection,
+  type CatalogSection,
+} from '../composables/catalogSectionStorage.ts'
 import { theme } from '../composables/usePreferences.ts'
 import { language, languages, nextLanguage, t } from '../i18n/index.ts'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -11,7 +16,7 @@ import MessageDialog from '../components/MessageDialog.vue'
 import CatalogView from '../views/CatalogView.vue'
 import LibraryView from '../views/LibraryView.vue'
 import LoginView from '../views/LoginView.vue'
-import { loadSettings, loadDebug, loadProfile, warm } from '../views/lazy.ts'
+import { loadSettings, loadDebug, loadProfile, loadStoreAdmin, warm } from '../views/lazy.ts'
 import { installAuthNavigation } from './authNavigation.ts'
 import { useHeaderLayout } from './useHeaderLayout.ts'
 
@@ -22,6 +27,7 @@ const commitUrl = `${repositoryUrl}/commit/${commit.replace(/-x$/, '')}`
 const SettingsView = defineAsyncComponent(loadSettings)
 const DebugView = defineAsyncComponent(loadDebug)
 const ProfileView = defineAsyncComponent(loadProfile)
+const StoreAdminView = defineAsyncComponent(loadStoreAdmin)
 const route = useRoute()
 const router = useRouter()
 const session = useSession()
@@ -30,13 +36,17 @@ const libraryAvailable = computed(
   () => session.current !== null && (!session.current.mode.public || session.authenticated),
 )
 const hasSections = computed(
-  () => libraryAvailable.value || session.current?.mode.debug || session.current?.mode.admin,
+  () =>
+    libraryAvailable.value ||
+    session.current?.mode.debug ||
+    session.current?.mode.admin ||
+    session.current?.mode.storeAdmin,
 )
 const sections = computed(() => {
   const personal = session.authenticated && !session.current?.mode.service
   return [
     { name: 'login', icon: 'lock', label: t.value.signIn, shown: !session.authenticated },
-    { name: 'catalog', icon: 'app', label: t.value.available, shown: personal },
+    { name: 'catalog', icon: 'app', label: t.value.available, shown: libraryAvailable.value },
     { name: 'library', icon: 'download', label: t.value.downloads, shown: libraryAvailable.value },
     {
       name: 'profile',
@@ -59,17 +69,28 @@ const sections = computed(() => {
       shown: session.current?.mode.admin,
       load: loadSettings,
     },
+    {
+      name: 'storeAdmin',
+      icon: 'library',
+      label: t.value.storeAdmin,
+      shown: session.current?.mode.storeAdmin,
+      load: loadStoreAdmin,
+    },
   ].filter((section) => section.shown)
 })
 const header = ref<HTMLElement>()
 const sectionsInline = useHeaderLayout(header, [sections, hasSections, () => route.name])
 const workspace = computed(() =>
   session.current?.mode.service
-    ? 'library'
+    ? route.name === 'catalog'
+      ? 'catalog'
+      : 'library'
     : route.name === 'library' || route.name === 'profile'
       ? route.name
       : 'catalog',
 )
+const catalogSection = ref<CatalogSection>(readCatalogSection())
+watch(catalogSection, writeCatalogSection)
 const librarySection = ref<'downloads' | 'shares'>('downloads')
 const downloadsStarted = ref(0)
 
@@ -115,6 +136,7 @@ onScopeDispose(
         signedIn: session.authenticated,
         debug: session.current.mode.debug,
         admin: session.current.mode.admin,
+        storeAdmin: session.current.mode.storeAdmin,
         service: session.current.mode.service,
         public: session.current.mode.public,
       },
@@ -213,8 +235,12 @@ onScopeDispose(
         :state="session.current"
         :system-notice="systemNotice"
       />
+      <StoreAdminView v-else-if="session.current.mode.storeAdmin && route.name === 'storeAdmin'" />
       <LoginView
-        v-else-if="!session.authenticated && !(libraryAvailable && route.name === 'library')"
+        v-else-if="
+          !session.authenticated &&
+          !(libraryAvailable && (route.name === 'library' || route.name === 'catalog'))
+        "
         :session="session"
       />
       <!-- Lists keep their search, page and transfers while another tab is open. -->
@@ -240,6 +266,7 @@ onScopeDispose(
         />
         <CatalogView
           v-else
+          v-model:section="catalogSection"
           :state="session.current"
           :system-notice="systemNotice"
           @expired="session.refresh"

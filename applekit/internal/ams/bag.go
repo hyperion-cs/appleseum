@@ -90,16 +90,17 @@ func (c RequestContext) Headers() (http.Header, error) {
 }
 
 type Bag struct {
-	AuthenticateURL   string              `json:"authenticateAccount"`
-	SAPSetupURL       string              `json:"sign-sap-setup"`
-	SAPCertificateURL string              `json:"sign-sap-setup-cert"`
-	AMDFinishURL      string              `json:"amd-finish-provisioning"`
-	AMDSyncURL        string              `json:"amd-sync-machine"`
-	MDFinishTemplate  string              `json:"md-finish-provisioning"`
-	DownloadURL       string              `json:"volumeStoreDownloadProduct"`
-	RedownloadURL     string              `json:"redownloadProduct"`
-	AMDDomains        []string            `json:"amd-domains"`
-	SAPRequestRules   map[string][]string `json:"sign-sap-request"`
+	AuthenticateURL     string              `json:"authenticateAccount"`
+	SAPSetupURL         string              `json:"sign-sap-setup"`
+	SAPCertificateURL   string              `json:"sign-sap-setup-cert"`
+	AMDFinishURL        string              `json:"amd-finish-provisioning"`
+	AMDSyncURL          string              `json:"amd-sync-machine"`
+	AuthorizeMachineURL string              `json:"authorizeMachine"`
+	MDFinishTemplate    string              `json:"md-finish-provisioning"`
+	DownloadURL         string              `json:"volumeStoreDownloadProduct"`
+	RedownloadURL       string              `json:"redownloadProduct"`
+	AMDDomains          []string            `json:"amd-domains"`
+	SAPRequestRules     map[string][]string `json:"sign-sap-request"`
 }
 
 // Without a bag cache, conditional requests could return an unusable 304.
@@ -156,6 +157,7 @@ func ParseBag(body []byte) (*Bag, error) {
 		{"sign-sap-setup-cert", bag.SAPCertificateURL, true},
 		{"amd-finish-provisioning", bag.AMDFinishURL, false},
 		{"amd-sync-machine", bag.AMDSyncURL, false},
+		{"authorizeMachine", bag.AuthorizeMachineURL, false},
 		{"volumeStoreDownloadProduct", bag.DownloadURL, false},
 		{"redownloadProduct", bag.RedownloadURL, false},
 	} {

@@ -18,7 +18,6 @@ const props = withDefaults(
     pagination?: TablePagination
     pageSizeMode?: 'fixed' | 'height'
     compact?: boolean
-    responsive?: boolean
     dense?: boolean
     loading?: boolean
     empty?: boolean
@@ -29,7 +28,7 @@ const props = withDefaults(
     // The table scrolls inside its wrapper and shows the app's scrollbar there.
     scrollable?: boolean
   }>(),
-  { responsive: true, skeletonVisible: true },
+  { skeletonVisible: true },
 )
 const emit = defineEmits<{
   sort: [key: string]
@@ -67,7 +66,7 @@ function ariaSort(column: TableColumn) {
 </script>
 
 <template>
-  <div ref="root" class="data-table" :class="{ 'fixed-table': !responsive, 'dense-table': dense }">
+  <div ref="root" class="data-table" :class="{ 'dense-table': dense }">
     <slot v-if="!compact" name="toolbar" />
     <slot name="before" />
     <div class="table-wrap" :class="wrapperClass" :data-scrollbar="scrollable ? '' : undefined">
@@ -132,7 +131,7 @@ function ariaSort(column: TableColumn) {
         @automatic="$emit('autoPageSize')"
       />
       <span v-if="pagination.total !== undefined" class="list-total">
-        {{ t.totalItems }}: {{ pagination.total }}
+        {{ t.totalItems(pagination.total) }}
       </span>
       <div>
         <button
@@ -232,7 +231,6 @@ tr.selectable:hover {
   justify-content: space-between;
   align-items: center;
   margin-top: var(--s3);
-  padding-top: var(--s3);
   gap: var(--s3);
   font-size: var(--xs);
   color: var(--muted);
@@ -311,6 +309,7 @@ tr.selectable:hover {
     width: 32px;
   }
   .pagination {
+    margin-top: var(--s2);
     gap: var(--s2);
   }
   .data-table.dense-table td {
@@ -327,29 +326,6 @@ tr.selectable:hover {
   .data-table table.compact td:last-child {
     grid-column: 2;
     grid-row: 1;
-  }
-  .data-table.fixed-table table {
-    display: table;
-  }
-  .data-table.fixed-table thead {
-    position: static;
-    display: table-header-group;
-    height: auto;
-    width: auto;
-    overflow: visible;
-    clip-path: none;
-  }
-  .data-table.fixed-table tbody {
-    display: table-row-group;
-  }
-  .data-table.fixed-table tbody tr {
-    display: table-row;
-    padding: 0;
-  }
-  .data-table.fixed-table td {
-    display: table-cell;
-    padding: var(--s2) var(--s3);
-    border-top: 1px solid var(--subtle-line);
   }
 }
 </style>

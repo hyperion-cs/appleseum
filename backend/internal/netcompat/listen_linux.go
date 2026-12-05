@@ -35,6 +35,18 @@ func wrapListener(listener net.Listener) net.Listener {
 
 func (l *tcpListener) Addr() net.Addr { return l.tcp.Addr() }
 
+func (l *tcpListener) SyscallConn() (syscall.RawConn, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil, net.ErrClosed
+	}
+	if l.raw != nil {
+		return l.raw, nil
+	}
+	return l.tcp.SyscallConn()
+}
+
 func (l *tcpListener) Accept() (net.Conn, error) {
 	defer rawlog.Begin("listener Accept " + l.Addr().String())()
 	l.acceptMu.Lock()

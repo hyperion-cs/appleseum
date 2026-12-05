@@ -12,12 +12,13 @@ import (
 )
 
 type Purchase struct {
-	ArtworkUrl string
-	Id         int64
-	Name       string
-	Kind       string
-	Price      string
-	Date       string
+	ArtworkUrl    string
+	Id            int64
+	Name          string
+	Kind          string
+	Price         string
+	Date          string
+	needsIosCheck bool
 }
 
 type purchaseCriteria struct {
@@ -52,6 +53,14 @@ func (s *Session) ListPurchases(ctx context.Context) ([]Purchase, error) {
 }
 
 func (s *Session) listPurchases(ctx context.Context, progress func(float64)) ([]Purchase, error) {
+	return s.listHistoryPurchases(ctx, false, progress)
+}
+
+func (s *Session) listCatalogPurchases(ctx context.Context, progress func(float64)) ([]Purchase, error) {
+	return s.listHistoryPurchases(ctx, true, progress)
+}
+
+func (s *Session) listHistoryPurchases(ctx context.Context, includeMac bool, progress func(float64)) ([]Purchase, error) {
 	var settings struct {
 		Filter *struct {
 			Years *[]struct {
@@ -76,7 +85,7 @@ func (s *Session) listPurchases(ctx context.Context, progress func(float64)) ([]
 	years = slices.Compact(years)
 	s.authenticated()
 	out := []Purchase{}
-	seenApps := map[int64]bool{}
+	seenIdx := map[int64]int{}
 	for index, year := range years {
 		cursor := ""
 		seenCursors := map[string]bool{}
@@ -89,7 +98,7 @@ func (s *Session) listPurchases(ctx context.Context, progress func(float64)) ([]
 			if err := s.financeJson(ctx, "https://ph2.itunes.apple.com/purchaseHistory", input, &response, "purchases"); err != nil {
 				return nil, err
 			}
-			if err := response.appendPurchases(seenApps, &out); err != nil {
+			if err := response.appendHistoryPurchases(seenIdx, &out, includeMac); err != nil {
 				return nil, err
 			}
 			s.authenticated()
@@ -113,26 +122,49 @@ func (s *Session) listPurchases(ctx context.Context, progress func(float64)) ([]
 }
 
 func (page purchasePage) appendPurchases(seen map[int64]bool, out *[]Purchase) error {
+	seenIdx := make(map[int64]int, len(seen))
+	for id := range seen {
+		seenIdx[id] = -1
+	}
+	err := page.appendHistoryPurchases(seenIdx, out, false)
+	for id := range seenIdx {
+		seen[id] = true
+	}
+	return err
+}
+
+func (page purchasePage) appendHistoryPurchases(seenIdx map[int64]int, out *[]Purchase, includeMac bool) error {
 	if page.Purchases == nil {
 		return fmt.Errorf("purchase response has no purchases array")
 	}
 	for _, order := range *page.Purchases {
 		for _, item := range order.LineItems {
-			if item.Kind != "IOSApp" {
+			isIos := item.Kind == "IOSApp"
+			isMac := includeMac && item.Kind == "MacApp"
+			if !isIos && !isMac {
 				continue
 			}
 			var number json.Number
 			if err := json.Unmarshal(item.Id, &number); err != nil {
+				if isMac {
+					continue
+				}
 				return fmt.Errorf("purchase contains an invalid iOS app ID")
 			}
 			id, err := strconv.ParseInt(string(number), 10, 64)
 			if err != nil || id <= 0 {
+				if isMac {
+					continue
+				}
 				return fmt.Errorf("purchase contains an invalid iOS app ID")
 			}
-			if seen[id] {
+			if idx, ok := seenIdx[id]; ok {
+				if isIos && idx >= 0 && (*out)[idx].needsIosCheck {
+					(*out)[idx].needsIosCheck = false
+					(*out)[idx].Kind = "iOS App"
+				}
 				continue
 			}
-			seen[id] = true
 			date := purchaseDay(item.Date)
 			if date == "" {
 				date = purchaseDay(order.InvoiceDate)
@@ -150,7 +182,16 @@ func (page purchasePage) appendPurchases(seen map[int64]bool, out *[]Purchase) e
 			if name == "" {
 				name = string(number)
 			}
-			*out = append(*out, Purchase{Id: id, Name: name, Kind: "iOS App", Price: item.Price, Date: date, ArtworkUrl: artwork})
+			seenIdx[id] = len(*out)
+			*out = append(*out, Purchase{
+				Id:            id,
+				Name:          name,
+				Kind:          "iOS App",
+				Price:         item.Price,
+				Date:          date,
+				ArtworkUrl:    artwork,
+				needsIosCheck: isMac,
+			})
 		}
 	}
 	return nil

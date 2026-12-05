@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/applebackemu"
 )
@@ -22,10 +23,15 @@ func versionIpa(t *testing.T, zip64 bool, comment string) []byte {
 	for _, entry := range []struct{ name, body string }{
 		{"Payload/Test.app/before", strings.Repeat("x", 2_097_152)},
 		{"Payload/Test.app/PlugIns/Nested.app/Info.plist", `<plist><dict><key>CFBundleShortVersionString</key><string>99</string></dict></plist>`},
-		{"Payload/Test.app/Info.plist", `<plist><dict><key>CFBundleShortVersionString</key><string>2.4.1</string><key>CFBundleVersion</key><string>81</string><key>MinimumOSVersion</key><string>16.2</string></dict></plist>`},
+		{"Payload/Test.app/Info.plist", `<plist><dict><key>CFBundleShortVersionString</key><string>2.4.1</string><key>CFBundleVersion</key><string>81</string><key>MinimumOSVersion</key><string>16.2</string><key>CFBundleExecutable</key><string>Test</string></dict></plist>`},
+		{"Payload/Test.app/_CodeSignature/CodeResources", "signed"},
 		{"Payload/Test.app/data", strings.Repeat("x", 2_097_152)},
 	} {
-		w, err := z.CreateHeader(&zip.FileHeader{Name: entry.name, Method: zip.Store})
+		h := &zip.FileHeader{Name: entry.name, Method: zip.Store}
+		if entry.name == "Payload/Test.app/_CodeSignature/CodeResources" {
+			h.Modified = time.Date(2_025, 9, 15, 10, 20, 0, 0, time.UTC)
+		}
+		w, err := z.CreateHeader(h)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +92,7 @@ func TestVersionInfoReadsOnlyRanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != (VersionMetadata{Version: "2.4.1", Build: "81", MinimumOs: "16.2"}) {
+			if got != (VersionMetadata{Version: "2.4.1", Build: "81", MinimumOs: "16.2", ReleasedAt: "2025-09-15T10:20:00Z"}) {
 				t.Fatalf("metadata %+v", got)
 			}
 			if transferred.Load() > 210_000 || len(backend.Requests()) > 3 {

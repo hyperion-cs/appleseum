@@ -7,17 +7,25 @@ import Popover from './Popover.vue'
 const props = defineProps<{
   id?: string
   label: string
-  options: ReadonlyArray<{ value: string; label: string }>
+  options: ReadonlyArray<{ value: string; label: string; detail?: string }>
   disabled?: boolean
   clearValue?: string
   summary?: string
+  width?: number
 }>()
 const model = defineModel<T>({ required: true })
 const valueId = useId()
+const selectedOption = computed(() => {
+  const value = Array.isArray(model.value) ? (model.value[0] ?? props.clearValue) : model.value
+  return props.options.find((item) => item.value === value)
+})
 const selected = computed(() => {
   const value = Array.isArray(model.value) ? (model.value[0] ?? props.clearValue) : model.value
-  return props.summary ?? props.options.find((option) => option.value === value)?.label ?? value
+  return props.summary ?? selectedOption.value?.label ?? value
 })
+const selectedDetail = computed(() =>
+  props.summary !== undefined ? undefined : selectedOption.value?.detail,
+)
 
 // A single choice closes the list; multiple choices toggle and keep the options' order.
 function choose(value: string, close: () => void) {
@@ -38,12 +46,15 @@ function choose(value: string, close: () => void) {
       class="choice-trigger"
       panel-class="choice-popover"
       :label="label"
-      :width="280"
+      :width="width ?? 280"
       :disabled="disabled"
       :aria-describedby="valueId"
     >
       <template #trigger>
-        <span :id="valueId" class="choice-label">{{ selected }}</span>
+        <span :id="valueId" class="choice-label">
+          <span>{{ selected }}</span>
+          <small v-if="selectedDetail" class="choice-detail">{{ selectedDetail }}</small>
+        </span>
         <Icon name="down" :size="18" />
       </template>
       <template #default="{ mobile, close }">
@@ -77,6 +88,17 @@ function choose(value: string, close: () => void) {
   min-width: 0;
   flex: 1;
   overflow-wrap: anywhere;
+}
+.choice-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.choice-detail {
+  font-size: var(--xs);
+  font-weight: var(--normal);
+  color: var(--muted);
+  line-height: 1.3;
 }
 .choice-trigger > svg {
   flex-shrink: 0;

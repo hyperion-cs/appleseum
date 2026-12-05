@@ -43,7 +43,7 @@ func (o *downloadProfileObserver) check(t *testing.T, count int) {
 		t.Fatal("download did not cover expected exchanges", len(o.agents), count)
 	}
 	for _, agent := range o.agents {
-		if agent != httpx.DefaultConfiguratorUserAgent {
+		if agent != httpx.DefConfiguratorUserAgent {
 			t.Fatal("download inherited a different parent actor")
 		}
 	}

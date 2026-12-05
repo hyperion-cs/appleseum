@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { effectScope, ref } from 'vue'
+import { effectScope, reactive, ref } from 'vue'
 import { maxSelectionSize } from '../src/api/types.ts'
+import { useListScreen } from '../src/composables/useListScreen.ts'
 import { useSelectionSummary } from '../src/composables/useSelectionSummary.ts'
 
 test('the header tracks the full matching selection, not the visible page', () => {
@@ -30,4 +31,44 @@ test('the header tracks the full matching selection, not the visible page', () =
   } finally {
     scope.stop()
   }
+})
+
+test('header toggle clears whenever any row is selected and selects all only when empty', async () => {
+  let selectCalls = 0
+  const list = reactive({
+    marked: new Set<string>(),
+    allSelected: false,
+    canSelect: () => true,
+    toggle: () => true,
+    selectAll: async () => {
+      selectCalls += 1
+      list.marked = new Set(['a', 'b'])
+      list.allSelected = true
+      return true
+    },
+    setSelection: (ids: Iterable<string>) => {
+      list.marked = new Set(ids)
+      list.allSelected = false
+    },
+  })
+  const screen = useListScreen(list, ref(''), () => {})
+
+  screen.toggleAll()
+  while (screen.busy.value) await Promise.resolve()
+  assert.equal(selectCalls, 1)
+  assert.deepEqual([...list.marked], ['a', 'b'])
+
+  // Partial selection clears rather than selecting the remaining items.
+  list.marked = new Set(['a'])
+  list.allSelected = false
+  screen.toggleAll()
+  assert.equal(selectCalls, 1)
+  assert.equal(list.marked.size, 0)
+
+  // Full selection also clears.
+  list.marked = new Set(['a', 'b'])
+  list.allSelected = true
+  screen.toggleAll()
+  assert.equal(selectCalls, 1)
+  assert.equal(list.marked.size, 0)
 })

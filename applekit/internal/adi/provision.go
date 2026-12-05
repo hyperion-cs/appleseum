@@ -94,16 +94,8 @@ func (s *provisioningExchange) finish(ptm, transportKey []byte, commit func(*otp
 }
 
 func executeProvisioningStart(environmentId int64, spim []byte, hostUuid [16]byte, at time.Time) (cpim []byte, session provisioningSession, err error) {
-	if hostUuid == [16]byte{} || !otpTime(at) {
-		return nil, session, fmt.Errorf("%w: invalid installation UUID or time", errProvisioning)
-	}
-	if len(spim) != provisioningSpimSize {
-		return nil, session, fmt.Errorf("%w: SPIM length %d", errProvisioning, len(spim))
-	}
-	if binary.BigEndian.Uint32(spim) != 4 || binary.BigEndian.Uint32(spim[4:]) != 240 ||
-		binary.BigEndian.Uint32(spim[264:]) != 52 ||
-		binary.BigEndian.Uint32(spim[320:]) != provisioningFooter || !provisioningChecksumMatches(spim[4:324], spim[324:344]) {
-		return nil, session, fmt.Errorf("%w: invalid SPIM", errProvisioning)
+	if err := validateProvisioningStart(spim, hostUuid, at); err != nil {
+		return nil, session, err
 	}
 	session = provisioningSession{
 		environmentId: environmentId,
@@ -122,16 +114,9 @@ func executeProvisioningStart(environmentId int64, spim []byte, hostUuid [16]byt
 	fill(session.mid[20:40])
 	fill(session.mid[40:60])
 	rng.Next() // Native local session number; it never goes on the wire.
-	var plain [160]byte
-	binary.BigEndian.PutUint32(plain[:], 32)
-	copy(plain[4:36], session.stream[:])
-	binary.BigEndian.PutUint32(plain[36:], 32)
-	copy(plain[40:72], session.nonce[:])
-	copy(plain[72:132], session.mid[:])
-	binary.BigEndian.PutUint64(plain[132:], uint64(environmentId))
-	binary.BigEndian.PutUint32(plain[140:], uint32(at.Unix()))
-	binary.BigEndian.PutUint32(plain[144:], 1)
-	fill(plain[148:])
+	var padding [12]byte
+	fill(padding[:])
+	plain := encodeProvisioningPlain(session, padding)
 	var iv, associated [16]byte
 	fill(iv[:])
 	provisioningNonceCipher.Decrypt(associated[:], spim[248:264])
@@ -142,16 +127,51 @@ func executeProvisioningStart(environmentId int64, spim []byte, hostUuid [16]byt
 	encrypted := encryptProvisioningContext(session.contextKey, iv, associated, plain[:plainSize])
 	clear(plain[:])
 	clear(associated[:])
-	cpim = make([]byte, plainSize+116)
+	cpim = packProvisioningCpim(version, spim, iv, encrypted)
+	clear(encrypted)
+	session.valid = true
+	return cpim, session, nil
+}
+
+func validateProvisioningStart(spim []byte, hostUuid [16]byte, at time.Time) error {
+	if hostUuid == [16]byte{} || !otpTime(at) {
+		return fmt.Errorf("%w: invalid installation UUID or time", errProvisioning)
+	}
+	if len(spim) != provisioningSpimSize {
+		return fmt.Errorf("%w: SPIM length %d", errProvisioning, len(spim))
+	}
+	if binary.BigEndian.Uint32(spim) != 4 || binary.BigEndian.Uint32(spim[4:]) != 240 ||
+		binary.BigEndian.Uint32(spim[264:]) != 52 ||
+		binary.BigEndian.Uint32(spim[320:]) != provisioningFooter || !provisioningChecksumMatches(spim[4:324], spim[324:344]) {
+		return fmt.Errorf("%w: invalid SPIM", errProvisioning)
+	}
+	return nil
+}
+
+func encodeProvisioningPlain(session provisioningSession, padding [12]byte) [160]byte {
+	var plain [160]byte
+	binary.BigEndian.PutUint32(plain[:], 32)
+	copy(plain[4:36], session.stream[:])
+	binary.BigEndian.PutUint32(plain[36:], 32)
+	copy(plain[40:72], session.nonce[:])
+	copy(plain[72:132], session.mid[:])
+	binary.BigEndian.PutUint64(plain[132:], uint64(session.environmentId))
+	binary.BigEndian.PutUint32(plain[140:], uint32(session.unixSecond))
+	binary.BigEndian.PutUint32(plain[144:], 1)
+	copy(plain[148:], padding[:])
+	return plain
+}
+
+func packProvisioningCpim(version uint32, spim []byte, iv [16]byte, payload []byte) []byte {
+	plainSize := len(payload) - sha256.Size
+	cpim := make([]byte, plainSize+116)
 	binary.BigEndian.PutUint32(cpim, version)
 	copy(cpim[4:20], iv[:])
 	binary.BigEndian.PutUint32(cpim[20:], uint32(plainSize))
-	copy(cpim[24:24+len(encrypted)], encrypted)
-	clear(encrypted)
+	copy(cpim[24:], payload)
 	binary.BigEndian.PutUint32(cpim[56+plainSize:], 52)
 	copy(cpim[60+plainSize:], spim[268:324])
-	session.valid = true
-	return cpim, session, nil
+	return cpim
 }
 
 // The caller must clear the decrypted PTM payload.
@@ -228,11 +248,15 @@ func encryptProvisioningContext(key, iv, associated [16]byte, input []byte) []by
 	output := make([]byte, len(input)+sha256.Size)
 	block, _ := aes.NewCipher(key[:])
 	cipher.NewCBCEncrypter(block, iv[:]).CryptBlocks(output[:len(input)], input)
+	return appendProvisioningChecksum(output[:len(input)], associated)
+}
+
+func appendProvisioningChecksum(ciphertext []byte, associated [16]byte) []byte {
 	hash := sha256.New()
-	hash.Write(output[:len(input)])
+	hash.Write(ciphertext)
 	hash.Write(associated[:])
 	hash.Write(contextFormat.Salt[:])
-	return hash.Sum(output[:len(input)])
+	return hash.Sum(ciphertext)
 }
 
 func decryptProvisioningContext(key, iv, transportKey [16]byte, input []byte) []byte {

@@ -1,6 +1,6 @@
-const defaultCacheCapacity = 16
+const defCacheCapacity = 16
 
-export function createCache<T>(capacity = defaultCacheCapacity) {
+export function createCache<T>(capacity = defCacheCapacity) {
   const values = new Map<string, T>()
   return {
     get: (key: string) => values.get(key),
@@ -22,7 +22,7 @@ export function createCache<T>(capacity = defaultCacheCapacity) {
 // Clearing pages aborts in-flight reads and prevents stale responses from refilling the cache.
 export function createPageCache<T>(
   fetchPage: (key: string, signal: AbortSignal) => Promise<T>,
-  capacity = defaultCacheCapacity,
+  capacity = defCacheCapacity,
 ) {
   const cache = createCache<T>(capacity)
   const pending = new Map<string, { request: Promise<T>; abort: AbortController }>()

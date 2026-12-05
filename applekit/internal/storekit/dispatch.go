@@ -18,40 +18,92 @@ import (
 
 // Dispatch and asset GETs use the legacy UA; AMD dispatch uses actor metadata.
 const (
-	DefaultDownloadUserAgent = "Configurator/2.18 (Macintosh; OS X 15.3.2; 24D81) AppleWebKit/0620.2.4.11.6"
+	DefDownloadUserAgent = "Configurator/2.18 (Macintosh; OS X 15.3.2; 24D81) AppleWebKit/0620.2.4.11.6"
 )
 
-func (s *Session) resolveDownload(ctx context.Context, appId int64, kb, externalVersionId string, needSinfs bool) (map[string]any, error) {
-	if s.amd.Bag.DownloadURL == "" {
-		return nil, fmt.Errorf("bag has no volumeStoreDownloadProduct endpoint")
-	}
-	data, status, err := s.volumeStoreDownload(ctx, appId, kb, externalVersionId, false)
+func (s *Session) requestDownloadItem(ctx context.Context, appId int64, kb, externalVersionId string, needSinfs bool) (item, data map[string]any, status int, err error) {
+	data, status, err = s.volumeStoreDownload(ctx, appId, kb, externalVersionId, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, status, err
 	}
-	if item := servedItem(data, needSinfs); item != nil {
-		return item, nil
+	if item = servedItem(data, needSinfs); item != nil {
+		return item, data, status, nil
 	}
 	// Apple's authorization dialog allows one retry with hasBeenAuthedForBuy.
 	if dialogIsAuthorization(data) {
 		data, status, err = s.volumeStoreDownload(ctx, appId, kb, externalVersionId, true)
 		if err != nil {
-			return nil, err
+			return nil, nil, status, err
 		}
-		if item := servedItem(data, needSinfs); item != nil {
-			return item, nil
+		if item = servedItem(data, needSinfs); item != nil {
+			return item, data, status, nil
 		}
 	}
 	if reason := reauthenticationReason(data); reason != "" {
-		return nil, s.rejectedFor("download", status, reason)
+		return nil, nil, status, s.rejectedFor("download", status, reason)
 	}
 	if status == http.StatusUnauthorized {
-		return nil, s.rejected("download", status)
+		return nil, nil, status, s.rejected("download", status)
+	}
+	return nil, data, status, nil
+}
+
+func (s *Session) resolveDownload(ctx context.Context, appId int64, kb, externalVersionId string, needSinfs bool) (map[string]any, error) {
+	if s.amd.Bag.DownloadURL == "" {
+		return nil, fmt.Errorf("bag has no volumeStoreDownloadProduct endpoint")
+	}
+	item, data, status, err := s.requestDownloadItem(ctx, appId, kb, externalVersionId, needSinfs)
+	if err != nil {
+		return nil, err
+	}
+	if item != nil {
+		return item, nil
 	}
 	if msg := asString(data["customerMessage"]); msg != "" {
 		return nil, fmt.Errorf("download failed: %s", msg)
 	}
 	return nil, fmt.Errorf("download failed (no songList, HTTP %d, failureType %v)", status, data["failureType"])
+}
+
+func (s *Session) probeIosDownload(ctx context.Context, appId int64, kb string) (isIos, definitive bool, err error) {
+	if s.amd.Bag.DownloadURL == "" {
+		return false, false, nil
+	}
+	item, data, status, err := s.requestDownloadItem(ctx, appId, kb, "", false)
+	if err != nil {
+		return false, false, err
+	}
+	if item != nil {
+		return isIosDownloadItem(item), true, nil
+	}
+	failureType := numToString(data["failureType"])
+	if failureType == "2002" || failureType == "5000" {
+		return false, false, nil
+	}
+	if status == http.StatusOK && failureType != "" {
+		return false, true, nil
+	}
+	return false, false, nil
+}
+
+func isIosDownloadItem(item map[string]any) bool {
+	meta, _ := item["metadata"].(map[string]any)
+	if meta == nil {
+		return false
+	}
+	platform := asString(meta["software-platform"])
+	productType := asString(meta["product-type"])
+	kind := asString(meta["kind"])
+	if platform != "" && platform != "ios" {
+		return false
+	}
+	if productType != "" && productType != "ios-app" {
+		return false
+	}
+	if kind != "" && kind != "software" {
+		return false
+	}
+	return platform == "ios" || productType == "ios-app" || kind == "software"
 }
 
 func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, externalVersionId string, authed bool) (map[string]any, int, error) {
@@ -94,7 +146,7 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 				return nil, 0, err
 			}
 		} else {
-			req.Header.Set("User-Agent", DefaultDownloadUserAgent)
+			req.Header.Set("User-Agent", DefDownloadUserAgent)
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
 		req.Header.Set("iCloud-DSID", s.Account.DirectoryServicesId)

@@ -25,7 +25,7 @@ type heldDownload struct {
 	failure      error
 }
 
-func (f *heldDownload) PrepareDownload(_ context.Context, id int64, version string) (applekit.Download, error) {
+func (f *heldDownload) PrepareDownload(_ context.Context, id int64, version string) (applekit.Download, applekit.DownloadInfo, error) {
 	return func(ctx context.Context, path string, progress func(applekit.DownloadProgress), _ applekit.DownloadOptions) (string, error) {
 		active := f.active.Add(1)
 		defer f.active.Add(-1)
@@ -44,7 +44,7 @@ func (f *heldDownload) PrepareDownload(_ context.Context, id int64, version stri
 		case <-f.release:
 		}
 		return f.fakeApple.Download(ctx, id, version, path, progress)
-	}, nil
+	}, applekit.DownloadInfo{VersionId: version, Version: "1.2.3", Build: "1.0"}, nil
 }
 
 func TestLocalDownloadsRunThreeInParallelAndRefill(t *testing.T) {

@@ -23,13 +23,13 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     if [ -n "$COMMIT" ]; then export APPLESEUM_COMMIT="$COMMIT"; fi; \
     node scripts/backend_build.js --frontend-only && \
     mkdir -p /out/data && \
-    node --input-type=module -e 'import {productVersion} from "./frontend/src/api/types.ts"; process.stdout.write(process.env.APPLESEUM_VERSION ?? productVersion)' > /out/version
+    node scripts/backend_build.js --ldflags > /out/ldflags
 
 ARG TARGETOS
 ARG TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath \
-    -ldflags="-s -w -X appleseum/backend/internal/product.Version=$(cat /out/version)" \
+    -ldflags="$(cat /out/ldflags)" \
     -o /out/appleseum ./backend/cmd/appleseum
 
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime

@@ -22,11 +22,12 @@ func TestCurrentQueryPlans(t *testing.T) {
 	query, args := catalog.pageSql(scope.catalogSorts()["purchasedAt"], true, paging.Page{Limit: 5})
 	assertQueryPlan(t, s.conn, query, args, "catalog_purchased", "packages_account_app")
 	for _, back := range []bool{false, true} {
-		query, args := versionPageSql("fixture", 1, paging.Page{Limit: 5, After: &paging.Key{Id: "5", Value: 5}, Back: back})
+		query, args := versionPageSql(scope, 1, paging.Page{Limit: 5, After: &paging.Key{Id: "5", Value: 5}, Back: back})
 		assertQueryPlan(t, s.conn, query, args, "app_versions_position")
 	}
-	assertQueryPlan(t, s.conn, duplicateShareSql, []any{"fixture", 1, jsonArray[string]{"fixture"}}, "share_packages_package")
+	assertQueryPlan(t, s.conn, duplicateShareSql, []any{"fixture", "", 1, jsonArray[string]{"fixture"}}, "share_packages_package")
 	assertQueryPlan(t, s.conn, "SELECT DISTINCT icon FROM app_assets", nil, "app_assets_icon")
+	assertQueryPlan(t, s.conn, "SELECT app_id,is_ios FROM app_platforms WHERE account_id=?", []any{"fixture"}, "app_platforms")
 }
 
 func assertQueryPlan(t *testing.T, db *sql.DB, query string, args []any, indexes ...string) {

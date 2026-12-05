@@ -68,3 +68,38 @@ func TestListenRejectsInvalidNetwork(t *testing.T) {
 		t.Fatal("invalid network accepted")
 	}
 }
+
+func TestBoundAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		network, address string
+	}{
+		{"tcp4", "0.0.0.0:0"},
+		{"tcp6", "[::]:0"},
+		{"tcp", "0.0.0.0:0"},
+	} {
+		t.Run(tc.network, func(t *testing.T) {
+			listener, err := Listen(tc.network, tc.address)
+			if err != nil {
+				if tc.network == "tcp6" {
+					t.Skipf("IPv6 unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+			defer listener.Close()
+
+			want := listener.Addr().String()
+			address := listener.Addr().(*net.TCPAddr)
+			if tc.network == "tcp" && address.IP.Equal(net.IPv6zero) {
+				_, port, _ := net.SplitHostPort(want)
+				connection, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", port), time.Second)
+				if err == nil {
+					connection.Close()
+					want = net.JoinHostPort("0.0.0.0", port) + ", " + want
+				}
+			}
+			if got := BoundAddresses(listener); got != want {
+				t.Errorf("BoundAddresses = %q, want %q", got, want)
+			}
+		})
+	}
+}

@@ -3,7 +3,7 @@
 
 🚀 Your apps are here. Even apps delisted from the App Store — install them on iPhone/iPad without a cable.
 
-[Why use Appleseum](#1-why-use-appleseum) · [Ways to use Appleseum](#2-modes) · [Install](#3-install) · [Using Appleseum after launch](#4-usage) · [Launch options](#5-options) · [FAQ](#6-faq) · [Similar projects](#7-similar-projects) · [Third-Party Dependencies](#8-third-party-dependencies)
+[Why use Appleseum](#1-why-use-appleseum) · [Ways to use Appleseum](#2-modes) · [Install](#3-install) · [Using Appleseum after launch](#4-usage) · [Launch options](#5-options) · [FAQ](#6-faq) · [Similar projects & references](#7-similar-projects-and-references) · [Third-Party Dependencies](#8-third-party-dependencies) · [Contributing](#9-contributing)
 
 ## <a name="1-why-use-appleseum" /> [1.](#1-why-use-appleseum) Why use Appleseum
 Appleseum is a utility for installing apps delisted from the App Store on your iPhone/iPad —
@@ -11,7 +11,8 @@ apps you can no longer find in search or download.
 
 Typical situations:
 - You move to a new iPhone/iPad, but apps you need do not transfer: they have been delisted from the App Store;
-- You accidentally offload an app and cannot reinstall it.
+- You accidentally offload an app and cannot reinstall it;
+- The app was never in your purchase history, but it is available in [Appleseum Store](https://github.com/hyperion-cs/appleseum-store) or as an `.ipa` file.
 
 > [!WARNING]
 > Appleseum is not an official Apple utility. Use it at your own risk; the authors accept no responsibility for any problems.
@@ -42,7 +43,7 @@ Any device running Windows, macOS, Linux, iOS/iPadOS (via [iSH](https://github.c
 [Install](#3-install) and start Appleseum. Links to the web interface should appear in the terminal output; you will need them in the next step.
 
 #### <a name="2.1.1.2-target-device" /> Second device: iPhone/iPad where you need the apps
-From the links shown on the first device, choose one with an address in your wireless network's [subnet](https://en.wikipedia.org/wiki/Subnetwork), then open it in Safari. If you are unsure which link to choose, try them one by one — at least one should open the web interface. For the next steps, see [how to use Appleseum after launch](#4-usage).
+When available, Appleseum prints `http://appleseum.local:8080` (via [mDNS](https://en.wikipedia.org/wiki/Multicast_DNS)) and a QR code in the terminal; scan the QR code or open that link in Safari first. Otherwise, choose a link with an address in your wireless network's [subnet](https://en.wikipedia.org/wiki/Subnetwork) and open it in Safari. The printed list is only a hint — especially in containers or multi-interface setups, it may omit reachable addresses or include addresses unavailable from your device, so try the listed links one by one if needed. For the next steps, see [how to use Appleseum after launch](#4-usage).
 
 ### <a name="2.1.2-on-device" /> [2.1.2.](#2.1.2-on-device) Local mode: one device
 The server component runs on the same iPhone/iPad where you need the apps. Install [iSH from the App Store](https://apps.apple.com/us/app/ish-shell/id1436902243) on it. Within iSH, [install](#3.2-unix) and start Appleseum. Then open any link from the terminal output in Safari; e.g., the first one. Keep the [conditions for running iSH in the background](#2.1-ish-notes) in mind. For the next steps, see [how to use Appleseum after launch](#4-usage).
@@ -146,15 +147,24 @@ Appleseum will update the storage format automatically by applying the appropria
 Updating does not affect apps already installed on your iPhone/iPad.
 
 ## <a name="4-usage" /> [4.](#4-usage) Using Appleseum after launch
-Assuming you have already [installed Appleseum](#3-install) and also [started the server component and opened the web interface](#2-modes), you can now continue:
+This assumes you have already [installed Appleseum](#3-install), as well as [started the server component and opened the web interface](#2-modes).
+
+> [!NOTE]
+> Steps 1–4 can be done from any device (including the target one), while the installation itself in step 5 must be triggered in Safari on the target iPhone/iPad.
+
+You can now continue:
 
 1. On first use, you will probably need to sign in to an Apple account. In either local mode, you can skip this step if you plan to upload existing `.ipa` files to the library for installation. Enter a [two-factor authentication (2FA)](https://en.wikipedia.org/wiki/Multi-factor_authentication) code if prompted during sign-in;
-2. Add the apps you need to the local library in one of two ways:
-   - **From the App Store catalog:** in "Available", select the apps you want and choose "Download";
-   - <a name="4-ipa-import" /> **Manually:** upload `.ipa` files in "Downloads" (choose "More" → "Import .ipa" → "Choose files", or use [drag and drop](https://en.wikipedia.org/wiki/Drag_and_drop)).
+2. Add the apps you need to the local library in one of the following ways:
+   - **From the App Store catalog:** in "Available", select the apps you want (including hidden ones) and choose "Download";
+   - **From [Appleseum Store](https://github.com/hyperion-cs/appleseum-store):** switch the catalog source to Appleseum Store, select the apps you want and choose "Download" (see the [Appleseum Store README](https://github.com/hyperion-cs/appleseum-store#2-usage));
+   - <a name="4-ipa-import" /> **Manually:** upload `.ipa` files in "Downloads" (choose "More" => "Import .ipa" => "Choose files", or use [drag and drop](https://en.wikipedia.org/wiki/Drag_and_drop)).
 3. In "Downloads", select the apps to install and choose "Start hosting";
-4. In the window that appears, choose "Install" and confirm installation when iOS/iPadOS asks;
-5. Wait for Appleseum to confirm that the [transfer is complete](#4-ipa-transfer), then go to the Home Screen and check that the apps are installed (if they are still installing, wait until they finish).
+4. In the "Prepare for hosting" window, select the target Apple account (the one signed in on your iPhone/iPad) and choose "Start hosting";
+5. Start the installation in Safari on the target iPhone/iPad and confirm when the system prompts you, in one of the following ways:
+   - **If you were already in Safari on the target iPhone/iPad:** simply tap "Install" in the corresponding window;
+   - **If you did the preparation on another device:** open the Appleseum web interface in Safari on the target device and tap "Install" in "Hosting", or copy the link from the hosting window and paste it into the Safari address bar.
+6. Wait for Appleseum to confirm that the [transfer is complete](#4-ipa-transfer), then go to the Home Screen and check that the apps are installed (if they are still installing, wait until they finish).
 
 > [!NOTE]
 > <a name="4-ipa-transfer" /> Keep Appleseum's server component running until the `.ipa` files have finished transferring to the iPhone/iPad; progress is shown in the web interface. Ctrl+C in the terminal stops the utility.
@@ -170,7 +180,7 @@ Assuming you have already [installed Appleseum](#3-install) and also [started th
 | `--shared-library`      | `bool`        | `false`                          | Share the local library among all users; otherwise, show only the current account’s apps. Requires `--public`. Other accounts’ apps remain read-only.                                                                                                                                                                                                                                     |
 | `--data path` | `string` | Windows: `%LOCALAPPDATA%\Appleseum\data`<br>macOS: `~/Library/Application Support/Appleseum`<br>Linux, Android (Termux), iOS/iPadOS (iSH): `~/.local/share/appleseum` | Runtime data directory. Linux, Android (Termux) and iOS/iPadOS (iSH) respect an absolute `XDG_DATA_HOME`. The selected absolute path is printed at startup. |
 | `--settings`            | `bool`        | `false`                          | Enable the settings tab and its API.                                                                                                                                                                                                                                                                                         |
-| <code>--debug[=web&#124;raw]</code>    | `string`      | —                                | `--debug` or `--debug=web`: enable the debug tab, http logs and internal errors. Web logs are stored in `logs/` inside the data directory. `--debug=raw`: write process, network and database diagnostics to `debug.log` in the current directory, without the debug tab. Only web mode is incompatible with `--public`. |
+| <code>--debug[=web&#124;raw]</code>    | `string`      | —                                | `--debug` or `--debug=web`: enable the debug tab, http logs and internal errors. Web logs are stored in `logs/` inside the data directory. `--debug=raw`: write process, network and database diagnostics to `logs/debug.log` inside the data directory, without the debug tab. Only web mode is incompatible with `--public`. |
 | `-h, --help`            | —             | —                                | Show this help and exit.                                                                                                                                                                                                                                                                                                                 |
 
 ## <a name="6-faq" /> [6.](#6-faq) FAQ
@@ -186,14 +196,18 @@ Usually, a code is needed only on the first sign-in. To Apple, Appleseum looks l
 #### <a name="6.4-catalog" /> [6.4.](#6.4-catalog) Which apps are available in the catalog?
 After you sign in to your Apple account, the catalog gives you access to every app you have ever obtained with that account, regardless of which device you installed it on. This includes apps delisted from the App Store; installing them is Appleseum's main purpose. Apple counts apps obtained for free as "purchases" too.
 
+In addition to your App Store purchase history, you can switch the catalog to the curated [Appleseum Store](https://github.com/hyperion-cs/appleseum-store) — see its README for how to use it and [how to submit apps](https://github.com/hyperion-cs/appleseum-store#3.1-submit-app).
+
 #### <a name="6.5-other-account-apps" /> [6.5.](#6.5-other-account-apps) Can I install an app that is not in my Apple account's purchase history?
-Yes. In Appleseum, you can download it using another Apple account whose purchase history includes it, or [import an existing `.ipa` file](#4-ipa-import). You can collect apps from different Apple accounts in the local library and install them even on an iPhone/iPad that has never had them before. There is no need to switch accounts on the target device.
+Yes. You can download it from [Appleseum Store](https://github.com/hyperion-cs/appleseum-store), download it in Appleseum using another account whose purchase history includes it, or [import an existing `.ipa` file](#4-ipa-import) (e.g., a portable `.ipa` from another user). You can collect apps from different accounts in the local library and install them even on an iPhone/iPad that has never had them before. There is no need to switch accounts on the iPhone/iPad or enter someone else's password there.
 
 #### <a name="6.6-update-delisted-apps" /> [6.6.](#6.6-update-delisted-apps) Can I update an app delisted from the App Store?
 Yes, but for now you need to uninstall the old version before installing the new one, which may erase the app's local data. We are working on a way to update apps without uninstalling them.
 
 #### <a name="6.7-sharing-ipa" /> [6.7.](#6.7-sharing-ipa) Is it safe to share my `.ipa` files?
-For new downloads, Appleseum removes the account login (email address or phone number), name, full account ID and download dates from `.ipa` [metadata](https://en.wikipedia.org/wiki/Metadata). Apple licenses remain unchanged, so the file may still contain the account holder's first and last name and part of their account ID. These details are not intended for signing in to the Apple account or unlocking a device, but they reveal some personal information. Existing library files and imported `.ipa` files are left unchanged and may contain more personal information.
+Yes, as long as the file is de-identified and unbound from an account. Fortunately, for new downloads, Appleseum strips personal and account-related data from `.ipa` [metadata](https://en.wikipedia.org/wiki/Metadata) on its own and removes the owner binding ([FairPlay](https://en.wikipedia.org/wiki/FairPlay) DRM — it fetches the corresponding key for the current account automatically). To share such a file safely, you can export it in "Portable" mode. You can also contribute such portable files to [Appleseum Store](https://github.com/hyperion-cs/appleseum-store#3.1-submit-app).
+
+There can be caveats with manually imported `.ipa` files and downloads from older versions of Appleseum: if no DRM key is available for them, personal and account-related data may remain in the metadata. None of these details can be used to sign in to an Apple account or unlock a device, though they still expose some information about the owner. When the original account's DRM key is available, Appleseum automatically unbinds and cleans the `.ipa` on export, hosting or when you open its details (where you can also check the safety status of any app file).
 
 #### <a name="6.8-compatibility" /> [6.8.](#6.8-compatibility) Which iOS/iPadOS versions does Appleseum work with?
 App installation through Appleseum has been successfully tested in [all modes](#2-modes) on Apple devices running the iOS/iPadOS versions listed below. App files must also be compatible with your device: they usually are, but there may be restrictions, e.g., based on the OS version.
@@ -204,7 +218,7 @@ App installation through Appleseum has been successfully tested in [all modes](#
 | iPad   | iPadOS 26.7.1      |
 
 #### <a name="6.9-offline" /> [6.9.](#6.9-offline) Can I use Appleseum without an internet connection or an Apple sign-in?
-Yes, in either local mode. You can [import existing `.ipa` files](#4-ipa-import) or use files already in the library to install apps without an internet connection or signing in to Apple.
+Yes, in either local mode. You can [import existing `.ipa` files](#4-ipa-import) or use files already in the library to install apps without an internet connection or signing in to Apple. For unbound (portable) `.ipa` files, the target account's DRM key is needed: if it is not yet in Appleseum, you need to fetch it once by signing in (which requires an internet connection) or add it manually.
 
 #### <a name="6.10-distribution" /> [6.10.](#6.10-distribution) How is Appleseum distributed?
 Appleseum is written in pure [Go](https://en.wikipedia.org/wiki/Go_%28programming_language%29) and comes as a single lightweight, self-contained executable. Installation methods are described in [section 3](#3-install).
@@ -215,9 +229,10 @@ Appleseum is written in pure [Go](https://en.wikipedia.org/wiki/Go_%28programmin
 #### <a name="6.12-build-from-source" /> [6.12.](#6.12-build-from-source) How can I build Appleseum from source?
 You can use the [release workflow](.github/workflows/release.yml) as a reference.
 
-## <a name="7-similar-projects" /> [7.](#7-similar-projects) Similar projects
+## <a name="7-similar-projects-and-references" /> [7.](#7-similar-projects-and-references) Similar projects & references
 - [majd/ipatool](https://github.com/majd/ipatool);
-- [Lakr233/Asspp](https://github.com/Lakr233/Asspp).
+- [Lakr233/Asspp](https://github.com/Lakr233/Asspp);
+- [DrWhax/unfairplay](https://github.com/DrWhax/unfairplay).
 
 ## <a name="8-third-party-dependencies" /> [8.](#8-third-party-dependencies) Third-Party Dependencies
 - [andybalholm/brotli](https://github.com/andybalholm/brotli);
@@ -226,4 +241,8 @@ You can use the [release workflow](.github/workflows/release.yml) as a reference
 - [howett.net/plist](https://pkg.go.dev/howett.net/plist);
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite);
 - [refraction-networking/utls](https://github.com/refraction-networking/utls);
-- [google/uuid](https://github.com/google/uuid).
+- [google/uuid](https://github.com/google/uuid);
+- [skip2/go-qrcode](https://github.com/skip2/go-qrcode).
+
+## <a name="9-contributing" /> [9.](#9-contributing) Contributing
+We would be happy if you could help us improve Appleseum by opening [issues](https://github.com/hyperion-cs/appleseum/issues) or submitting [pull requests](https://github.com/hyperion-cs/appleseum/pulls). You can also help expand the catalog of delisted apps in [Appleseum Store](https://github.com/hyperion-cs/appleseum-store#3.1-submit-app). You can also star the repository so you do not lose track of the project. The repository is available [here](https://github.com/hyperion-cs/appleseum).

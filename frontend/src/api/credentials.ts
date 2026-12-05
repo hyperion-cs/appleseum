@@ -3,7 +3,17 @@ import { ApiError } from './errors.ts'
 import { base64Url, browserStorage } from '../platform/browser.ts'
 
 const storageKey = 'appleseum.sessionKey'
-const appleActions = new Set(['/login', '/catalog/refresh', '/profile/refresh', '/downloads'])
+const appleActions = new Set([
+  '/login',
+  '/catalog/refresh',
+  '/downloads',
+  '/drm-keys/retry',
+  '/drm-keys/import',
+  '/drm-keys/one-time-login',
+  '/shares/preflight',
+  '/shares',
+  '/library/export',
+])
 
 function stored<T>(access: () => T) {
   try {
@@ -56,7 +66,12 @@ export const credentials = {
   headers(path: string, method: string): Record<string, string> {
     const route = path.split('?')[0]!
     const apple =
-      method === 'POST' && (appleActions.has(route) || /^\/catalog\/[^/]+\/versions$/.test(route))
+      (method === 'POST' &&
+        (appleActions.has(route) ||
+          /^\/catalog\/[^/]+\/versions$/.test(route) ||
+          /^\/library\/unbind\/[^/]+$/.test(route) ||
+          /^\/drm-keys\/[^/]+\/export$/.test(route))) ||
+      (method === 'GET' && /^\/library\/details\/[^/]+$/.test(route))
     return {
       'X-CSRF-Token': this.csrf,
       ...(this.public && !this.service && apple && this.key ? { 'X-Session-Key': this.key } : {}),

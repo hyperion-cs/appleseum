@@ -9,6 +9,8 @@ import (
 // AddressDiscovery preserves every usable address and a shorter suggested list.
 type AddressDiscovery struct {
 	All, Preferred []net.IP
+	// InterfaceNames maps IP.String() to the name of its interface, when known and unique.
+	InterfaceNames map[string]string
 	InterfaceError error
 	Routes         []AddressRoute
 }
@@ -20,14 +22,15 @@ type AddressRoute struct {
 	Err                  error
 }
 
-// DiscoverAddresses uses explicit listeners, interface discovery, then route fallbacks.
+// DiscoverAddresses prefers explicit listeners and uses route fallbacks when interface discovery fails.
 func DiscoverAddresses(ctx context.Context, listeners ...string) AddressDiscovery {
+	interfaces, err := localInterfaceAddresses()
 	if ips := explicitListenIps(listeners...); len(ips) > 0 {
-		return AddressDiscovery{All: ips, Preferred: ips}
+		return AddressDiscovery{All: ips, Preferred: ips, InterfaceNames: interfaceNames(interfaces)}
 	}
-	all, preferred, err := interfaceAddresses()
 	if err == nil {
-		return AddressDiscovery{All: all, Preferred: preferred}
+		all, preferred := interfaceIpv4s(interfaces)
+		return AddressDiscovery{All: all, Preferred: preferred, InterfaceNames: interfaceNames(interfaces)}
 	}
 	result := AddressDiscovery{All: []net.IP{net.IPv4(127, 0, 0, 1)}, InterfaceError: err}
 	add := func(ip net.IP) {

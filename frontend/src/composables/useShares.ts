@@ -132,7 +132,7 @@ export function useShares(
 
   function toggleAll() {
     if (stopping.value || selecting.value) return
-    if (allSelected.value) clearSelection()
+    if (selected.value.size > 0) clearSelection()
     else void selectAll()
   }
 

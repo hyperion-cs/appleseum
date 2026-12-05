@@ -135,10 +135,15 @@ test('virtual shares, profile, account and device operations stay inside the moc
   request('/library/delete', 'POST', { ids: [file.id] })
   assert.equal((await request('/library').json()).total, 7)
   assert.equal((await request('/state').json()).shareCount, 0)
-  request('/profile', 'DELETE')
-  assert.equal((await request('/profile').json()).apple, null)
-  request('/profile/refresh', 'POST')
-  assert.notEqual((await request('/profile').json()).apple, null)
+  const remainingFile = ((await request('/library').json()) as LibraryPage).items[0]
+  await request('/shares', 'POST', { ids: [remainingFile.id] }).json()
+  assert.equal((await request('/state').json()).shareCount, 1)
+  assert.equal(
+    request('/library/delete', 'POST', { ids: [remainingFile.id], stopShares: true }).status,
+    204,
+  )
+  assert.equal((await request('/library').json()).total, 6)
+  assert.equal((await request('/state').json()).shareCount, 0)
   request('/logout', 'POST')
   assert.equal((await request('/state').json()).account, null)
   request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
@@ -286,12 +291,15 @@ const filtered = (query: unknown) => ({
 
 test('demo tables and bulk actions enforce the same Unicode search minimum', async () => {
   const { request } = createDemo()
-  for (const query of ['a', 'ab', 'ёж', '🙂🙂']) {
-    for (const path of ['/catalog', '/library', '/shares'])
+  for (const query of ['a', 'ё', '🙂']) {
+    for (const path of ['/catalog', '/store/catalog', '/library', '/shares'])
       assert.equal(request(path + '?q=' + encodeURIComponent(query)).status, 400)
     assert.equal(request('/library/selection', 'POST', filtered(query)).status, 400)
+    assert.equal(request('/store/selection', 'POST', filtered(query)).status, 400)
   }
   assert.equal(request('/library/selection', 'POST', filtered(17)).status, 400)
-  for (const query of ['', 'Atl', '🙂🙂🙂'])
+  for (const query of ['', 'ab', 'ёж', '🙂🙂', 'Atl']) {
     assert.equal(request('/catalog?q=' + encodeURIComponent(query)).status, 200)
+    assert.equal(request('/store/catalog?q=' + encodeURIComponent(query)).status, 200)
+  }
 })

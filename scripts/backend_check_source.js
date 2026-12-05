@@ -48,7 +48,7 @@ function check(dir) {
       ((name.startsWith("backend/") && entry.name.endsWith(".go")) ||
         (name.startsWith("frontend/src/") &&
           /\.(?:ts|vue)$/.test(entry.name))) &&
-      /howett\.net\/plist|hosting\.(?:Manifest|InstallURL|ManifestItem)\b|applekit\.(?:NewHttpClient|DefaultUserAgent|UserAgent)\b|itms-services:|[.]nip[.]io|CFBundle[A-Za-z]+|iTunesArtwork|CgBI|[.]mzstatic[.]com|(?:[a-z0-9-]+[.])+apple[.]com/i.test(
+      /howett\.net\/plist|hosting\.(?:Manifest|InstallURL|ManifestItem)\b|applekit\.(?:NewHttpClient|DefUserAgent|UserAgent)\b|itms-services:|[.]nip[.]io|CFBundle[A-Za-z]+|iTunesArtwork|CgBI|[.]mzstatic[.]com|(?:[a-z0-9-]+[.])+apple[.]com/i.test(
         source,
       )
     )

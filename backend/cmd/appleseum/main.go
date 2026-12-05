@@ -6,12 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	_ "time/tzdata"
 
@@ -19,7 +20,6 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/hosting"
 
 	"appleseum/backend/internal/app"
-	"appleseum/backend/internal/crashreport"
 	"appleseum/backend/internal/netcompat"
 	"appleseum/backend/internal/product"
 	"appleseum/backend/internal/rawlog"
@@ -27,9 +27,6 @@ import (
 )
 
 func main() {
-	if crashreport.RunMonitor() {
-		return
-	}
 	err := run()
 	if err != nil {
 		rawlog.Log("server exited error=%s", rawlog.Error(err))
@@ -37,7 +34,6 @@ func main() {
 	if closeErr := rawlog.Close(); closeErr != nil {
 		fmt.Fprintf(os.Stdout, "Could not close raw debug log: %v\n", closeErr)
 	}
-	crashreport.Stop()
 	if err != nil {
 		log.Print(err)
 		os.Exit(1)
@@ -73,21 +69,50 @@ func run() error {
 		os.Exit(1)
 	})
 	defer finishStartup()
-	if err := startDiagnostics(ish, o.debug); err != nil {
-		return err
-	}
-	if ish {
-		log.Print("iSH detected")
-	}
 	dir, err := dataDirectory(o.data)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Data directory: %s\n", dir)
+	announced := false
+	defer func() {
+		if !announced {
+			fmt.Printf("Data directory: %s\n", dir)
+		}
+	}()
+	if o.debug == debugRaw {
+		path, err := rawDebugLogPath(dir)
+		if err != nil {
+			return fmt.Errorf("open raw debug log: %w", err)
+		}
+		if _, err := rawlog.Start(path); err != nil {
+			return fmt.Errorf("open raw debug log: %w", err)
+		}
+		rawlog.Log("data directory=%q", logDataDirectory(dir))
+		fmt.Printf("Raw debug log: %s\n", path)
+	}
+	if ish {
+		log.Print("iSH detected")
+	}
 	addresses := inventory(startupCtx, o, ish)
+	mdnsResponder := startMdns(startupCtx, o, ish, &addresses)
+	if mdnsResponder != nil {
+		defer mdnsResponder.Close()
+	}
+	remoteHost := ""
+	if !o.public && !ish {
+		httpIp, httpSpec, _, ok := parseBindAddr(o.http)
+		if !(ok && httpSpec && httpIp.IsLoopback()) {
+			remoteIps := addresses.console
+			if ok && httpSpec && !httpIp.IsUnspecified() {
+				remoteIps = []net.IP{httpIp.AsSlice()}
+			}
+			remoteHost = selectRemoteHost(o, addresses, remoteIps)
+		}
+	}
 	initialize := rawlog.Begin("startup server.New")
 	service, err := app.New(app.Config{
 		Admin:         o.settings,
+		StoreAdmin:    o.storeAdmin,
 		Debug:         o.debug == debugWeb,
 		Ish:           ish,
 		Public:        o.public,
@@ -97,6 +122,7 @@ func run() error {
 		Hosts:         addresses.hosts,
 		Resolver:      o.resolver,
 		BonjourName:   addresses.bonjour,
+		RemoteHost:    remoteHost,
 		HttpPort:      port(o.http),
 		ManifestPort:  port(o.https),
 	})
@@ -136,7 +162,8 @@ func run() error {
 	// never apply to a running server, including while iSH is backgrounded.
 	finishStartup()
 	rawlog.Ready(o.http, listeners[0].raw.Addr())
-	announce(o, service, addresses)
+	announce(o, ish, dir, service, addresses, listeners)
+	announced = true
 
 	ctx, beginShutdown, finish := shutdownSignals(shutdownTimeout, os.Exit)
 	finishShutdown = finish
@@ -155,23 +182,7 @@ func run() error {
 		}
 	}
 	beginShutdown()
-	stop(service, listeners)
-	return nil
-}
-
-// startDiagnostics enables crash notifications and, for --debug=raw, the process log.
-func startDiagnostics(ish bool, debug debugMode) error {
-	if err := crashreport.Start(ish, debug == debugRaw); err != nil {
-		return fmt.Errorf("enable critical error notifications: %w", err)
-	}
-	if debug != debugRaw {
-		return nil
-	}
-	if _, err := rawlog.Start("debug.log"); err != nil {
-		return fmt.Errorf("open raw debug log: %w", err)
-	}
-	path, _ := filepath.Abs("debug.log")
-	fmt.Printf("Raw debug log: %s\n", path)
+	stop(service, listeners, mdnsResponder)
 	return nil
 }
 
@@ -229,44 +240,96 @@ func listen(o options, service *app.App, hosts []string) ([]listener, error) {
 	return listeners, nil
 }
 
-func announce(o options, service *app.App, addresses hostInventory) {
+func announce(o options, ish bool, dataDir string, service *app.App, addresses hostInventory, listeners []listener) {
+	writeAnnouncement(os.Stdout, o, ish, dataDir, service, addresses, listeners, supportsHyperlinks(os.Stdout), supportsAnsiQr(os.Stdout), terminalWidth(os.Stdout))
+}
+
+func writeAnnouncement(w io.Writer, o options, ish bool, dataDir string, service *app.App, addresses hostInventory, listeners []listener, hyperlinks, showQr bool, maxQrWidth int) {
+	httpListener := listeners[0].raw
+	httpAddresses := netcompat.BoundAddresses(httpListener)
 	if o.public {
-		fmt.Printf("%s v%s started (public mode)\nHTTP: %s\nRequires a reverse proxy with a valid HTTPS certificate.\n", product.DisplayName, product.Version, o.http)
+		fmt.Fprintf(w, "%s %s started (public mode)\nData directory: %s\nHTTP: %s\n"+
+			"Requires a reverse proxy with a valid HTTPS certificate.\n",
+			product.DisplayName, product.ReleaseVersion(), dataDir, httpAddresses)
 	} else {
-		fmt.Printf("%s v%s started\nHTTP: %s\nManifest HTTPS: %s (self-signed)\n", product.DisplayName, product.Version, o.http, o.https)
+		fmt.Fprintf(w, "%s %s started\nData directory: %s\nHTTP: %s\n"+
+			"Manifest HTTPS: %s (self-signed)\n",
+			product.DisplayName, product.ReleaseVersion(), dataDir, httpAddresses, netcompat.BoundAddresses(listeners[1].raw))
 	}
 	if o.settings {
-		fmt.Println("Settings enabled: /settings")
+		fmt.Fprintln(w, "Settings enabled: /settings")
 	}
 	if o.debug == debugWeb {
-		fmt.Println("Debug mode enabled: /debug")
+		fmt.Fprintln(w, "Debug mode enabled: /debug")
 	}
 	if o.public {
-		fmt.Printf("\nTemporary root account:\n  Login: root@appleseum\n  Password: %s\n", service.ServicePassword())
+		fmt.Fprintf(w, "\nTemporary root account:\n  Login: root@appleseum\n  Password: %s\n", service.ServicePassword())
 		return
 	}
 	if addresses.bonjourErr != nil {
-		fmt.Println("Same-device installation unavailable.")
-		fmt.Println("Restart with --localhost-resolver=nip to enable it.")
+		fmt.Fprintln(w, "Same-device installation unavailable.")
+		fmt.Fprintln(w, "Restart with --localhost-resolver=nip to enable it.")
+	}
+	if addresses.mdnsWarning != "" {
+		fmt.Fprintln(w, addresses.mdnsWarning)
 	}
 	console := addresses.console
-	host, _, _ := net.SplitHostPort(o.http)
+	host, httpPort, _ := net.SplitHostPort(httpListener.Addr().String())
 	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
 		console = []net.IP{ip}
 	}
-	fmt.Println("\nAvailable at:")
+	type consoleLink struct {
+		url, interfaceName string
+	}
+	var links []consoleLink
+	if addresses.mdnsHost != "" {
+		links = append(links, consoleLink{url: "http://" + net.JoinHostPort(addresses.mdnsHost, httpPort)})
+	}
 	if addresses.bonjour != "" {
-		fmt.Printf("  - http://%s\n", net.JoinHostPort(addresses.bonjour, port(o.http)))
+		links = append(links, consoleLink{url: "http://" + net.JoinHostPort(addresses.bonjour, httpPort)})
 	}
 	for _, ip := range console {
-		fmt.Printf("  - http://%s\n", net.JoinHostPort(ip.String(), port(o.http)))
+		host := ip.String()
+		links = append(links, consoleLink{
+			url:           "http://" + net.JoinHostPort(host, httpPort),
+			interfaceName: addresses.interfaceNames[host],
+		})
+	}
+	width := 0
+	for _, link := range links {
+		width = max(width, len(link.url))
+	}
+	fmt.Fprintln(w, "\nAvailable at:")
+	for _, link := range links {
+		display := formatConsoleLink(link.url, hyperlinks)
+		if link.interfaceName == "" {
+			fmt.Fprintf(w, "  - %s\n", display)
+			continue
+		}
+		fmt.Fprintf(w, "  - %s%s (%s)\n", display, strings.Repeat(" ", width-len(link.url)), link.interfaceName)
+	}
+	fmt.Fprintln(w, "The list is a hint and may omit reachable addresses or include unavailable ones.")
+	if showQr {
+		if qrUrl := selectQrUrl(o, addresses, httpPort, console); qrUrl != "" {
+			if qr, qrWidth, err := renderConsoleQr(qrUrl); err == nil && (maxQrWidth <= 0 || qrWidth <= maxQrWidth) {
+				qrLink := formatConsoleLink(qrUrl, hyperlinks)
+				if ish {
+					fmt.Fprintf(w, "\nOn another device, scan the QR for %s\nOn this device, tap a link above.\n%s\n", qrLink, qr)
+				} else {
+					fmt.Fprintf(w, "\nScan with your phone to open %s\nIf it fails, try another address above.\n%s\n", qrLink, qr)
+				}
+			}
+		}
 	}
 }
 
 // stop cancels running work, then gives open requests a moment to finish.
-func stop(service *app.App, listeners []listener) {
+func stop(service *app.App, listeners []listener, mdnsResponder *hosting.MdnsResponder) {
 	fmt.Println("Stopping server; press Ctrl+C again to force exit. Shutdown limit: 15s.")
 	rawlog.Log("shutdown requested; forced exit after %s", shutdownTimeout)
+	if mdnsResponder != nil {
+		_ = mdnsResponder.Close()
+	}
 	cancelWork := rawlog.Begin("shutdown cancel active work")
 	service.BeginShutdown()
 	cancelWork()

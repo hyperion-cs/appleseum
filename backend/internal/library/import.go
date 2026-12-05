@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -27,16 +28,58 @@ func ImportedAppId(bundle string) int64 {
 	return -1 - int64(binary.BigEndian.Uint64(sum[:8])>>1)
 }
 
-func inspectImport(path string) (ipa.Metadata, error) {
+func inspectImport(ctx context.Context, path string) (ipa.Metadata, int64, error) {
 	m, err := ipa.Inspect(path)
 	if err != nil || !wire.Text(m.Bundle, wire.MaxBundleIdLength) || !wire.Text(m.Version, wire.MaxMetadataLength) ||
 		!wire.Text(m.DisplayVersion, wire.MaxMetadataLength) || !wire.Text(m.MinimumOs, wire.MaxMetadataLength) || !wire.Text(m.Name, wire.MaxFilenameBytes) {
-		return ipa.Metadata{}, fault.InvalidIpa
+		return ipa.Metadata{}, 0, fault.InvalidIpa
 	}
 	if m.Name == "" {
 		m.Name = m.Bundle
 	}
-	return m, nil
+	manifest, err := ipa.ReadPortableManifest(path)
+	if err != nil {
+		if errors.Is(err, ipa.ErrInvalidPortableManifest) {
+			return ipa.Metadata{}, 0, fault.InvalidIpa
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return ipa.Metadata{}, 0, err
+		}
+		stat, statErr := os.Stat(path)
+		if statErr != nil {
+			return ipa.Metadata{}, 0, statErr
+		}
+		return m, stat.Size(), nil
+	}
+	defer manifest.Clear()
+
+	inspected, err := ipa.InspectDetails(path)
+	if err != nil || inspected.PortableManifest != ipa.PortableValid {
+		return ipa.Metadata{}, 0, fault.InvalidIpa
+	}
+	verifyStatus := inspected.VerifyPortableRecipes(path)
+	if verifyStatus == ipa.FairPlayVerifyMismatch || verifyStatus == ipa.FairPlayVerifyUnavailable {
+		return ipa.Metadata{}, 0, fault.InvalidIpa
+	}
+	manifestBytes, encErr := ipa.EncodePortableManifest(manifest.Sinfs)
+	if encErr != nil {
+		return ipa.Metadata{}, 0, fault.InvalidIpa
+	}
+	_, repackErr := ipa.RepackIpa(ctx, path, path, ipa.RepackOptions{
+		RemoveSinfs:      true,
+		CleanMetadata:    true,
+		PortableManifest: manifestBytes,
+		AllowInPlace:     true,
+	})
+	clear(manifestBytes)
+	if repackErr != nil {
+		return ipa.Metadata{}, 0, repackErr
+	}
+	stat, err := os.Stat(path)
+	if err != nil {
+		return ipa.Metadata{}, 0, err
+	}
+	return m, stat.Size(), nil
 }
 
 // Upload receives one IPA as a running transfer that Cancel can stop.
@@ -123,13 +166,13 @@ func (u *Upload) Publish(ctx context.Context) error {
 	if err := u.file.Close(); err != nil {
 		return err
 	}
-	metadata, err := inspectImport(u.file.Name())
+	metadata, finalSize, err := inspectImport(ctx, u.file.Name())
 	if err != nil {
 		return err
 	}
 	// The uploader owns the file, whichever account its signature names.
 	appId := ImportedAppId(metadata.Bundle)
-	if err = u.s.db.PublishImport(ctx, u.id, u.owner, appId, u.file.Name(), metadata, u.received); err != nil {
+	if err = u.s.db.PublishImport(ctx, u.id, u.owner, appId, u.file.Name(), metadata, finalSize); err != nil {
 		return err
 	}
 	u.published = true
@@ -139,7 +182,7 @@ func (u *Upload) Publish(ctx context.Context) error {
 
 // Close ends the transfer; an upload that was not published records why.
 func (u *Upload) Close(ctx context.Context, failure error) {
-	defer u.cleanup()
+	u.cleanup()
 	if u.published {
 		return
 	}

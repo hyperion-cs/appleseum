@@ -15,10 +15,10 @@ import (
 
 // options is the validated command line.
 type options struct {
-	settings, public, sharedLibrary bool
-	debug                           debugMode
-	data                            string
-	resolver                        hosting.Resolver
+	settings, storeAdmin, public, sharedLibrary bool
+	debug                                       debugMode
+	data                                        string
+	resolver                                    hosting.Resolver
 	// http and https are host:port; https is empty in public mode, where a proxy terminates TLS.
 	http, https string
 }
@@ -28,12 +28,13 @@ func parseOptions(args []string) (options, error) {
 	var o options
 	flags := flag.NewFlagSet(product.Name, flag.ContinueOnError)
 	flags.BoolVar(&o.settings, "settings", false, "enable the settings tab and its API")
+	flags.BoolVar(&o.storeAdmin, "store-admin", false, "enable local store administration")
 	flags.Var(&o.debug, "debug", "debug mode: web (default when enabled) or raw")
 	flags.BoolVar(&o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
 	flags.BoolVar(&o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
 	flags.StringVar(&o.data, "data", "", "store runtime data in `PATH`")
-	flags.StringVar(&o.http, "http", product.DefaultHttpPort, "HTTP listen address")
-	flags.StringVar(&o.https, "https", product.DefaultManifestPort, "HTTPS listen address")
+	flags.StringVar(&o.http, "http", product.DefHttpPort, "HTTP listen address")
+	flags.StringVar(&o.https, "https", product.DefManifestPort, "HTTPS listen address")
 	flags.TextVar(&o.resolver, "localhost-resolver", hosting.Bonjour, "hostname resolver for same-device installation in iSH")
 	flags.Usage = func() { usage(flags.Output()) }
 	if err := flags.Parse(args); err != nil {
@@ -50,6 +51,8 @@ func parseOptions(args []string) (options, error) {
 	switch {
 	case explicitData && o.data == "":
 		return o, errors.New("--data must not be empty")
+	case o.public && o.storeAdmin:
+		return o, errors.New("--store-admin cannot be combined with --public")
 	case o.public && (o.debug == debugWeb || explicitHttps):
 		return o, errors.New("--public cannot be combined with --debug=web or --https")
 	case o.sharedLibrary && !o.public:
@@ -156,8 +159,8 @@ Options:
   --debug[=web|raw]
     --debug or --debug=web: enable the debug tab, HTTP logs and internal errors.
     Web logs are stored in logs/ inside the data directory.
-    --debug=raw: write process, network and database diagnostics to debug.log
-    in the current directory, without the debug tab.
+    --debug=raw: write process, network and database diagnostics to logs/debug.log
+    inside the data directory, without the debug tab.
     Only web mode is incompatible with --public.
 
   -h, --help
@@ -166,5 +169,5 @@ Options:
 Examples:
   %[4]s
   %[4]s --public --http 127.0.0.1:%[5]s
-`, product.DisplayName, product.Version, product.Tagline, product.Name, product.DefaultHttpPort, product.DefaultManifestPort)
+`, product.DisplayName, product.Version, product.Tagline, product.Name, product.DefHttpPort, product.DefManifestPort)
 }

@@ -92,3 +92,9 @@ test('multiple choices keep keyboard position when their selection changes', asy
   await nextTick()
   assert.equal(state.selected(''), true)
 })
+
+test('non-searchable ChoiceOptions does not lock list height on mount', async (t) => {
+  const { state } = mount(t, 'ChoiceOptions', 'Apple')
+  await nextTick()
+  assert.equal(state.height, undefined)
+})

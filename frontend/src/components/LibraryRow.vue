@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { LibraryItem } from '../api/types.ts'
-import { bytes, bitrate, date } from '../i18n/format.ts'
+import { bytes, bitrate, date, formatVersion, purchaseDate } from '../i18n/format.ts'
 import { t, errorText } from '../i18n/index.ts'
 import AppCell from './AppCell.vue'
 import Icon from './Icon.vue'
@@ -12,14 +12,21 @@ const props = defineProps<{
   marked: boolean
   busy: boolean
   canceling: boolean
+  canRetry?: boolean
+  retrying?: boolean
 }>()
-defineEmits<{ toggle: []; cancel: [] }>()
-const version = computed(() =>
-  props.row.version && props.row.minimumOs
-    ? `${props.row.version} (${props.row.minimumOs}+)`
-    : props.row.version,
+defineEmits<{ toggle: []; cancel: []; retry: []; activate: [] }>()
+const version = computed(() => formatVersion(props.row.version, props.row.minimumOs, ''))
+const moreVersions = computed(() =>
+  (props.row.versionCount ?? 1) > 1 ? t.value.moreVersions((props.row.versionCount ?? 1) - 1) : '',
+)
+const releaseDay = computed(() =>
+  props.row.releasedAt ? t.value.releasedOn(purchaseDate(props.row.releasedAt)) : '',
 )
 const size = computed(() => bytes(props.row.status === 'done' ? props.row.size : props.row.total))
+const mobileVersionLine = computed(() =>
+  [version.value, releaseDay.value, moreVersions.value].filter(Boolean).join(' '),
+)
 const progress = computed(() =>
   props.row.total > 0
     ? Math.min(100, Math.max(0, (props.row.received / props.row.total) * 100))
@@ -43,16 +50,15 @@ const status = computed(() => {
   <TableRow
     selection
     selectable
+    :activatable="row.status === 'done'"
     :selected="marked"
     :disabled="busy"
     :label="row.name"
     @toggle="$emit('toggle')"
+    @activate="$emit('activate')"
   >
     <AppCell :app="row">
-      <span class="mobile-only app-meta">
-        <template v-if="version">{{ version }} ·</template>
-        {{ size }}
-      </span>
+      <span v-if="mobileVersionLine" class="mobile-only app-meta">{{ mobileVersionLine }}</span>
     </AppCell>
     <td class="job-status">
       <div class="transfer-status">
@@ -61,6 +67,12 @@ const status = computed(() => {
             <span class="badge" :class="{ warning: row.status === 'failed' }">{{ status }}</span>
             <span v-if="row.status === 'downloading' && row.speed > 0" class="transfer-speed">
               {{ bitrate(row.speed) }}
+            </span>
+            <span
+              v-else-if="row.status === 'done' || (row.status !== 'downloading' && row.total > 0)"
+              class="mobile-only transfer-size"
+            >
+              {{ size }}
             </span>
           </div>
           <small v-if="row.error">{{ errorText(row.error) }}</small>
@@ -95,15 +107,52 @@ const status = computed(() => {
             <Icon v-else name="close" :size="16" />
           </span>
         </button>
+        <button
+          v-else-if="canRetry && row.status === 'failed'"
+          class="retry-download"
+          :disabled="busy"
+          :aria-label="t.retryDownload + ' — ' + row.name"
+          :title="t.retryDownload"
+          :aria-busy="retrying"
+          @click.stop="$emit('retry')"
+        >
+          <span class="cancel-download-face">
+            <span v-if="retrying" class="spinner"></span>
+            <Icon v-else name="refresh" :size="16" />
+          </span>
+        </button>
       </div>
     </td>
-    <td class="detail-cell version-cell">{{ version || t.noValue }}</td>
+    <td class="detail-cell version-cell">
+      <div class="version-stack">
+        <div class="version-main">
+          {{ version || t.noValue }}{{ moreVersions ? ' ' : '' }}
+          <span v-if="moreVersions" class="version-more">{{ moreVersions }}</span>
+        </div>
+        <div v-if="releaseDay" class="version-sub">{{ releaseDay }}</div>
+      </div>
+    </td>
     <td class="detail-cell size-cell">{{ size }}</td>
     <td class="detail-cell date-cell">{{ date(row.createdAt) }}</td>
   </TableRow>
 </template>
 
 <style>
+.version-stack {
+  display: grid;
+  gap: 2px;
+}
+.version-main {
+  overflow-wrap: anywhere;
+}
+.version-more {
+  color: var(--muted);
+  font-weight: var(--medium);
+}
+.version-sub {
+  font-size: var(--xs);
+  color: var(--muted);
+}
 .job-status small {
   display: block;
   margin-top: var(--s2);
@@ -153,6 +202,7 @@ const status = computed(() => {
   gap: var(--s1) var(--s2);
 }
 .transfer-speed,
+.transfer-size,
 .transfer-meta {
   color: var(--muted);
   font-size: var(--xs);
@@ -162,7 +212,8 @@ const status = computed(() => {
   display: block;
   margin-top: var(--s1);
 }
-.cancel-download {
+.cancel-download,
+.retry-download {
   width: var(--control);
   min-height: var(--control);
   height: var(--control);
@@ -172,8 +223,13 @@ const status = computed(() => {
   border-radius: var(--r2);
   background: transparent;
 }
+.retry-download {
+  color: var(--accent);
+}
 .cancel-download:not(:disabled):hover,
-.cancel-download:disabled {
+.cancel-download:disabled,
+.retry-download:not(:disabled):hover,
+.retry-download:disabled {
   background: transparent;
 }
 .cancel-download-face {
@@ -187,7 +243,8 @@ const status = computed(() => {
   border-radius: inherit;
   background: var(--soft);
 }
-.cancel-download:not(:disabled):hover .cancel-download-face {
+.cancel-download:not(:disabled):hover .cancel-download-face,
+.retry-download:not(:disabled):hover .cancel-download-face {
   background: var(--selected);
 }
 </style>

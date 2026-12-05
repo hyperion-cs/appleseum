@@ -222,10 +222,10 @@ func TestProfileUserAgents(t *testing.T) {
 		profile Profile
 		want    string
 	}{
-		{Configurator, DefaultConfiguratorUserAgent}, {Accounts, DefaultAccountsUserAgent},
-		{NativeAuthentication, DefaultConfiguratorUserAgent}, {AuthKit, DefaultAuthKitUserAgent},
-		{AuthKitPostData, DefaultAuthKitUserAgent}, {AmsAccounts, DefaultAmsAccountsUserAgent},
-		{MacAppStore, "MacAppStore/3.0 MacAppStore/3.0" + DefaultMacUserAgentSuffix},
+		{Configurator, DefConfiguratorUserAgent}, {Accounts, DefAccountsUserAgent},
+		{NativeAuthentication, DefConfiguratorUserAgent}, {AuthKit, DefAuthKitUserAgent},
+		{AuthKitPostData, DefAuthKitUserAgent}, {AmsAccounts, DefAmsAccountsUserAgent},
+		{MacAppStore, "MacAppStore/3.0 MacAppStore/3.0" + DefMacUserAgentSuffix},
 	} {
 		if got := UserAgentFor(WithProfile(context.Background(), tc.profile)); got != tc.want {
 			t.Errorf("profile %d: got %q", tc.profile, got)

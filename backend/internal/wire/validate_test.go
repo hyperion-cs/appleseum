@@ -10,9 +10,9 @@ func TestSearchLengthCountsUnicodeCharacters(t *testing.T) {
 		query string
 		valid bool
 	}{
-		{"", true}, {"a", false}, {"ab", false}, {"abc", true},
-		{"я", false}, {"ёж", false}, {"ёж🙂", true},
-		{"🙂", false}, {"🙂🙂", false}, {"🙂🙂🙂", true},
+		{"", true}, {"a", false}, {"ab", true}, {"abc", true},
+		{"я", false}, {"ёж", true}, {"ёж🙂", true},
+		{"🙂", false}, {"🙂🙂", true}, {"🙂🙂🙂", true},
 		{"abc\n", false}, {string([]byte{0xff}), false},
 	} {
 		if Search(item.query) != item.valid {

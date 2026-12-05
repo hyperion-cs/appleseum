@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { routePaths, routeRedirects } from './src/app/routes.ts'
-import { productDisplayName, productTagline, defaultHttpPort } from './src/api/types.ts'
-const defaultDevBackendPort = 18_080
+import { productDisplayName, productTagline, defHttpPort } from './src/api/types.ts'
+const defDevBackendPort = 18_080
 
 export default defineConfig({
   plugins: [
@@ -32,8 +32,8 @@ export default defineConfig({
   build: { target: 'safari15' },
   server: {
     host: '0.0.0.0',
-    port: defaultHttpPort,
+    port: defHttpPort,
     strictPort: true,
-    proxy: { '/api': { target: `http://127.0.0.1:${defaultDevBackendPort}`, changeOrigin: false } },
+    proxy: { '/api': { target: `http://127.0.0.1:${defDevBackendPort}`, changeOrigin: false } },
   },
 })

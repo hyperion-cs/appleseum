@@ -236,3 +236,86 @@ test('stopping observation discards pending replies and cancels both timers with
   assert.equal(installation.warning.value, '')
   assert.equal(installation.error.value, '')
 })
+
+test('passive observation stays hidden while waiting, tolerates pre-scan errors, and activates on manifest', async (t) => {
+  let status = at('waiting')
+  let broken = false
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    reads++
+    return broken
+      ? Response.json({ code: 'server_unavailable' }, { status: 503 })
+      : Response.json(status)
+  })
+  const { installation } = mount(t)
+  const observed = installation.observe(source, 'qr12345')
+  assert.equal(trace(observed), 'qr12345')
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+  assert.equal(installation.requested.value, false)
+  t.mock.timers.tick(20_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+  assert.equal(installation.warning.value, '')
+  assert.equal(installation.error.value, '')
+
+  broken = true
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(1_000)
+    await setImmediate()
+  }
+  const stoppedAt = reads
+  assert.equal(installation.visible.value, false)
+  assert.equal(installation.error.value, '')
+  t.mock.timers.tick(10_000)
+  await setImmediate()
+  assert.equal(reads, stoppedAt)
+
+  broken = false
+  status = at('manifest')
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  assert.equal(installation.visible.value, true)
+  assert.equal(installation.stage.value, 'manifest')
+  assert.equal(installation.warning.value, '')
+  t.mock.timers.tick(10_000)
+  await setImmediate()
+  assert.equal(installation.warning.value, 'installation_no_ipa')
+
+  status = at('transferring', 55)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.progress.value?.percent, 55)
+  assert.equal(installation.warning.value, '')
+
+  status = at('complete', 100)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  const finishedAt = reads
+  assert.equal(installation.stage.value, 'complete')
+  assert.equal(installation.visible.value, true)
+  t.mock.timers.tick(5_000)
+  await setImmediate()
+  assert.equal(reads, finishedAt)
+})
+
+test('explicit start replaces passive observation and non-manifest links never poll', async (t) => {
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    reads++
+    return Response.json(at('waiting'))
+  })
+  const { installation } = mount(t)
+  assert.equal(installation.observe('about:blank#demo', 'abc1234'), 'about:blank#demo')
+  t.mock.timers.tick(5_000)
+  await setImmediate()
+  assert.equal(reads, 0)
+
+  const passive = installation.observe(source, 'abc1234')
+  assert.equal(trace(passive), 'abc1234')
+  await setImmediate()
+  const explicit = installation.start(source)
+  assert.notEqual(trace(explicit), 'abc1234')
+  assert.equal(installation.requested.value, true)
+  assert.equal(installation.visible.value, true)
+})

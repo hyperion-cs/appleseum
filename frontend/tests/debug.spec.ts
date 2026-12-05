@@ -1,8 +1,6 @@
 import { test, expect, account, catalog, fakeApi } from './fixtures.ts'
 
-test('profile sign-in time follows renewed state without refreshing the cached profile', async ({
-  page,
-}) => {
+test('profile sign-in time follows renewed state without triggering sign-in', async ({ page }) => {
   const control = await fakeApi(page)
   await page.route('**/api/profile', (route) =>
     route.fulfill({
@@ -10,8 +8,14 @@ test('profile sign-in time follows renewed state without refreshing the cached p
         catalogApps: 2,
         delistedApps: 1,
         signedInAt: '2026-11-04T20:17:00Z',
-        apple: { nickname: 'Cached profile' },
-        appleError: '',
+        passwordSaved: true,
+        drm: {
+          status: 'ready',
+          error: '',
+          userHex: '12345678',
+          keyIds: [5],
+          updatedAt: '2026-11-04T20:17:00Z',
+        },
       },
     }),
   )
@@ -23,7 +27,7 @@ test('profile sign-in time follows renewed state without refreshing the cached p
   await page.clock.install()
   await page.goto('/profile')
   const field = page.locator('.profile-field').filter({ hasText: 'Вход выполнен' })
-  await expect(page.getByText('Cached profile', { exact: true })).toBeVisible()
+  await expect(page.getByText('2, из них 1 скрыты в App Store', { exact: true })).toBeVisible()
   await expect(field).toHaveCount(0)
   control.setSignedInAt('2026-11-04T20:17:00Z')
   await page.clock.runFor(2_600)
@@ -33,9 +37,8 @@ test('profile sign-in time follows renewed state without refreshing the cached p
   await page.clock.runFor(2_600)
   await expect(field.locator('dd')).toContainText('05.11.2026')
   await expect(field.locator('dd')).not.toHaveText(previous)
-  await expect(page.getByText('Cached profile', { exact: true })).toBeVisible()
+  await expect(page.getByText('2, из них 1 скрыты в App Store', { exact: true })).toBeVisible()
   expect(calls.filter((call) => call === 'GET /api/profile')).toHaveLength(1)
-  expect(calls.filter((call) => call === 'POST /api/profile/refresh')).toHaveLength(0)
   expect(calls.filter((call) => call === 'POST /api/login')).toHaveLength(0)
 })
 
@@ -196,81 +199,66 @@ test('custom debug type list sends repeated filter values and clears the filter'
   )
 })
 
-for (const resource of ['profile', 'debug']) {
-  test(`${resource} cache deletion requires confirmation and cancellation sends no request`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 375, height: 812 })
-    await fakeApi(page, true, true)
-    let removed = false,
-      reject = true,
-      deletes = 0
-    await page.route(`**/api/${resource}{,?*}`, (route) => {
-      if (route.request().method() === 'DELETE') {
-        deletes++
-        if (reject) return route.fulfill({ status: 503, json: { code: 'storage_failed' } })
-        removed = true
-        return route.fulfill({ status: 204 })
-      }
-      return route.fulfill({
-        json:
-          resource === 'profile'
-            ? {
-                catalogApps: 1,
-                delistedApps: 0,
-                signedInAt: '',
-                apple: removed ? null : { nickname: 'Synthetic profile' },
-                appleError: '',
-              }
-            : {
-                executable: '/fixture/appleseum',
-                arguments: [],
-                runtime: 'fixture',
-                uptimeSeconds: 60,
-                heapBytes: 1_234,
-                goroutines: 5,
-                capacity: 1_000,
-                version: 'fixture',
-                startedAt: '2026-11-05T00:00:00Z',
-                items: [],
-                total: 0,
-                next: false,
-                previous: false,
-              },
-      })
-    })
-    await page.goto('/' + resource)
-    const title = resource === 'profile' ? 'Очистить кэш профиля' : 'Очистить весь журнал'
-
-    async function open() {
-      if (resource === 'profile')
-        await page.getByRole('button', { name: 'Ещё', exact: true }).click()
-      await page.getByRole('button', { name: title, exact: true }).click()
+test('debug cache deletion requires confirmation and cancellation sends no request', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await fakeApi(page, true, true)
+  let reject = true,
+    deletes = 0
+  await page.route('**/api/debug{,?*}', (route) => {
+    if (route.request().method() === 'DELETE') {
+      deletes++
+      if (reject) return route.fulfill({ status: 503, json: { code: 'storage_failed' } })
+      return route.fulfill({ status: 204 })
     }
-
-    await open()
-    const dialog = page.getByRole('dialog', { name: title, exact: true })
-    await expect(dialog).toBeVisible()
-    expect(deletes).toBe(0)
-    await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
-    await page.waitForFunction(() => !history.state?.modal)
-    expect(deletes).toBe(0)
-    await open()
-    await dialog.getByRole('button', { name: 'Очистить', exact: true }).click()
-    const failure = page.getByRole('dialog', { name: 'Действие не выполнено', exact: true })
-    await expect(dialog).toHaveCount(0)
-    await expect(page.getByRole('dialog')).toHaveCount(1)
-    await expect(failure.getByRole('button')).toHaveCount(2)
-    await failure.getByRole('button', { name: 'Понятно', exact: true }).click()
-    await page.waitForFunction(() => !history.state?.modal)
-    reject = false
-    await open()
-    await dialog.getByRole('button', { name: 'Очистить', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
-    expect(deletes).toBe(2)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    return route.fulfill({
+      json: {
+        executable: '/fixture/appleseum',
+        arguments: [],
+        runtime: 'fixture',
+        uptimeSeconds: 60,
+        heapBytes: 1_234,
+        goroutines: 5,
+        capacity: 1_000,
+        version: 'fixture',
+        startedAt: '2026-11-05T00:00:00Z',
+        items: [],
+        total: 0,
+        next: false,
+        previous: false,
+      },
+    })
   })
-}
+  await page.goto('/debug')
+  const title = 'Очистить весь журнал'
+
+  async function open() {
+    await page.getByRole('button', { name: title, exact: true }).click()
+  }
+
+  await open()
+  const dialog = page.getByRole('dialog', { name: title, exact: true })
+  await expect(dialog).toBeVisible()
+  expect(deletes).toBe(0)
+  await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
+  await page.waitForFunction(() => !history.state?.modal)
+  expect(deletes).toBe(0)
+  await open()
+  await dialog.getByRole('button', { name: 'Очистить', exact: true }).click()
+  const failure = page.getByRole('dialog', { name: 'Действие не выполнено', exact: true })
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(failure.getByRole('button')).toHaveCount(2)
+  await failure.getByRole('button', { name: 'Понятно', exact: true }).click()
+  await page.waitForFunction(() => !history.state?.modal)
+  reject = false
+  await open()
+  await dialog.getByRole('button', { name: 'Очистить', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(deletes).toBe(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
 
 for (const width of [375, 1_280]) {
   test(`debug selection uses the header on desktop and More on mobile at ${width}px`, async ({

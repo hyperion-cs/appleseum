@@ -7,23 +7,25 @@ import Icon from './Icon.vue'
 import TableRow from './TableRow.vue'
 
 defineProps<{ row: CatalogItem; marked: boolean; busy: boolean; showSize: boolean }>()
-defineEmits<{ toggle: [] }>()
+defineEmits<{ toggle: []; activate: [] }>()
 </script>
 
 <template>
   <TableRow
     selection
-    :selectable="!row.inLibrary"
+    selectable
+    activatable
     :selected="marked"
     :disabled="busy"
     :label="row.name"
     @toggle="$emit('toggle')"
+    @activate="$emit('activate')"
   >
     <AppCell :app="row">
       <span class="app-meta app-id">
         ID: {{ row.id }}
         <span v-if="row.purchasedAt" class="mobile-only">
-          · {{ purchaseDate(row.purchasedAt) }}
+          ; {{ purchaseDate(row.purchasedAt) }}
         </span>
       </span>
     </AppCell>
@@ -60,25 +62,5 @@ defineEmits<{ toggle: [] }>()
   display: block;
   font-variant-numeric: tabular-nums;
   user-select: text;
-}
-.available-badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s1);
-}
-.badge.downloaded-badge {
-  align-items: center;
-  background: var(--selected);
-  color: var(--accent);
-  gap: var(--s1);
-}
-@media (max-width: 600px) {
-  /* Component styles load before the global ones, so the warning badge is named too. */
-  .available-badges .badge,
-  .available-badges .badge.warning {
-    padding: 0;
-    background: transparent;
-  }
 }
 </style>

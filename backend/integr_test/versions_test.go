@@ -51,7 +51,7 @@ func (f *versionsApple) versionInfo(ctx context.Context, appId int64, id string)
 	return applekit.VersionMetadata{Version: "2." + id, Build: id, MinimumOs: "16.0"}, nil
 }
 
-func (f *versionsApple) PrepareDownload(ctx context.Context, appId int64, id string) (applekit.Download, error) {
+func (f *versionsApple) PrepareDownload(ctx context.Context, appId int64, id string) (applekit.Download, applekit.DownloadInfo, error) {
 	f.downloaded <- id
 	return f.fakeApple.PrepareDownload(ctx, appId, id)
 }

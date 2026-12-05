@@ -100,10 +100,6 @@ func (f *fakeApple) VersionInfo(context.Context, int64, string, func(float64)) (
 	return applekit.VersionMetadata{}, errors.New("synthetic versions unavailable")
 }
 
-func (f *fakeApple) Profile(context.Context) (applekit.AccountProfile, error) {
-	return applekit.AccountProfile{}, errors.New("synthetic profile unavailable")
-}
-
 func (f *fakeApple) SessionParameters() applekit.SessionParameters {
 	return applekit.SessionParameters{Storefront: f.Account().StoreFront, Bag: applekit.ServiceBag{DownloadURL: "https://buy.itunes.apple.com/download"}}
 }
@@ -190,10 +186,10 @@ func (f *fakeApple) writeIpa(ctx context.Context, id int64, path string, progres
 	return path, nil
 }
 
-func (f *fakeApple) PrepareDownload(_ context.Context, id int64, versionId string) (applekit.Download, error) {
+func (f *fakeApple) PrepareDownload(_ context.Context, id int64, versionId string) (applekit.Download, applekit.DownloadInfo, error) {
 	return func(ctx context.Context, path string, progress func(applekit.DownloadProgress), _ applekit.DownloadOptions) (string, error) {
 		return f.Download(ctx, id, versionId, path, progress)
-	}, nil
+	}, applekit.DownloadInfo{VersionId: versionId, Version: "1.2.3", Build: "1.0"}, nil
 }
 
 func (f *fakeApple) Download(ctx context.Context, id int64, versionId, path string, progress func(applekit.DownloadProgress)) (string, error) {
@@ -211,6 +207,10 @@ func (f *fakeApple) Download(ctx context.Context, id int64, versionId, path stri
 		if f.owner == "preparing" {
 			progress(applekit.DownloadProgress{Stage: "preparing"})
 		}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	if (f.owner == "transfer" || f.owner == "preparing") && id == 31 {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
@@ -626,7 +626,7 @@ func TestDeleteAllExceedsSelectionLimit(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "packages", ids[i]+".ipa"), []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := insert.Exec(ids[i], i+1, "Fixture", "bulk", "test.app", "1", 7, "2026-10-25T10:00:00Z"); err != nil {
+		if _, err := insert.Exec(ids[i], i+1, "Fixture", "bulk", fmt.Sprintf("test.app.%d", i+1), "1", 7, "2026-10-25T10:00:00Z"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -890,12 +890,17 @@ func TestCatalogLibraryMarker(t *testing.T) {
 	h.request(t, "POST", "/api/logout", nil, 204, nil)
 	h.login(t, "first")
 	check(true)
-	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}}, 202, nil)
-	requireAppCopies(t, dir, 1, 1, 1)
+	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1", "2"}}}, 202, nil)
+	h.waitDone(t, 2)
+	requireAppFiles(t, dir, 1, 1)
 	check(true)
 	var library wire.LibraryPage
 	h.request(t, "GET", "/api/library", nil, 200, &library)
-	h.request(t, "POST", "/api/library/delete", wire.Selection{Ids: []string{library.Items[0].Id}}, 204, nil)
+	for _, entry := range library.Items {
+		if entry.AppId == "1" {
+			h.request(t, "POST", "/api/library/delete", wire.Selection{Ids: []string{entry.Id}}, 204, nil)
+		}
+	}
 	check(false)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Filter: &wire.Filter{}}, 204, nil)
 	check(false)
@@ -1588,6 +1593,62 @@ func TestDeleteSharedSelectionKeepsWholeGroup(t *testing.T) {
 	if len(library.Items) != 0 {
 		t.Fatal("files cannot be deleted after stopping sharing")
 	}
+}
+
+func TestForceDeleteStopsReferencingShares(t *testing.T) {
+	dir := t.TempDir()
+	h := launch(t, dir, nil)
+	defer h.close()
+	h.login(t, "force-delete")
+	h.refresh(t)
+	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1", "2", "3"}}}, 202, nil)
+	h.waitDone(t, 3)
+
+	var library wire.LibraryPage
+	h.request(t, "GET", "/api/library", nil, 200, &library)
+	if len(library.Items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(library.Items))
+	}
+	var targetShare, unrelatedShare wire.Share
+	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[0].Id}}, 201, &targetShare)
+	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[2].Id}}, 201, &unrelatedShare)
+
+	deletedIds := []string{library.Items[0].Id, library.Items[1].Id}
+	keptId := library.Items[2].Id
+	h.request(t, "POST", "/api/library/delete", wire.LibraryDeleteRequest{
+		Ids:        deletedIds,
+		StopShares: true,
+	}, 204, nil)
+
+	h.request(t, "GET", "/api/shares/"+targetShare.Id, nil, 404, nil)
+	h.request(t, "GET", "/api/shares/"+unrelatedShare.Id, nil, 200, nil)
+
+	h.request(t, "GET", "/api/library", nil, 200, &library)
+	if len(library.Items) != 1 || library.Items[0].Id != keptId {
+		t.Fatalf("unexpected remaining library: %+v", library.Items)
+	}
+	for _, id := range deletedIds {
+		if _, err := os.Stat(filepath.Join(dir, "packages", id+".ipa")); !os.IsNotExist(err) {
+			t.Fatalf("deleted package %s still exists: %v", id, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "packages", keptId+".ipa")); err != nil {
+		t.Fatal("unrelated package file removed:", err)
+	}
+
+	_, ts, _ := publicAppWithSharedApps(t, true)
+	one, two := newBrowser(t, ts), newBrowser(t, ts)
+	one.login("one@example.test", "fixture")
+	two.login("two@example.test", "fixture")
+	itemOne := one.download("1")
+	itemTwo := two.download("2")
+	var peerShare wire.Share
+	two.request("POST", "/api/shares", wire.Selection{Ids: []string{itemOne.Id, itemTwo.Id}}, 201, &peerShare)
+	one.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{
+		Ids:        []string{itemOne.Id},
+		StopShares: true,
+	}, 403, nil)
+	two.request("GET", "/api/shares/"+peerShare.Id, nil, 200, nil)
 }
 
 func TestDelistedSettingsNormalizeStatusSorting(t *testing.T) {

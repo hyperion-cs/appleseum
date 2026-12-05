@@ -7,7 +7,7 @@ import { t } from '../i18n/index.ts'
 const props = defineProps<{
   modelValue: string | string[]
   label: string
-  options: ReadonlyArray<{ value: string; label: string }>
+  options: ReadonlyArray<{ value: string; label: string; detail?: string }>
   mobile: boolean
   clearValue?: string
 }>()
@@ -29,7 +29,7 @@ const normalize = (value: string) =>
 const indexed = computed(() =>
   props.options.map((option) => ({
     ...option,
-    text: normalize(option.label + ' ' + option.value),
+    text: normalize(option.label + ' ' + (option.detail ?? '') + ' ' + option.value),
   })),
 )
 const filtered = computed(() => {
@@ -93,10 +93,18 @@ function key(event: KeyboardEvent) {
 
 // The popover sizes the list after it mounts; keep the active option in view.
 useResizeObserver(list, () => void reveal())
+watch(
+  query,
+  (next, prev) => {
+    // Searching narrows the list; keep the laid-out height it had before filtering.
+    if (!props.mobile && searchable.value && !prev && next && !height.value && list.value) {
+      height.value = list.value.offsetHeight + 'px'
+    }
+  },
+  { flush: 'sync' },
+)
 onMounted(async () => {
   await nextTick()
-  // Searching narrows the list; the popover keeps the size it opened with.
-  if (!props.mobile && list.value) height.value = list.value.offsetHeight + 'px'
   ;(!props.mobile && searchable.value ? search.value : list.value)?.focus({ preventScroll: true })
   void reveal()
 })
@@ -142,7 +150,10 @@ onMounted(async () => {
         @click="emit('choose', option.value)"
         @pointermove="active = index"
       >
-        <span class="choice-label">{{ option.label }}</span>
+        <span class="choice-label">
+          <span>{{ option.label }}</span>
+          <small v-if="option.detail" class="choice-detail">{{ option.detail }}</small>
+        </span>
         <template v-if="selected(option.value)">
           <span v-if="Array.isArray(modelValue)" class="choice-dot" aria-hidden="true"></span>
           <Icon v-else name="check" :size="18" />
@@ -226,6 +237,9 @@ onMounted(async () => {
 .choice-results > li[aria-selected='true'] {
   color: var(--accent);
   background: var(--selected);
+}
+.choice-results > li[aria-selected='true'] .choice-detail {
+  color: var(--accent);
 }
 .choice-results.multiple > li {
   border-radius: var(--r1);

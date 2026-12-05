@@ -12,7 +12,7 @@ func TestSearchMinimumAcrossHttpRoutes(t *testing.T) {
 	defer h.close()
 	h.login(t, "first")
 	h.refresh(t)
-	for _, query := range []string{"a", "ab", "я", "ёж", "🙂", "🙂🙂"} {
+	for _, query := range []string{"a", "я", "🙂"} {
 		for _, path := range []string{"/api/catalog", "/api/library", "/api/shares"} {
 			h.request(t, "GET", path+"?q="+url.QueryEscape(query), nil, 400, nil)
 		}
@@ -22,6 +22,11 @@ func TestSearchMinimumAcrossHttpRoutes(t *testing.T) {
 		for _, path := range []string{"/api/shares/selection", "/api/shares/stop", "/api/shares", "/api/library/delete", "/api/library/export", "/api/downloads"} {
 			h.request(t, "POST", path, wire.Selection{Filter: &wire.Filter{Query: query}}, 400, nil)
 		}
+	}
+	var twoChar wire.CatalogPage
+	h.request(t, "GET", "/api/catalog?q=ap", nil, 200, &twoChar)
+	if twoChar.Total == 0 {
+		t.Fatalf("2-char indexed catalog search returned nothing: %+v", twoChar)
 	}
 	var page wire.CatalogPage
 	h.request(t, "GET", "/api/catalog?q=App%2001", nil, 200, &page)

@@ -27,7 +27,7 @@ func TestDeviceLocaleDerivesAppleMetadata(t *testing.T) {
 }
 
 func TestDeviceLocaleRejectsAmbiguousOrInvalidSettings(t *testing.T) {
-	initial := DefaultDeviceSettings()
+	initial := DefDeviceSettings()
 	for _, locale := range []string{"", "en", "und-US", "ru_RU", "en-001", "en-ZZ", "en-US-u-ca-gregory", "de-DE-1901", "xx-US", "en-US\r\nInjected: value", strings.Repeat("a", 101)} {
 		if _, err := initial.WithLocale(locale); err == nil {
 			t.Errorf("accepted locale %q", locale)

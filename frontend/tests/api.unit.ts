@@ -94,10 +94,10 @@ test('session keys follow routes and server-reported service status', async (t) 
     ['/catalog?q=test', 'GET'],
     ['/profile', 'GET'],
     ['/library', 'GET'],
+    ['/drm-keys', 'GET'],
+    ['/drm-keys/123', 'DELETE'],
     ['/catalog/selection', 'POST'],
-    ['/shares', 'POST'],
     ['/shares/stop', 'POST'],
-    ['/library/export', 'POST'],
     ['/library/delete', 'POST'],
     ['/downloads/fixture/cancel', 'POST'],
     ['/preferences', 'PUT'],
@@ -112,13 +112,22 @@ test('session keys follow routes and server-reported service status', async (t) 
   for (const path of [
     '/login',
     '/catalog/refresh',
-    '/profile/refresh',
     '/downloads?test=1',
     '/catalog/123/versions',
+    '/drm-keys/retry',
+    '/drm-keys/import',
+    '/drm-keys/one-time-login',
+    '/drm-keys/123/export',
+    '/shares/preflight',
+    '/shares',
+    '/library/export',
+    '/library/unbind/01900000-0000-7000-8000-000000000001',
   ]) {
     await api.post(path, { email: 'person@example.test' })
     assert.equal(new Headers(requests.at(-1)!.headers).get('X-Session-Key'), key, path)
   }
+  await api.get('/library/details/01900000-0000-7000-8000-000000000001')
+  assert.equal(new Headers(requests.at(-1)!.headers).get('X-Session-Key'), key)
   const login = { email: '  +7 (000) 000-00-00  ', password: 'unchanged' }
   await api.post('/login', login)
   assert.equal(new Headers(requests.at(-1)!.headers).get('X-Session-Key'), key)

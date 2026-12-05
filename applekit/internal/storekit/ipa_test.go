@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"context"
+	"encoding/binary"
 	"errors"
 	"hash/crc32"
 	"io"
@@ -126,6 +127,80 @@ func TestAssemblyRejectsPayloadCrcFailure(t *testing.T) {
 	src, _ := rawSource(t, true)
 	if err := assembleIpa(context.Background(), src, filepath.Join(t.TempDir(), "out.ipa"), map[string]any{"sinfs": []any{map[string]any{"sinf": []byte("license")}}}); err == nil {
 		t.Fatal("corrupt payload was accepted without a CRC check")
+	}
+}
+
+func TestReuseStoredZipEntry(t *testing.T) {
+	payload := []byte("stored app resource")
+	checksum := crc32.ChecksumIEEE(payload)
+	for _, test := range []struct {
+		name  string
+		flags uint16
+		crc   uint32
+	}{
+		{name: "local header", crc: checksum},
+		{name: "data descriptor", flags: 0x8, crc: checksum},
+		{name: "bad CRC", crc: checksum + 1},
+		{name: "bad zero CRC"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var source bytes.Buffer
+			input := zip.NewWriter(&source)
+			entry, err := input.CreateRaw(&zip.FileHeader{
+				Name:               "resource",
+				Method:             zip.Store,
+				Flags:              test.flags,
+				CRC32:              test.crc,
+				CompressedSize64:   uint64(len(payload)),
+				UncompressedSize64: uint64(len(payload)),
+				ExternalAttrs:      0o100644 << 16,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := entry.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			if err := input.Close(); err != nil {
+				t.Fatal(err)
+			}
+			archive, err := zip.NewReader(bytes.NewReader(source.Bytes()), int64(source.Len()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var encoded bytes.Buffer
+			output := zip.NewWriter(&encoded)
+			err = reuseZipEntries(context.Background(), archive, output, nil, make([]byte, 32_768))
+			if test.crc != checksum {
+				if !errors.Is(err, zip.ErrChecksum) {
+					t.Fatalf("corrupt Stored entry: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := output.Close(); err != nil {
+				t.Fatal(err)
+			}
+			local := encoded.Bytes()
+			if binary.LittleEndian.Uint16(local[6:])&0x8 != 0 || binary.LittleEndian.Uint32(local[14:]) != checksum ||
+				binary.LittleEndian.Uint32(local[18:]) != uint32(len(payload)) || binary.LittleEndian.Uint32(local[22:]) != uint32(len(payload)) {
+				t.Fatal("a streaming ZIP reader cannot determine the size and CRC of the Stored entry")
+			}
+			result, err := zip.NewReader(bytes.NewReader(local), int64(len(local)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := result.File[0]
+			if file.Method != zip.Store || file.Flags&0x8 != 0 || file.ExternalAttrs != archive.File[0].ExternalAttrs {
+				t.Fatalf("unexpected Stored entry header: %+v", file.FileHeader)
+			}
+			data, err := readZip(file)
+			if err != nil || !bytes.Equal(data, payload) {
+				t.Fatalf("Stored payload changed: %q, %v", data, err)
+			}
+		})
 	}
 }
 

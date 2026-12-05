@@ -100,7 +100,7 @@ func TestListParametersRejectInjectedInput(t *testing.T) {
 			}
 		}
 	}
-	for _, values := range []url.Values{{"limit": {"0"}}, {"limit": {"129"}}, {"limit": {"1", "2"}}, {"cursor": {"broken"}}, {"q": {"ab"}}} {
+	for _, values := range []url.Values{{"limit": {"0"}}, {"limit": {"129"}}, {"limit": {"1", "2"}}, {"cursor": {"broken"}}, {"q": {"a"}}} {
 		if _, err := listQuery(values, wire.LibraryTable); err == nil {
 			t.Fatal("invalid list query accepted", values)
 		}

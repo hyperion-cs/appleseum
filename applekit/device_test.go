@@ -64,7 +64,7 @@ func TestInitialDeviceProfileUsesRecentCompatibleVersions(t *testing.T) {
 		}
 	}
 	for range 32 {
-		input := DefaultDeviceSettings()
+		input := DefDeviceSettings()
 		input.Model, input.OsVersion = "", ""
 		settings, err := initialDeviceSettings(input)
 		if err != nil || settings.validate() != nil || !slices.Contains(versions, settings.OsVersion) {
@@ -81,7 +81,7 @@ func TestInitialDeviceProfilePreservesExplicitAndLegacySettings(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		path := filepath.Join(t.TempDir(), "device.json")
 		options := AuthenticatorOptions{StatePath: path, Model: "MacBookAir9,1", OsVersion: "15.7"}
-		want := DefaultDeviceSettings()
+		want := DefDeviceSettings()
 		if legacy {
 			old, err := newInstallation()
 			if err != nil {
@@ -155,7 +155,7 @@ func TestDeviceSettingsPreserveLegacyProvisioningAndReachSnapshot(t *testing.T) 
 		t.Fatal(err)
 	}
 	a, _ := NewAuthenticator(AuthenticatorOptions{StatePath: path})
-	d := DeviceSettings{Model: DefaultDeviceSettings().Model, OsVersion: "15.7", Language: "ru-ru", Locale: "ru_RU", TimeZone: "Asia/Almaty", ComplianceId: "KZ"}
+	d := DeviceSettings{Model: DefDeviceSettings().Model, OsVersion: "15.7", Language: "ru-ru", Locale: "ru_RU", TimeZone: "Asia/Almaty", ComplianceId: "KZ"}
 	profile, err := a.SetDeviceSettings(d)
 	if err != nil {
 		t.Fatal(err)
@@ -184,8 +184,8 @@ func TestDeviceSettingsPreserveLegacyProvisioningAndReachSnapshot(t *testing.T) 
 			t.Fatal("profile exposes provisioning secret")
 		}
 	}
-	defaults, err := b.SetDeviceSettings(DefaultDeviceSettings())
-	if err != nil || defaults.Id != profile.Id || defaults.Settings != DefaultDeviceSettings() || !bytes.Equal(old.Idms, b.state.Idms) {
+	defaults, err := b.SetDeviceSettings(DefDeviceSettings())
+	if err != nil || defaults.Id != profile.Id || defaults.Settings != DefDeviceSettings() || !bytes.Equal(old.Idms, b.state.Idms) {
 		t.Fatal("defaults reset identity", err)
 	}
 	d.Model = "MacBookAir9,1"
@@ -227,7 +227,7 @@ func TestInvalidDeviceSettingsNeverChangeState(t *testing.T) {
 	a, _ := NewAuthenticator(AuthenticatorOptions{StatePath: path})
 	invalid := []DeviceSettings{}
 	for field, value := range map[string]string{"language": "en\r\nInjected: value", "locale": "", "timeZone": "Missing/Zone", "complianceId": "us"} {
-		d := DefaultDeviceSettings()
+		d := DefDeviceSettings()
 		switch field {
 		case "language":
 			d.Language = value
@@ -259,7 +259,7 @@ func TestInvalidDeviceSettingsNeverChangeState(t *testing.T) {
 		t.Fatal("invalid settings changed state")
 	}
 	a.options.Store = fileDeviceStore(t.TempDir()) // Atomic rename over a directory fails.
-	d := DefaultDeviceSettings()
+	d := DefDeviceSettings()
 	d.Model, d.OsVersion = "MacBookAir9,1", "15.7"
 	if _, err := a.SetDeviceSettings(d); err == nil {
 		t.Fatal("expected storage failure")

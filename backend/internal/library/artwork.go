@@ -87,6 +87,17 @@ func (i *Icons) FromIpa(ctx context.Context, owner string, appId int64, path str
 	}
 }
 
+// FromBytes stores an icon from raw image bytes if the app does not already have a valid cached icon.
+func (i *Icons) FromBytes(ctx context.Context, owner string, appId int64, raw []byte, source string) {
+	if len(raw) == 0 {
+		return
+	}
+	if icon, err := i.db.AssetIcon(ctx, owner, appId); err == nil && i.present(icon) {
+		return
+	}
+	i.save(ctx, owner, appId, raw, source)
+}
+
 func (i *Icons) save(ctx context.Context, owner string, appId int64, raw []byte, source string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()

@@ -20,7 +20,7 @@ defineEmits<{ change: [key: string] }>()
       :class="{ chosen: sort === column.key }"
       @click="$emit('change', column.key)"
     >
-      {{ column.label }}
+      <span>{{ column.label }}</span>
       <span v-if="sort === column.key" class="sort-direction">
         {{ direction === 'asc' ? t.ascending : t.descending }}
       </span>

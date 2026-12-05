@@ -25,6 +25,11 @@ type CatalogView struct {
 	Delisted  bool      `json:"delisted"`
 }
 
+type StoreView struct {
+	Sort      string    `json:"sort"`
+	Direction Direction `json:"direction"`
+}
+
 type LibraryView struct {
 	Sort      string    `json:"sort"`
 	Direction Direction `json:"direction"`
@@ -38,6 +43,7 @@ type ShareView struct {
 
 type Tables struct {
 	Catalog Saved[CatalogView] `json:"catalog"`
+	Store   Saved[StoreView]   `json:"store"`
 	Library Saved[LibraryView] `json:"library"`
 	Shares  Saved[ShareView]   `json:"shares"`
 }
@@ -48,6 +54,7 @@ type Mode struct {
 	SharedLibrary bool `json:"sharedLibrary"`
 	Service       bool `json:"service"`
 	Admin         bool `json:"admin"`
+	StoreAdmin    bool `json:"storeAdmin"`
 	Debug         bool `json:"debug"`
 	Ish           bool `json:"ish"`
 }

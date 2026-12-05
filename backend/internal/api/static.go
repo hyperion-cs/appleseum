@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"path/filepath"
+	stdpath "path"
 	"strconv"
 	"strings"
 
@@ -28,8 +28,15 @@ func (a *Server) static() http.Handler {
 		if path == "" {
 			path = "index.html"
 		}
-		if !fs.ValidPath(path) {
-			http.NotFound(w, r)
+		missing := !fs.ValidPath(path)
+		if !missing {
+			info, err := fs.Stat(a.cfg.Web, path)
+			missing = err != nil || info.IsDir()
+		}
+		if missing {
+			if !a.redirectUnknownPage(w, r, path) {
+				http.NotFound(w, r)
+			}
 			return
 		}
 		header := w.Header()
@@ -41,7 +48,7 @@ func (a *Server) static() http.Handler {
 		header.Set("Vary", "Accept-Encoding")
 		// Route pages are files without an extension.
 		contentType := "text/html; charset=utf-8"
-		if extension := filepath.Ext(path); extension != "" {
+		if extension := stdpath.Ext(path); extension != "" {
 			contentType = mime.TypeByExtension(extension)
 		}
 		if contentType != "" {
@@ -94,4 +101,25 @@ func encodingQuality(header, name string) float64 {
 		wildcard = quality
 	}
 	return wildcard
+}
+
+func (a *Server) redirectUnknownPage(w http.ResponseWriter, r *http.Request, path string) bool {
+	trimmed := strings.TrimSuffix(path, "/")
+	if trimmed == "" || !fs.ValidPath(trimmed) {
+		return false
+	}
+	if trimmed == "assets" || strings.HasPrefix(trimmed, "assets/") || stdpath.Ext(trimmed) != "" {
+		return false
+	}
+	for _, part := range strings.Split(trimmed, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	if info, err := fs.Stat(a.cfg.Web, "index.html"); err != nil || info.IsDir() {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.Redirect(w, r, "/", http.StatusFound)
+	return true
 }

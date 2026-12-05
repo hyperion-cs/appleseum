@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"appleseum/backend/internal/rawlog"
 )
 
 func TestDefaultDataDirectory(t *testing.T) {
@@ -31,7 +33,7 @@ func TestDefaultDataDirectory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := map[string]string{"HOME": tc.home, "LOCALAPPDATA": tc.local, "XDG_DATA_HOME": tc.xdg}
-			got, err := defaultDataDirectory(tc.platform, func(name string) string { return env[name] })
+			got, err := defDataDirectory(tc.platform, func(name string) string { return env[name] })
 			if tc.want == "" {
 				if err == nil || !strings.Contains(err.Error(), "--data") {
 					t.Fatalf("expected an actionable error, got %q, %v", got, err)
@@ -124,5 +126,168 @@ func TestDataDirectoryPermissionDenied(t *testing.T) {
 	dir := filepath.Join(root, "data")
 	if _, err := dataDirectory(dir); !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("permission error with the selected path: %v", err)
+	}
+}
+
+func TestRawDebugLogPath(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "cwd")
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+
+	dir, err := dataDirectory(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := rawDebugLogPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "logs", "debug.log")
+	if got != want {
+		t.Fatalf("rawDebugLogPath = %q, want %q", got, want)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "logs")); err != nil || !info.IsDir() {
+		t.Fatalf("logs directory missing: %v", err)
+	}
+
+	stop, err := rawlog.Start(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := stop(); err != nil {
+			t.Errorf("stop rawlog: %v", err)
+		}
+	})
+	rawlog.Log("data directory=%q", dir)
+	if _, err := os.Stat(got); err != nil {
+		t.Fatalf("expected raw debug log at %q: %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "debug.log")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no debug.log in working directory, stat err=%v", err)
+	}
+
+	blockedDir := filepath.Join(root, "blocked")
+	if err := os.MkdirAll(blockedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blockedLogs := filepath.Join(blockedDir, "logs")
+	if err := os.WriteFile(blockedLogs, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDebugLogPath(blockedDir); err == nil || !strings.Contains(err.Error(), blockedLogs) {
+		t.Fatalf("expected error containing %q, got %v", blockedLogs, err)
+	}
+}
+
+func TestRedactHomeDir(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		path     string
+		home     string
+		platform string
+		want     string
+	}{
+		{
+			name:     "macOS default data directory",
+			path:     "/Users/alice/Library/Application Support/Appleseum",
+			home:     "/Users/alice",
+			platform: "darwin",
+			want:     "~/Library/Application Support/Appleseum",
+		},
+		{
+			name:     "Linux default data directory",
+			path:     "/home/alice/.local/share/appleseum",
+			home:     "/home/alice",
+			platform: "linux",
+			want:     "~/.local/share/appleseum",
+		},
+		{
+			name:     "Android Termux with trailing slash on home",
+			path:     "/data/data/com.termux/files/home/.local/share/appleseum",
+			home:     "/data/data/com.termux/files/home/",
+			platform: "android",
+			want:     "~/.local/share/appleseum",
+		},
+		{
+			name:     "exact home directory",
+			path:     "/home/alice",
+			home:     "/home/alice",
+			platform: "linux",
+			want:     "~",
+		},
+		{
+			name:     "unix sibling prefix boundary",
+			path:     "/home/alice2/.local/share/appleseum",
+			home:     "/home/alice",
+			platform: "linux",
+			want:     "/home/alice2/.local/share/appleseum",
+		},
+		{
+			name:     "unix outside home",
+			path:     "/data",
+			home:     "/home/alice",
+			platform: "linux",
+			want:     "/data",
+		},
+		{
+			name:     "unix root home stays intact",
+			path:     "/data",
+			home:     "/",
+			platform: "linux",
+			want:     "/data",
+		},
+		{
+			name:     "Windows default data directory",
+			path:     `C:\Users\Alice\AppData\Local\Appleseum\data`,
+			home:     `C:\Users\Alice`,
+			platform: "windows",
+			want:     `~\AppData\Local\Appleseum\data`,
+		},
+		{
+			name:     "Windows case-insensitive and trailing slash",
+			path:     `c:\users\alice\Desktop\data`,
+			home:     `C:\Users\Alice\`,
+			platform: "windows",
+			want:     `~\Desktop\data`,
+		},
+		{
+			name:     "Windows exact home case-insensitive",
+			path:     `C:\Users\Alice`,
+			home:     `c:\users\alice`,
+			platform: "windows",
+			want:     "~",
+		},
+		{
+			name:     "Windows sibling prefix boundary",
+			path:     `C:\Users\Alice2\data`,
+			home:     `C:\Users\Alice`,
+			platform: "windows",
+			want:     `C:\Users\Alice2\data`,
+		},
+		{
+			name:     "Windows drive root safety",
+			path:     `C:\Appleseum\data`,
+			home:     `C:\`,
+			platform: "windows",
+			want:     `C:\Appleseum\data`,
+		},
+		{
+			name:     "Windows outside home",
+			path:     `D:\appleseum`,
+			home:     `C:\Users\Alice`,
+			platform: "windows",
+			want:     `D:\appleseum`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := redactHomeDir(tc.path, tc.home, tc.platform); got != tc.want {
+				t.Fatalf("redactHomeDir(%q, %q, %q) = %q, want %q", tc.path, tc.home, tc.platform, got, tc.want)
+			}
+		})
 	}
 }

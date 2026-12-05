@@ -1,5 +1,5 @@
-export const defaultPageSize = 10
-export const defaultVersionPageSize = 5
+export const defPageSize = 10
+export const defVersionPageSize = 3
 
 export type PageDirection = 'previous' | 'next'
 type CursorItem = { cursor?: string }

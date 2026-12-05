@@ -26,11 +26,15 @@ test('purchase-history rejection is scoped to history in both languages', () => 
     const { code, message } = useErrorMessage()
     code.value = 'purchase_history_authentication_required'
     language.value = 'en'
-    assert.match(message.value, /purchase history/)
-    assert.match(message.value, /session and cached catalog have been kept/)
+    assert.equal(
+      message.value,
+      'Apple denied access to purchase history. Sign out and back in to refresh the list.',
+    )
     language.value = 'ru'
-    assert.match(message.value, /историю покупок/)
-    assert.match(message.value, /Сессия и сохранённый каталог оставлены/)
+    assert.equal(
+      message.value,
+      'Apple не разрешила прочитать историю покупок. Для обновления списка выйдите и войдите снова.',
+    )
   } finally {
     language.value = previous
   }
@@ -61,7 +65,7 @@ test('password rejection asks for a corrected password in both languages', () =>
 })
 
 test('cell formatting follows locale changes and malformed dates cannot break rendering', async () => {
-  const { bytes, date, purchaseDate, percent } = await import('../src/i18n/format.ts')
+  const { bytes, clock, date, purchaseDate, percent } = await import('../src/i18n/format.ts')
   const previous = language.value
   try {
     for (const lang of ['en', 'ru'] as const) {
@@ -86,6 +90,19 @@ test('cell formatting follows locale changes and malformed dates cannot break re
       assert.equal(date('invalid date'), '—')
       assert.equal(purchaseDate(''), '—')
       assert.equal(purchaseDate('unrecognized date'), 'unrecognized date')
+      if (lang === 'en') {
+        assert.equal(date('2026-12-03T15:42:07'), '2026-12-03 15:42')
+        assert.equal(date('2026-01-05T00:05:09'), '2026-01-05 00:05')
+        assert.equal(purchaseDate('2026-12-03'), '2026-12-03')
+        assert.equal(clock('2026-12-03T15:42:07'), '15:42:07')
+        assert.equal(clock('2026-01-05T00:05:09'), '00:05:09')
+      } else {
+        assert.equal(purchaseDate('2026-12-03'), '03.12.2026')
+        const formatted = date('2026-12-03T15:42:07')
+        assert.match(formatted, /03\.12\.2026.*15:42/)
+        assert.doesNotMatch(formatted, /\b(?:AM|PM)\b/i)
+        assert.equal(clock('2026-12-03T15:42:07'), '15:42:07')
+      }
       assert.equal(
         percent(12.5),
         new Intl.NumberFormat(locale, {

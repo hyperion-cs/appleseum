@@ -37,6 +37,13 @@ func (a *Server) saveCatalogView(r *http.Request, v visit, view wire.CatalogView
 	return a.db.SaveCatalogView(r.Context(), v.space.Id, view)
 }
 
+func (a *Server) saveStoreView(r *http.Request, v visit, view wire.StoreView) (wire.Saved[wire.StoreView], error) {
+	if err := sortable(v, wire.StoreTable, view.Sort); err != nil {
+		return wire.Saved[wire.StoreView]{}, err
+	}
+	return a.db.SaveStoreView(r.Context(), v.space.Id, view)
+}
+
 func (a *Server) saveLibraryView(r *http.Request, v visit, view wire.LibraryView) (wire.Saved[wire.LibraryView], error) {
 	if err := sortable(v, wire.LibraryTable, view.Sort); err != nil {
 		return wire.Saved[wire.LibraryView]{}, err
@@ -83,15 +90,7 @@ func (a *Server) logout(w http.ResponseWriter, r *http.Request, v visit) error {
 }
 
 func (a *Server) profile(r *http.Request, v visit) (wire.ProfileSummary, error) {
-	return v.space.Profile(r.Context(), false)
-}
-
-func (a *Server) refreshProfile(r *http.Request, v visit) (wire.ProfileSummary, error) {
-	return v.space.Profile(r.Context(), true)
-}
-
-func (a *Server) clearProfile(r *http.Request, v visit) (none, error) {
-	return none{}, v.space.ClearProfile(r.Context())
+	return v.space.Profile(r.Context())
 }
 
 func (a *Server) device(r *http.Request, v visit) (wire.DeviceProfile, error) {

@@ -50,12 +50,12 @@ test('invalid preferences use the initial ten-row limit', (t) => {
   }
 })
 
-test('version pages default to five and retain manual limits after migrating the old default', (t) => {
+test('version pages default to three and retain manual limits after migrating the old default', (t) => {
   const { values } = browser(t)
-  assert.equal(readPageSize('versions'), 5)
+  assert.equal(readPageSize('versions'), 3)
   assert.equal(readPageSize('catalog'), 10)
   values.set('appleseum.pageSize.versions', '10')
-  assert.equal(readPageSize('versions'), 5)
+  assert.equal(readPageSize('versions'), 3)
   values.set('appleseum.pageSize.versions', '25')
   assert.equal(readPageSize('versions'), 25)
   writePageSize('versions', 10)
@@ -80,7 +80,7 @@ for (const mobile of [false, true]) {
     browser(t, mobile)
     for (const resource of ['catalog', 'library', 'debug', 'shares'] as const)
       assert.equal(readPageSize(resource), 10)
-    assert.equal(readPageSize('versions'), 5)
+    assert.equal(readPageSize('versions'), 3)
     writePageSize('shares', 8)
     assert.equal(readPageSize('shares'), 8)
   })
