@@ -174,7 +174,7 @@ func (a *Server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	}
 	defer space.Finish()
 	if rt.key != noKey {
-		release, err := a.unlock(space, r)
+		release, err := a.unlock(space, r, rt.key == keyRequired)
 		if err != nil {
 			a.fail(w, err)
 			return
@@ -211,7 +211,7 @@ func (a *Server) admit(w http.ResponseWriter, r *http.Request) (*session.Workspa
 }
 
 // unlock leases the saved Apple session to the request, with the browser's key in public mode.
-func (a *Server) unlock(space *session.Workspace, r *http.Request) (func(), error) {
+func (a *Server) unlock(space *session.Workspace, r *http.Request, required bool) (func(), error) {
 	var key []byte
 	if value := r.Header.Get(sessionKeyHeader); a.cfg.Public && value != "" {
 		var err error
@@ -219,6 +219,8 @@ func (a *Server) unlock(space *session.Workspace, r *http.Request) (func(), erro
 			return nil, fault.InvalidRequest
 		}
 		defer clear(key)
+	} else if required && a.cfg.Public && !space.Actor().Service {
+		return nil, fault.SessionKeyRequired
 	}
 	release, err := space.Acquire(r.Context(), key)
 	if a.cfg.Public && errors.Is(err, account.ErrKey) {
