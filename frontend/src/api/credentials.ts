@@ -5,6 +5,7 @@ import { base64Url, browserStorage } from '../platform/browser.ts'
 const storageKey = 'appleseum.sessionKey'
 const appleActions = new Set([
   '/login',
+  '/accounts/switch',
   '/catalog/refresh',
   '/downloads',
   '/drm-keys/retry',

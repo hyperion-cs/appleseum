@@ -77,6 +77,7 @@ type State struct {
 	Csrf            string      `json:"csrf"`
 	Mode            Mode        `json:"mode"`
 	Account         *Account    `json:"account"`
+	Accounts        []Account   `json:"accounts"`
 	Auth            Auth        `json:"auth"`
 	Catalog         Catalog     `json:"catalog"`
 	StorageError    fault.Code  `json:"storageError"`

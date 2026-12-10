@@ -23,8 +23,8 @@ const (
 	catalogIdle = wire.CatalogIdle
 )
 
-// Workspace is the server side of one browser session: its Apple account,
-// the state of sign-in and catalog refresh, and its download worker.
+// Workspace is the server side of one browser session: its active and saved
+// Apple accounts, the state of sign-in and catalog refresh, and its download worker.
 //
 // mu guards the fields below it and is never held across storage, disk or
 // network. Operations that must not interleave hold a lock instead: apple for
@@ -38,14 +38,14 @@ type Workspace struct {
 	// Admitted requests and background work; release waits for both.
 	wg sync.WaitGroup
 	// One Apple operation at a time: sign-in, refresh, versions, download licensing, device changes.
-	apple        lock
-	oneTimeLock  lock
-	drmWriteMu   sync.Mutex
-	wake         chan struct{}
-	Exports      library.Exports
+	apple       lock
+	oneTimeLock lock
+	drmWriteMu  sync.Mutex
+	wake        chan struct{}
+	Exports     library.Exports
 
-	mu            sync.Mutex
-	service       bool
+	mu      sync.Mutex
+	service bool
 	// identity is the signed-in account; nil when signed out.
 	identity *db.Identity
 	// accountCtx ends when the account leaves: sign-out, another sign-in, expiry or a replaced device.
@@ -59,6 +59,7 @@ type Workspace struct {
 	oneTimeCancel context.CancelFunc
 	device        *db.Device
 	auth          *applekit.Authenticator
+	additional    *additionalLogin
 	// key unlocks the sealed session while a request or background work leases it.
 	key         []byte
 	leases      int
@@ -162,7 +163,8 @@ func (w *Workspace) evictIfIdle(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	idle := !w.service && w.requests == 0 && w.leases == 0 && !w.login.busy && !w.lastRequest.IsZero() &&
-		now.Sub(w.lastRequest) >= workspaceIdleTimeout && !w.auth.VerificationPending() && !w.oneTimePending()
+		now.Sub(w.lastRequest) >= workspaceIdleTimeout && !w.auth.VerificationPending() &&
+		(w.additional == nil || !w.additional.auth.VerificationPending()) && !w.oneTimePending()
 	// Leave the registry in the same step, so no request is admitted in between.
 	if idle && w.r.remove(w) {
 		w.cancel()
@@ -189,6 +191,9 @@ func (w *Workspace) release() {
 		w.transport.CloseIdleConnections()
 	}
 	w.auth.CancelVerification()
+	if w.additional != nil {
+		w.additional.auth.CancelVerification()
+	}
 	w.cancelOneTimeLocked()
 }
 
@@ -269,6 +274,15 @@ func (w *Workspace) verifyKey(ctx context.Context, key []byte) error {
 		secrets.Clear()
 		return err
 	}
+	sealed, err = w.r.db.SavedSealedSession(ctx, w.Id)
+	if err != nil {
+		return err
+	}
+	if len(sealed) > 0 {
+		secrets, err := account.Open(key, w.Id, sealed)
+		secrets.Clear()
+		return err
+	}
 	rows, err := w.r.db.ListDrmKeys(ctx, w.Id)
 	if err != nil || len(rows) == 0 {
 		return err
@@ -325,9 +339,11 @@ func (w *Workspace) State(ctx context.Context) (wire.State, error) {
 	w.mu.Lock()
 	identity := w.identity
 	state := wire.State{
-		Csrf:    w.csrf,
-		Mode:    wire.Mode{Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, StoreAdmin: cfg.StoreAdmin && !cfg.Public, Debug: cfg.Debug, Ish: cfg.Ish},
-		Auth:    wire.Auth{State: w.login.state(), Busy: w.login.busy || identity != nil && w.auth.VerificationPending(), Error: w.login.err},
+		Csrf:     w.csrf,
+		Mode:     wire.Mode{Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, StoreAdmin: cfg.StoreAdmin && !cfg.Public, Debug: cfg.Debug, Ish: cfg.Ish},
+		Accounts: []wire.Account{},
+		Auth: wire.Auth{State: w.login.state(), Busy: w.login.busy || identity != nil && w.auth.VerificationPending() ||
+			w.additional != nil && w.additional.auth.VerificationPending(), Error: w.login.err},
 		Catalog: wire.Catalog{Status: w.catalog.status, Progress: w.catalog.progress, Error: w.catalog.err},
 	}
 	w.mu.Unlock()
@@ -343,9 +359,19 @@ func (w *Workspace) State(ctx context.Context) (wire.State, error) {
 		actor.Owner, actor.Email, actor.SignedIn = identity.Owner, identity.Account.Email, true
 		summary := AccountSummary(*identity)
 		state.Account = &summary
+		state.Accounts = append(state.Accounts, summary)
 		if state.Catalog.Cached, err = w.r.db.HasCatalog(ctx, identity.Owner); err != nil {
 			return state, err
 		}
+	}
+	saved, err := w.r.db.SavedAccountIdentities(ctx, w.Id)
+	if err != nil {
+		return state, err
+	}
+	for _, record := range saved {
+		account := AccountSummary(record)
+		account.Active = false
+		state.Accounts = append(state.Accounts, account)
 	}
 	if actor.Library() {
 		if state.DownloadsActive, err = w.r.db.HasActiveDownloads(ctx, actor.Scope()); err != nil {
@@ -375,6 +401,7 @@ func AccountSummary(identity db.Identity) wire.Account {
 		Id:         identity.Owner,
 		Country:    identity.Account.Country,
 		Storefront: identity.Account.StoreFront,
+		Active:     true,
 		SignedInAt: account.SignedInAt(identity),
 	}
 }

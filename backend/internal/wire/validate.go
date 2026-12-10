@@ -197,6 +197,10 @@ func (r LoginRequest) Validate() error {
 	return validateCredentials(r.Email, r.Password, r.Code)
 }
 
+func (r SwitchAccountRequest) Validate() error {
+	return invalid(Text(r.Owner, maxLoginLength) && r.Owner != "")
+}
+
 func (r VersionPageRequest) Validate() error {
 	return invalid(r.Limit >= 0 && r.Limit <= MaxPageSize && Text(r.Cursor, maxVersionCursorLength) &&
 		(r.Revision == "" || Uuid(r.Revision)) && (r.Move == "" || r.Move == "next" || r.Move == "prev"))

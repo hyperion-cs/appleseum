@@ -1,5 +1,11 @@
 // Account profile.
 export const ru = {
+  profileAccounts: 'Аккаунты Apple',
+  profileAccountsHint:
+    'У каждого аккаунта свой каталог и библиотека. Очередь загрузок возобновится, когда вы вернётесь к аккаунту.',
+  profileAccountActive: 'Текущий',
+  profileSwitchAccount: 'Переключиться',
+  profileAddAccount: 'Добавить аккаунт',
   profileCatalog: 'Приложений в каталоге',
   profileCatalogValue: (total: number, delisted: number) =>
     `${total}, из них ${delisted} скрыты в App Store`,
@@ -24,6 +30,12 @@ export const ru = {
 }
 
 export const en: typeof ru = {
+  profileAccounts: 'Apple accounts',
+  profileAccountsHint:
+    'Each account keeps its own catalog and library. Queued downloads resume when you switch back to that account.',
+  profileAccountActive: 'Current',
+  profileSwitchAccount: 'Switch to',
+  profileAddAccount: 'Add account',
   profileCatalog: 'Apps in the catalog',
   profileCatalogValue: (total: number, delisted: number) =>
     `${total}, of which ${delisted} are delisted`,

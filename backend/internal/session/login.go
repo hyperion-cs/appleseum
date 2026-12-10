@@ -32,6 +32,9 @@ func (w *Workspace) Login(ctx context.Context, input wire.LoginRequest) (*wire.A
 		return nil, w.loginService(ctx, input.Password)
 	}
 	w.mu.Lock()
+	if w.identity == nil {
+		input.AddAccount = false
+	}
 	switch {
 	case w.service:
 		w.mu.Unlock()
@@ -39,7 +42,7 @@ func (w *Workspace) Login(ctx context.Context, input wire.LoginRequest) (*wire.A
 	case len(w.key) != account.KeySize:
 		w.mu.Unlock()
 		return nil, fault.SessionKeyRequired
-	case w.identity != nil && !w.login.required || w.login.busy:
+	case w.identity != nil && !w.login.required && !input.AddAccount || w.login.busy:
 		w.mu.Unlock()
 		return nil, fault.Busy
 	}
@@ -53,7 +56,7 @@ func (w *Workspace) Login(ctx context.Context, input wire.LoginRequest) (*wire.A
 
 	// A saved account that only needs its verification code signs in with the remembered password.
 	w.mu.Lock()
-	verification := w.login.verification && input.Password == "" && input.Code != "" && w.identity != nil
+	verification := !input.AddAccount && w.login.verification && input.Password == "" && input.Code != "" && w.identity != nil
 	if verification {
 		input.Email = w.identity.Account.Email
 	}
@@ -130,6 +133,9 @@ func (w *Workspace) loginService(ctx context.Context, password string) error {
 // authenticate signs in on the device that belongs to the login and installs
 // the session. owner is set for an automatic renewal, which must return the same account.
 func (w *Workspace) authenticate(ctx context.Context, input wire.LoginRequest, owner string) error {
+	if input.AddAccount {
+		return w.authenticateAdditional(ctx, input)
+	}
 	if input.Code == "" {
 		if err := w.selectDevice(ctx, input.Email); err != nil {
 			return err
@@ -261,6 +267,7 @@ func (w *Workspace) Logout(ctx context.Context) (ended bool, err error) {
 		w.mu.Unlock()
 		return false, fault.Busy
 	}
+	w.cancelAdditionalLoginLocked()
 	w.accountCancel()
 	w.mu.Unlock()
 	// Running Apple operations stop with the account; wait for them to leave.

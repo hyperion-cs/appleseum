@@ -8,15 +8,21 @@ type Account struct {
 	Id         string `json:"id"`
 	Country    string `json:"country"`
 	Storefront string `json:"storefront"`
+	Active     bool   `json:"active"`
 	// SignedInAt is when Apple last accepted the password, or "" when unknown.
 	SignedInAt string `json:"signedInAt"`
 }
 
 type LoginRequest struct {
-	Remember bool   `json:"remember"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Code     string `json:"code"`
+	Remember   bool   `json:"remember"`
+	Email      string `json:"email"`
+	Password   string `json:"password"`
+	Code       string `json:"code"`
+	AddAccount bool   `json:"addAccount"`
+}
+
+type SwitchAccountRequest struct {
+	Owner string `json:"owner"`
 }
 
 // DeviceSettings: the interface picks one locale; Apple receives its language, locale and region.

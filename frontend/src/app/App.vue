@@ -40,6 +40,10 @@ const {
 } = useUpdateCheck(
   () => session.current !== null && (!session.current.mode.public || session.current.mode.service),
 )
+const addingAccount = ref(false)
+const addingAccountScreen = computed(
+  () => addingAccount.value || (route.name === 'login' && session.authenticated),
+)
 const systemNotice = computed(() => !!session.error || session.connectionError)
 const libraryAvailable = computed(
   () => session.current !== null && (!session.current.mode.public || session.authenticated),
@@ -54,7 +58,12 @@ const hasSections = computed(
 const sections = computed(() => {
   const personal = session.authenticated && !session.current?.mode.service
   return [
-    { name: 'login', icon: 'lock', label: t.value.signIn, shown: !session.authenticated },
+    {
+      name: 'login',
+      icon: 'lock',
+      label: addingAccountScreen.value ? t.value.profileAddAccount : t.value.signIn,
+      shown: !session.authenticated || addingAccountScreen.value,
+    },
     { name: 'catalog', icon: 'app', label: t.value.available, shown: libraryAvailable.value },
     { name: 'library', icon: 'download', label: t.value.downloads, shown: libraryAvailable.value },
     {
@@ -119,7 +128,41 @@ const confirmingLogout = ref(false)
 
 function requestLogout() {
   session.actionError = ''
-  confirmingLogout.value = !session.busy && session.signedIn
+  confirmingLogout.value = !session.busy && (session.signedIn || session.hasSavedAccounts)
+}
+
+function addAccount() {
+  if (!session.authenticated || session.busy) return
+  session.form.email = ''
+  session.form.password = ''
+  session.form.code = ''
+  session.twoFactor = false
+  session.actionError = ''
+  addingAccount.value = true
+  void router.push({ name: 'login' })
+}
+
+function finishAddingAccount() {
+  addingAccount.value = false
+  void router.push({ name: 'profile' })
+}
+
+async function cancelAddingAccount() {
+  if (!(await session.cancelAccountAddition())) return
+  addingAccount.value = false
+  session.actionError = ''
+  void router.push({ name: 'profile' })
+}
+
+async function switchAccount(owner: string) {
+  if (await session.switchAccount(owner)) {
+    addingAccount.value = false
+  }
+}
+
+function finishSwitchingAccount() {
+  addingAccount.value = false
+  void router.push({ name: 'catalog' })
 }
 
 async function logout() {
@@ -200,7 +243,7 @@ onScopeDispose(
           <Icon :name="theme === 'dark' ? 'sun' : 'moon'" />
         </button>
         <button
-          v-if="session.signedIn"
+          v-if="session.signedIn || session.hasSavedAccounts"
           class="icon-button danger"
           :aria-label="t.logout"
           :title="t.logout"
@@ -246,11 +289,23 @@ onScopeDispose(
       />
       <StoreAdminView v-else-if="session.current.mode.storeAdmin && route.name === 'storeAdmin'" />
       <LoginView
+        v-else-if="route.name === 'login' && (!session.authenticated || addingAccountScreen)"
+        :session="session"
+        :state="session.current"
+        :adding-account="addingAccountScreen"
+        @cancel-add-account="cancelAddingAccount"
+        @complete-add-account="finishAddingAccount"
+        @account-switched="finishSwitchingAccount"
+      />
+      <LoginView
         v-else-if="
           !session.authenticated &&
           !(libraryAvailable && (route.name === 'library' || route.name === 'catalog'))
         "
         :session="session"
+        :state="session.current"
+        :adding-account="false"
+        @account-switched="finishSwitchingAccount"
       />
       <!-- Lists keep their search, page and transfers while another tab is open. -->
       <KeepAlive
@@ -263,6 +318,8 @@ onScopeDispose(
           :state="session.current"
           :logging-out="session.busy"
           @logout="requestLogout"
+          @add-account="addAccount"
+          @switch-account="switchAccount"
         />
         <LibraryView
           v-else-if="workspace === 'library'"

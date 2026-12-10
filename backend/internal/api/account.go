@@ -96,6 +96,18 @@ func (a *Server) logout(w http.ResponseWriter, r *http.Request, v visit) error {
 	return err
 }
 
+func (a *Server) switchAccount(r *http.Request, v visit, input wire.SwitchAccountRequest) (wire.Account, error) {
+	return v.space.SwitchAccount(r.Context(), input.Owner)
+}
+
+func (a *Server) cancelAccountAddition(w http.ResponseWriter, _ *http.Request, v visit) error {
+	if err := v.space.CancelAccountAddition(); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (a *Server) profile(r *http.Request, v visit) (wire.ProfileSummary, error) {
 	return v.space.Profile(r.Context())
 }

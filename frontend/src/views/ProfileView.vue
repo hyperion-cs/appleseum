@@ -15,7 +15,11 @@ const drmPollIntervalMs = 1_500
 const maxQuietPollErrors = 3
 
 const props = defineProps<{ state: State; loggingOut: boolean }>()
-const emit = defineEmits<{ logout: [] }>()
+const emit = defineEmits<{
+  logout: []
+  addAccount: []
+  switchAccount: [owner: string]
+}>()
 const latest = useLatest()
 const profile = ref<ProfileSummary | null>(null)
 const loading = ref(false)
@@ -133,6 +137,28 @@ onMounted(() => load())
   <section class="profile-section" :aria-label="t.profile">
     <div class="panel">
       <p v-if="loading && !profile" class="muted" role="status">{{ t.profileLoading }}</p>
+      <section v-if="state.accounts.length" class="profile-accounts">
+        <h3>{{ t.profileAccounts }}</h3>
+        <p class="muted">{{ t.profileAccountsHint }}</p>
+        <ul>
+          <li v-for="account in state.accounts" :key="account.id">
+            <span class="profile-account-label">
+              {{ account.email || account.name || account.id }}
+            </span>
+            <span v-if="account.active" class="profile-account-active">
+              {{ t.profileAccountActive }}
+            </span>
+            <button
+              v-else
+              type="button"
+              :disabled="loggingOut || busy || loading"
+              @click="emit('switchAccount', account.id)"
+            >
+              {{ t.profileSwitchAccount }}
+            </button>
+          </li>
+        </ul>
+      </section>
       <dl class="profile-details">
         <div v-for="field in fields" :key="field.label" class="profile-field">
           <dt>{{ field.label }}</dt>
@@ -182,6 +208,13 @@ onMounted(() => load())
         </div>
       </dl>
       <div class="profile-actions">
+        <button
+          class="primary"
+          :disabled="loggingOut || busy || loading"
+          @click="emit('addAccount')"
+        >
+          {{ t.profileAddAccount }}
+        </button>
         <button class="danger" :disabled="loggingOut || busy" @click="emit('logout')">
           <Icon name="logout" :size="18" />
           {{ t.logout }}
@@ -196,6 +229,41 @@ onMounted(() => load())
 <style>
 .profile-section .panel {
   padding: var(--s4);
+}
+.profile-accounts {
+  margin-bottom: var(--s4);
+}
+.profile-accounts h3 {
+  font-size: var(--md);
+  margin: 0 0 var(--s1);
+}
+.profile-accounts > p {
+  font-size: var(--sm);
+  margin: 0 0 var(--s2);
+}
+.profile-accounts ul {
+  display: grid;
+  gap: var(--s2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.profile-accounts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  justify-content: space-between;
+  border: 1px solid var(--subtle-line);
+  border-radius: var(--r2);
+  padding: var(--s2) var(--s3);
+}
+.profile-account-label {
+  overflow-wrap: anywhere;
+}
+.profile-account-active {
+  color: var(--success);
+  font-size: var(--sm);
 }
 .profile-drm-row {
   display: flex;

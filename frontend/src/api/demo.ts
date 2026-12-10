@@ -7,6 +7,7 @@ import deviceModels from '../../../applekit/assets/device-models.json' with { ty
 import macOsVersions from '../../../applekit/assets/macos-versions.json' with { type: 'json' }
 import type { UploadProgress } from './upload.ts'
 import type {
+  Account,
   Share,
   SharePreflight,
   ShareRequest,
@@ -135,8 +136,10 @@ export function createDemo(now: () => number = Date.now) {
       id: '9461832075',
       country: 'US',
       storefront: '143441',
+      active: true,
       signedInAt: '2026-11-09T18:42:16Z',
     },
+    accounts: [],
     auth: { state: 'ready', busy: false, error: '' },
     catalog: { status: 'ready', progress: 100, error: '', cached: true },
     storageError: '',
@@ -150,6 +153,7 @@ export function createDemo(now: () => number = Date.now) {
     },
     preferences: { language: 'en', theme: 'dark', revision: 1 },
   }
+  state.accounts = state.account ? [state.account] : []
   const profile: ProfileSummary = {
     catalogApps: catalog.length,
     delistedApps: catalog.filter((app) => app.delisted).length,
@@ -491,6 +495,7 @@ export function createDemo(now: () => number = Date.now) {
     device.guid = device.id.replaceAll('-', '').slice(0, 12).toUpperCase()
     device.machineName = demoMachineName(device.id, device.settings.model)
     state.account = null
+    state.accounts = []
   }
 
   function applyDevice(value: DeviceSettings) {
@@ -1240,15 +1245,57 @@ export function createDemo(now: () => number = Date.now) {
       }
       case 'POST /logout': {
         state.account = null
+        state.accounts = []
         return empty()
       }
+      case 'POST /accounts/cancel-add': {
+        return empty()
+      }
+      case 'POST /accounts/switch': {
+        const value = body as { owner?: string }
+        const selected = state.accounts.find((item) => item.id === value?.owner)
+        if (!selected) return failure('not_found', 404)
+        state.accounts = state.accounts.map((item) => ({
+          ...item,
+          active: item.id === selected.id,
+        }))
+        state.account = state.accounts.find((item) => item.id === selected.id) ?? null
+        return json(state.account)
+      }
       case 'POST /login': {
-        const value = body as { email?: string; password?: string; remember?: boolean }
+        const value = body as {
+          email?: string
+          password?: string
+          remember?: boolean
+          addAccount?: boolean
+        }
         if (!value?.email || !value.password) return failure('invalid_credentials', 400)
-        state.account = account
-        account!.signedInAt = timestamp()
+        if (
+          value.addAccount &&
+          state.account &&
+          !state.accounts.some((item) => item.id === state.account!.id)
+        )
+          state.accounts.push({ ...state.account, active: false })
+        const sameAccount = state.accounts.find((item) => item.email === value.email)
+        const signedIn: Account = sameAccount
+          ? { ...sameAccount, active: true, signedInAt: timestamp() }
+          : {
+              ...account!,
+              email: value.email,
+              name: value.email,
+              id: String(Number(account!.id) + state.accounts.length),
+              active: true,
+              signedInAt: timestamp(),
+            }
+        state.account = signedIn
+        state.accounts = [
+          signedIn,
+          ...state.accounts
+            .filter((item) => item.id !== signedIn.id)
+            .map((item) => ({ ...item, active: false })),
+        ]
         profile.passwordSaved = Boolean(value.remember)
-        return json(account)
+        return json(signedIn)
       }
       case 'PUT /admin/device': {
         const value = body as DeviceSettings

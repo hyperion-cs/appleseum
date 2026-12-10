@@ -70,6 +70,8 @@ func (a *Server) table() []route {
 		{"PUT /api/table-settings/shares", Action, anyone, noKey, in(http.StatusOK, a.saveShareView)},
 		{"POST /api/login", LoginPeer, anyone, keyOffered, raw(a.login, wire.LoginRequest{}, wire.Account{}, wire.ServiceLogin{})},
 		{"POST /api/logout", Action, anyone, noKey, raw(a.logout, nil)},
+		{"POST /api/accounts/cancel-add", Action, anyone, noKey, raw(a.cancelAccountAddition, nil)},
+		{"POST /api/accounts/switch", Action, anyone, keyRequired, in(http.StatusOK, a.switchAccount)},
 
 		{"GET /api/profile", Read, owner, noKey, out(http.StatusOK, a.profile)},
 

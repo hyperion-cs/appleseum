@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	schemaVersion = 4
+	schemaVersion = 5
 	// The driver runs these on every connection it opens. database/sql replaces
 	// a connection after some failures, such as a canceled query, and a PRAGMA
 	// run once at startup would not reach the new one: SQLite would then stop
@@ -126,6 +126,11 @@ func (d *Db) migrate(ctx context.Context, version int) error {
 					}
 				}
 				if _, err := tx.ExecContext(ctx, "PRAGMA user_version=2"); err != nil {
+					return err
+				}
+			}
+			if next == 3 {
+				if _, err := tx.ExecContext(ctx, "PRAGMA user_version=3"); err != nil {
 					return err
 				}
 			}

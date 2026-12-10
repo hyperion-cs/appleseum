@@ -11,6 +11,7 @@ import (
 
 	"github.com/hyperion-cs/appleseum/applekit"
 
+	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -53,14 +54,18 @@ func timeText(value time.Time) string {
 
 // ReadSession returns the saved Apple session, or not_found when nobody is signed in.
 func (d *Db) ReadSession(ctx context.Context, sessionId string) (SessionRecord, error) {
-	var record SessionRecord
-	var bag []byte
-	var authenticated, lastSuccess string
-	err := d.conn.QueryRowContext(ctx, `SELECT d.account_id,a.name,
+	return scanSessionRecord(d.conn.QueryRowContext(ctx, `SELECT d.account_id,a.name,
  COALESCE((SELECT login FROM account_logins WHERE account_id=a.id ORDER BY login LIMIT 1),''),
  s.storefront,s.pod,s.authenticated_at,s.last_success_at,s.bag,s.secrets
  FROM sessions s JOIN devices d ON d.id=s.device_id JOIN accounts a ON a.id=d.account_id
- WHERE s.id=? AND s.secrets IS NOT NULL`, sessionId).Scan(&record.Owner, &record.Account.Name, &record.Account.Email,
+	WHERE s.id=? AND s.secrets IS NOT NULL`, sessionId))
+}
+
+func scanSessionRecord(row scanner) (SessionRecord, error) {
+	var record SessionRecord
+	var bag []byte
+	var authenticated, lastSuccess string
+	err := row.Scan(&record.Owner, &record.Account.Name, &record.Account.Email,
 		&record.Parameters.Storefront, &record.Parameters.Pod, &authenticated, &lastSuccess, &bag, &record.Sealed)
 	if err != nil {
 		return record, found(err)
@@ -72,6 +77,27 @@ func (d *Db) ReadSession(ctx context.Context, sessionId string) (SessionRecord, 
 		err = decodeBag(bag, &record.Parameters.Bag)
 	}
 	return record, err
+}
+
+// SavedAccountIdentities returns the inactive Apple accounts remembered by a workspace.
+func (d *Db) SavedAccountIdentities(ctx context.Context, sessionId string) ([]Identity, error) {
+	return collect(ctx, d.conn, func(row scanner) (Identity, error) {
+		var identity Identity
+		var authenticated, lastSuccess string
+		err := row.Scan(&identity.Owner, &identity.Account.Name, &identity.Account.Email,
+			&identity.Parameters.Storefront, &authenticated, &lastSuccess)
+		if err != nil {
+			return identity, err
+		}
+		identity.Account.StoreFront = identity.Parameters.Storefront
+		identity.Account.Country = applekit.CountryFromStorefront(identity.Parameters.Storefront)
+		identity.Parameters.AuthenticatedAt, identity.Parameters.LastSuccessAt = parseTime(authenticated), parseTime(lastSuccess)
+		return identity, nil
+	}, `SELECT ss.account_id,a.name,
+ COALESCE((SELECT login FROM account_logins WHERE account_id=a.id ORDER BY login LIMIT 1),''),
+ ss.storefront,ss.authenticated_at,ss.last_success_at
+ FROM saved_account_sessions ss JOIN accounts a ON a.id=ss.account_id
+ WHERE ss.session_id=? ORDER BY lower(a.name),ss.account_id`, sessionId)
 }
 
 func encodeBag(bag applekit.ServiceBag) ([]byte, error) {
@@ -122,6 +148,17 @@ func (d *Db) SealedSession(ctx context.Context, id string) ([]byte, error) {
 	return sealed, err
 }
 
+// SavedSealedSession returns one inactive Apple session's encrypted secrets.
+// All account sessions in a workspace share the same encryption key.
+func (d *Db) SavedSealedSession(ctx context.Context, id string) ([]byte, error) {
+	sealed, err := value[[]byte](d.conn.QueryRowContext(ctx, `SELECT secrets FROM saved_account_sessions
+ WHERE session_id=? ORDER BY account_id LIMIT 1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return sealed, err
+}
+
 // SessionPasswordSaved reports whether the session was saved with a remembered password.
 func (d *Db) SessionPasswordSaved(ctx context.Context, id string) (bool, error) {
 	saved, err := value[bool](d.conn.QueryRowContext(ctx, "SELECT password_saved FROM sessions WHERE id=? AND secrets IS NOT NULL", id))
@@ -157,6 +194,9 @@ func (d *Db) ExpireSession(ctx context.Context, id string) error {
 
 func (d *Db) LoginService(ctx context.Context, id string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM saved_account_sessions WHERE session_id=?", id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0,device_id=NULL WHERE id=? AND scope='public'", id); err != nil {
 			return err
 		}
@@ -172,6 +212,9 @@ func cancelSessionDownloads(ctx context.Context, tx *sql.Tx, where string, args 
 // Logout forgets the session's secrets and cancels its downloads.
 func (d *Db) Logout(ctx context.Context, id string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM saved_account_sessions WHERE session_id=?", id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0 WHERE id=?", id); err != nil {
 			return err
 		}
@@ -182,7 +225,7 @@ func (d *Db) Logout(ctx context.Context, id string) error {
 type Login struct {
 	Owner, Name, DeviceId, SessionId string
 	Logins                           []string
-	// A different account takes over the session, so its queue is not carried over.
+	// CancelDownloads stops in-flight transfers for the account left while keeping queued work.
 	CancelDownloads bool
 	Session         SessionWrite
 }
@@ -190,7 +233,21 @@ type Login struct {
 // InstallLogin binds the account, device and browser session and saves the session secrets.
 func (d *Db) InstallLogin(ctx context.Context, input Login) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
+		var previousOwner string
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(d.account_id,'') FROM sessions s
+ LEFT JOIN devices d ON d.id=s.device_id WHERE s.id=?`, input.SessionId).Scan(&previousOwner)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if previousOwner != "" && previousOwner != input.Owner {
+			if err := saveActiveAccountSession(ctx, tx, input.SessionId); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO accounts(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name", input.Owner, input.Name); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM saved_account_sessions WHERE session_id=? AND account_id=?", input.SessionId, input.Owner); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE devices SET account_id=? WHERE id=?", input.Owner, input.DeviceId); err != nil {
@@ -200,7 +257,7 @@ func (d *Db) InstallLogin(ctx context.Context, input Login) error {
 			return err
 		}
 		if input.CancelDownloads {
-			if err := cancelSessionDownloads(ctx, tx, "?", input.SessionId); err != nil {
+			if err := cancelAccountTransfers(ctx, tx, input.SessionId, previousOwner); err != nil {
 				return err
 			}
 		}
@@ -216,8 +273,106 @@ func (d *Db) InstallLogin(ctx context.Context, input Login) error {
 	})
 }
 
+// SwitchAccount activates an inactive Apple session and retains the current one.
+func (d *Db) SwitchAccount(ctx context.Context, sessionId, owner string) (record SessionRecord, deviceId string, err error) {
+	err = d.tx(ctx, func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)`, sessionId).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return fault.NotFound
+		}
+		var target string
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM saved_account_sessions WHERE session_id=? AND account_id=?`, sessionId, owner).Scan(&target); err != nil {
+			return found(err)
+		}
+		record, err = scanSessionRecord(tx.QueryRowContext(ctx, `SELECT ss.account_id,a.name,
+ COALESCE((SELECT login FROM account_logins WHERE account_id=a.id ORDER BY login LIMIT 1),''),
+ ss.storefront,ss.pod,ss.authenticated_at,ss.last_success_at,ss.bag,ss.secrets
+ FROM saved_account_sessions ss JOIN accounts a ON a.id=ss.account_id
+ WHERE ss.session_id=? AND ss.account_id=?`, sessionId, owner))
+		if err != nil {
+			return err
+		}
+		deviceId, err = value[string](tx.QueryRowContext(ctx, `SELECT device_id FROM saved_account_sessions WHERE session_id=? AND account_id=?`, sessionId, owner))
+		if err != nil {
+			return err
+		}
+		var currentOwner string
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(d.account_id,'') FROM sessions s
+ LEFT JOIN devices d ON d.id=s.device_id WHERE s.id=?`, sessionId).Scan(&currentOwner); err != nil {
+			return err
+		}
+		if currentOwner != "" {
+			if err := saveActiveAccountSession(ctx, tx, sessionId); err != nil {
+				return err
+			}
+			if err := cancelAccountTransfers(ctx, tx, sessionId, currentOwner); err != nil {
+				return err
+			}
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE sessions SET
+ device_id=(SELECT device_id FROM saved_account_sessions WHERE session_id=? AND account_id=?),
+ authenticated_at=(SELECT authenticated_at FROM saved_account_sessions WHERE session_id=? AND account_id=?),
+ last_success_at=(SELECT last_success_at FROM saved_account_sessions WHERE session_id=? AND account_id=?),
+ storefront=(SELECT storefront FROM saved_account_sessions WHERE session_id=? AND account_id=?),
+ pod=(SELECT pod FROM saved_account_sessions WHERE session_id=? AND account_id=?),
+ bag=(SELECT bag FROM saved_account_sessions WHERE session_id=? AND account_id=?),
+ secrets=(SELECT secrets FROM saved_account_sessions WHERE session_id=? AND account_id=?),
+ password_saved=(SELECT password_saved FROM saved_account_sessions WHERE session_id=? AND account_id=?)
+ WHERE id=?`,
+			sessionId, owner, sessionId, owner, sessionId, owner, sessionId, owner,
+			sessionId, owner, sessionId, owner, sessionId, owner, sessionId, owner, sessionId)
+		if err != nil {
+			return err
+		}
+		if n, e := result.RowsAffected(); e != nil || n != 1 {
+			if e != nil {
+				return e
+			}
+			return fault.NotFound
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM saved_account_sessions WHERE session_id=? AND account_id=?`, sessionId, owner); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return SessionRecord{}, "", err
+	}
+	return record, deviceId, nil
+}
+
+func saveActiveAccountSession(ctx context.Context, tx *sql.Tx, sessionId string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO saved_account_sessions
+ (session_id,account_id,device_id,authenticated_at,last_success_at,storefront,pod,bag,secrets,password_saved)
+ SELECT s.id,d.account_id,s.device_id,s.authenticated_at,s.last_success_at,s.storefront,s.pod,s.bag,s.secrets,s.password_saved
+ FROM sessions s JOIN devices d ON d.id=s.device_id
+ WHERE s.id=? AND s.secrets IS NOT NULL AND d.account_id IS NOT NULL
+ ON CONFLICT(session_id,account_id) DO UPDATE SET
+ device_id=excluded.device_id,authenticated_at=excluded.authenticated_at,last_success_at=excluded.last_success_at,
+ storefront=excluded.storefront,pod=excluded.pod,bag=excluded.bag,secrets=excluded.secrets,password_saved=excluded.password_saved`, sessionId)
+	return err
+}
+
+// Switching stops only transfers for the account being left. Queued work remains
+// attached to the workspace and resumes when that account becomes active again.
+func cancelAccountTransfers(ctx context.Context, tx *sql.Tx, sessionId, owner string) error {
+	if owner == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE downloads SET status=?,speed=0,error=''
+ WHERE session_id=? AND status IN (?, ?, ?) AND package_id IN (SELECT id FROM packages WHERE account_id=?)`,
+		wire.Canceled, sessionId, wire.Downloading, wire.Preparing, wire.Canceling, owner)
+	return err
+}
+
 // invalidateDeviceSessions ends every Apple session on a device whose identity changes.
 func invalidateDeviceSessions(ctx context.Context, tx *sql.Tx, deviceId string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM saved_account_sessions WHERE device_id=?", deviceId); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0 WHERE device_id=?", deviceId); err != nil {
 		return err
 	}

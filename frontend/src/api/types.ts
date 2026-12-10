@@ -57,6 +57,7 @@ export interface Account {
   id: string
   country: string
   storefront: string
+  active: boolean
   signedInAt: string
 }
 export interface Auth {
@@ -107,6 +108,7 @@ export interface State {
   csrf: string
   mode: Mode
   account: Account | null
+  accounts: Account[]
   auth: Auth
   catalog: Catalog
   storageError: string
@@ -130,6 +132,10 @@ export interface LoginRequest {
   email: string
   password: string
   code: string
+  addAccount: boolean
+}
+export interface SwitchAccountRequest {
+  owner: string
 }
 export interface ServiceLogin {
   service: boolean

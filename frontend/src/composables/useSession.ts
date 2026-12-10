@@ -27,11 +27,13 @@ export function useSession() {
     password: '',
     code: '',
     remember: true,
+    addAccount: false,
   } satisfies LoginRequest)
   const { code: errorCode, message: error } = useErrorMessage()
   let lastLoginFailure = ''
 
   const signedIn = computed(() => Boolean(current.value?.account || current.value?.mode.service))
+  const hasSavedAccounts = computed(() => Boolean(current.value?.accounts.length))
   const authenticated = computed(() => signedIn.value && current.value?.auth.state === 'ready')
   const savedVerification = computed(() => current.value?.auth.state === 'code')
   const canSubmit = computed(
@@ -86,22 +88,23 @@ export function useSession() {
     applyState(next)
   }
 
-  async function login() {
-    if (busy.value) return
+  async function login(addAccount = false) {
+    if (busy.value) return false
     if (!canSubmit.value) {
       actionError.value = 'invalid_credentials'
-      return
+      return false
     }
     busy.value = true
     polled.cancel()
     errorCode.value = ''
     try {
-      await api.post('/login', form)
+      await api.post('/login', { ...form, addAccount })
       const next = await fetchState()
       if (!next.account && !next.mode.service) throw new ApiError('login_failed')
       applyState(next)
       clearSecrets()
       twoFactor.value = false
+      return true
     } catch (e) {
       const failure = loginFailure(apiErrorCode(e))
       // A failed read is left to the state poll.
@@ -112,13 +115,49 @@ export function useSession() {
       if (failure.errorCode) actionError.value = failure.errorCode
       form.code = ''
       if (!failure.keepPassword) form.password = ''
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function switchAccount(owner: string) {
+    if (busy.value) return false
+    polled.cancel()
+    busy.value = true
+    actionError.value = ''
+    try {
+      await api.post('/accounts/switch', { owner })
+      applyState(await fetchState())
+      clearSecrets()
+      twoFactor.value = false
+      return true
+    } catch (e) {
+      actionError.value = apiErrorCode(e)
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function cancelAccountAddition() {
+    if (busy.value) return false
+    polled.cancel()
+    busy.value = true
+    try {
+      await api.post('/accounts/cancel-add')
+      twoFactor.value = false
+      return true
+    } catch (e) {
+      actionError.value = apiErrorCode(e)
+      return false
     } finally {
       busy.value = false
     }
   }
 
   async function logout() {
-    if (busy.value || (!signedIn.value && !twoFactor.value)) return false
+    if (busy.value || (!signedIn.value && !twoFactor.value && !hasSavedAccounts.value)) return false
     polled.cancel()
     busy.value = true
     try {
@@ -142,10 +181,11 @@ export function useSession() {
   }
 
   // Abandons a pending challenge on the server before offering the password form again.
-  async function restartLogin() {
+  async function restartLogin(addAccount = false) {
     if (busy.value) return
+    if (addAccount && twoFactor.value) await cancelAccountAddition()
     const pending = current.value ? current.value.auth.state !== 'ready' : false
-    if ((pending || twoFactor.value) && !(await logout())) return
+    if (!addAccount && (pending || twoFactor.value) && !(await logout())) return
     resetLogin()
   }
 
@@ -167,12 +207,15 @@ export function useSession() {
     connectionError,
     actionError,
     signedIn,
+    hasSavedAccounts,
     authenticated,
     savedVerification,
     canSubmit,
     refresh,
     acceptState,
     login,
+    switchAccount,
+    cancelAccountAddition,
     logout,
     restartLogin,
     deviceChanged,

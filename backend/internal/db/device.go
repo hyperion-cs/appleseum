@@ -152,6 +152,14 @@ func (s *Device) Id() string { s.mu.Lock(); defer s.mu.Unlock(); return s.id }
 
 func (s *Device) SetId(id string) { s.mu.Lock(); defer s.mu.Unlock(); s.id = id }
 
+// AttachSession binds a device created during an additional-account sign-in
+// after the new Apple session has been installed successfully.
+func (s *Device) AttachSession(sessionId string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessionId = sessionId
+}
+
 // SaveWith makes the next saves also write the session, so a registration
 // and the session it belongs to are stored together; nil stops it. It
 // reports whether a save wrote the session since the last call.
@@ -172,7 +180,14 @@ func (s *Device) ReplacingIdentity(on bool) {
 
 // FindLoginDevice returns the device most recently used to sign in with this login, or "".
 func (d *Db) FindLoginDevice(ctx context.Context, login string) (string, error) {
-	id, err := value[string](d.conn.QueryRowContext(ctx, "SELECT d.id FROM devices d JOIN account_logins l ON l.account_id=d.account_id LEFT JOIN sessions s ON s.device_id=d.id WHERE l.login=? GROUP BY d.id ORDER BY max(s.authenticated_at) DESC,d.id DESC LIMIT 1", login))
+	id, err := value[string](d.conn.QueryRowContext(ctx, `SELECT d.id FROM devices d
+ JOIN account_logins l ON l.account_id=d.account_id
+ LEFT JOIN (
+  SELECT device_id,authenticated_at FROM sessions WHERE secrets IS NOT NULL
+  UNION ALL
+  SELECT device_id,authenticated_at FROM saved_account_sessions
+ ) s ON s.device_id=d.id
+ WHERE l.login=? GROUP BY d.id ORDER BY max(s.authenticated_at) DESC,d.id DESC LIMIT 1`, login))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

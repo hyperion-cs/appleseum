@@ -1,17 +1,29 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import type { Session } from '../composables/useSession.ts'
+import type { State } from '../api/types.ts'
 import { t } from '../i18n/index.ts'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 
-const props = defineProps<{ session: Session }>()
+const props = defineProps<{ session: Session; state: State; addingAccount: boolean }>()
+const emit = defineEmits<{
+  cancelAddAccount: []
+  completeAddAccount: []
+  accountSwitched: []
+}>()
 const passwordVisible = ref(false)
 const showingCodeHelp = ref(false)
 
 function login() {
   if (props.session.canSubmit) passwordVisible.value = false
-  return props.session.login()
+  return props.session.login(props.addingAccount).then((success) => {
+    if (success && props.addingAccount) emit('completeAddAccount')
+  })
+}
+
+async function switchSavedAccount(owner: string) {
+  if (await props.session.switchAccount(owner)) emit('accountSwitched')
 }
 
 function enter(event: KeyboardEvent) {
@@ -42,9 +54,22 @@ watch(
     <section class="panel login-panel">
       <div class="login-heading">
         <span class="section-icon"><Icon name="lock" :size="25" /></span>
-        <h2>{{ t.signInTitle }}</h2>
+        <h2>{{ addingAccount ? t.addAccountTitle : t.signInTitle }}</h2>
       </div>
-      <p>{{ t.signInText }}</p>
+      <p>{{ addingAccount ? t.addAccountText : t.signInText }}</p>
+      <div v-if="!state.account && state.accounts.length" class="saved-account-options">
+        <h3>{{ t.savedAccountsPrompt }}</h3>
+        <button
+          v-for="account in state.accounts"
+          :key="account.id"
+          class="wide"
+          type="button"
+          :disabled="session.busy"
+          @click="switchSavedAccount(account.id)"
+        >
+          {{ account.email || account.name || account.id }}
+        </button>
+      </div>
       <div v-if="session.busy" class="login-progress" role="status" aria-live="polite">
         <span class="spinner"></span>
         <span>{{ t.signingIn }}</span>
@@ -115,11 +140,20 @@ watch(
           <button class="text-button" type="button" @click="showingCodeHelp = true">
             {{ t.codeHelp }}
           </button>
-          <button class="text-button" type="button" @click="session.restartLogin">
+          <button class="text-button" type="button" @click="session.restartLogin(addingAccount)">
             {{ t.retryLogin }}
           </button>
         </div>
       </form>
+      <button
+        v-if="addingAccount"
+        class="text-button login-cancel-add"
+        type="button"
+        :disabled="session.busy"
+        @click="emit('cancelAddAccount')"
+      >
+        {{ t.cancelAddAccount }}
+      </button>
     </section>
   </main>
   <Modal v-if="showingCodeHelp" :title="t.codeHelp" @close="showingCodeHelp = false">
@@ -149,6 +183,19 @@ watch(
   justify-content: center;
   gap: var(--s1) var(--s2);
   margin-top: var(--s1);
+}
+.saved-account-options {
+  display: grid;
+  gap: var(--s2);
+  margin-top: var(--s4);
+}
+.saved-account-options h3 {
+  font-size: var(--sm);
+  margin: 0;
+}
+.login-cancel-add {
+  display: block;
+  margin: var(--s3) auto 0;
 }
 .login-heading {
   display: flex;
