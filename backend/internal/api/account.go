@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/wire"
@@ -73,7 +74,7 @@ func (a *Server) login(w http.ResponseWriter, r *http.Request, v visit) error {
 	if err != nil {
 		return err
 	}
-	if a.cfg.Public && v.actor.SignedIn && !v.actor.Service && input.AddAccount {
+	if a.cfg.Public && input.AddAccount && account.NormalizeLogin(input.Email) != session.ServiceLogin {
 		release, err := a.unlock(v.space, r, true)
 		if err != nil {
 			return err
