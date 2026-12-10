@@ -73,6 +73,13 @@ func (a *Server) login(w http.ResponseWriter, r *http.Request, v visit) error {
 	if err != nil {
 		return err
 	}
+	if a.cfg.Public && v.actor.SignedIn && !v.actor.Service && input.AddAccount {
+		release, err := a.unlock(v.space, r, true)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	signedIn, err := v.space.Login(r.Context(), input)
 	switch {
 	case err != nil:
