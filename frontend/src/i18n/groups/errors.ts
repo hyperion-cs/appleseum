@@ -97,6 +97,10 @@ export const ru = {
       'Эта версия и билд уже есть в индексе. Подтвердите добавление, если нужно добавить вариант.',
     store_invalid_tag: 'Проверьте название тега, цвет, список приложений и псевдонимы.',
     store_invalid_category: 'Проверьте идентификатор (slug), название и псевдонимы категории.',
+    store_category_required_by_products:
+      'Категория является единственной для одного или нескольких продуктов. Сначала назначьте им другую категорию.',
+    store_bundle_assigned_to_product:
+      'Этот бандл привязан к продукту — его категории, страну и псевдонимы задаёт продукт.',
     store_invalid_product: 'Проверьте название, иконку, страну, категории, теги и бандлы продукта.',
     store_invalid_icon: 'Не удалось прочитать изображение иконки. Загрузите PNG, JPEG или WebP.',
     store_no_draft: 'Нет активного черновика релиза для публикации.',
@@ -202,6 +206,10 @@ export const en: typeof ru = {
       'This version and build already exist in the index. Confirm to add another variant.',
     store_invalid_tag: 'Check the tag name, color, attached apps, and search aliases.',
     store_invalid_category: 'Check the category slug id, display name, and search aliases.',
+    store_category_required_by_products:
+      'This category is the only category for one or more products. Assign another category to them first.',
+    store_bundle_assigned_to_product:
+      'This bundle is linked to a product — its categories, country, and aliases come from that product.',
     store_invalid_product: 'Check the product name, icon, country, categories, tags, and bundles.',
     store_invalid_icon: 'Could not decode icon image. Upload a valid PNG, JPEG, or WebP image.',
     store_no_draft: 'There is no active draft release to publish.',

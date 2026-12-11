@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
-import { request } from '../api/http.ts'
 import type { InstallationStage, Share, ShareItem } from '../api/types.ts'
 import { useAlive } from '../composables/lifetime.ts'
 import { useClientPagination } from '../composables/useClientPagination.ts'
@@ -12,6 +11,7 @@ import { errorText, language, t } from '../i18n/index.ts'
 import { copyText } from '../platform/browser.ts'
 import { ios, iosSafari } from '../platform/device.ts'
 import { installationLink, installationTrace } from '../platform/installation.ts'
+import { renderQrSvgDataUrl } from '../platform/qr.ts'
 import AppArtwork from '../components/AppArtwork.vue'
 import DataTable from '../components/DataTable.vue'
 import Icon from '../components/Icon.vue'
@@ -107,47 +107,26 @@ function shareRowMeta(item: ShareItem): string {
   return [item.releasedAt ? purchaseDate(item.releasedAt) : '', ver].filter(Boolean).join('; ')
 }
 const linkTrace = installationTrace()
-const qrState = ref<'loading' | 'ready' | 'unavailable'>(canShowQr ? 'loading' : 'unavailable')
+const qrState = ref<'ready' | 'unavailable'>('unavailable')
 const qrSrc = ref('')
-let qrController: AbortController | undefined
-onScopeDispose(() => qrController?.abort())
+let qrObserved = false
 
-if (canShowQr && !failure.value) {
-  void loadQr()
+function syncQr() {
+  if (!canShowQr || failure.value || !props.share.qrUrl) {
+    qrSrc.value = ''
+    qrState.value = 'unavailable'
+    return
+  }
+  qrSrc.value = renderQrSvgDataUrl(installationLink(props.share.qrUrl, linkTrace, language.value))
+  qrState.value = qrSrc.value ? 'ready' : 'unavailable'
+  if (qrState.value === 'ready' && !qrObserved) {
+    qrObserved = true
+    installation.observe(props.share.url, linkTrace)
+  }
 }
 
-watch(language, () => {
-  if (canShowQr && !failure.value) {
-    void loadQr()
-  }
-})
-
-async function loadQr() {
-  qrController?.abort()
-  const controller = new AbortController()
-  qrController = controller
-  try {
-    const response = await request<string>(
-      'GET',
-      `/shares/${encodeURIComponent(props.share.id)}/qr?trace_id=${linkTrace}&lang=${encodeURIComponent(language.value)}`,
-      { responseType: 'text', signal: controller.signal },
-    )
-    if (!alive() || controller.signal.aborted) return
-    if (
-      response.status === 200 &&
-      typeof response.data === 'string' &&
-      response.data.trimStart().startsWith('<svg')
-    ) {
-      qrSrc.value = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(response.data)
-      qrState.value = 'ready'
-      installation.observe(props.share.url, linkTrace)
-      return
-    }
-  } catch {
-    if (!alive() || controller.signal.aborted) return
-  }
-  qrState.value = 'unavailable'
-}
+syncQr()
+watch([() => props.share.qrUrl, failure, language], syncQr)
 
 const { isPending: copied, start: showCopied } = useTimeoutFn(() => {}, copiedNoticeMs, {
   immediate: false,

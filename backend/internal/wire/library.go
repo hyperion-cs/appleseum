@@ -1,6 +1,9 @@
 package wire
 
-import "appleseum/backend/internal/fault"
+import (
+	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/storeindex"
+)
 
 // Page is one keyset page of a list; Total counts every matching row.
 type Page[T any] struct {
@@ -206,10 +209,11 @@ type PackageDetails struct {
 	ProductName  string           `json:"productName"`
 	ProductIcon  string           `json:"productIcon"`
 	Country      string           `json:"country"`
-	Categories   []StoreCategory  `json:"categories"`
-	Tags         []StoreTag       `json:"tags"`
-	BundleTags   []StoreTag       `json:"bundleTags,omitempty"`
-	Name         string           `json:"name"`
+	Categories   []StoreCategory          `json:"categories"`
+	Tags         []StoreTag               `json:"tags"`
+	BundleTags   []StoreTag               `json:"bundleTags,omitempty"`
+	Description  storeindex.LocalizedText `json:"description,omitempty"`
+	Name         string                   `json:"name"`
 	Bundle       string           `json:"bundle"`
 	Developer    string           `json:"developer"`
 	DeveloperUrl string           `json:"developerUrl"`

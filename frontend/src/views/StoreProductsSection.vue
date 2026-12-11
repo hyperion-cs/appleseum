@@ -5,11 +5,16 @@ import { sortTagsByWeight } from '../api/storeDomain.ts'
 import type { Bundle, Product, Tag } from '../api/types.ts'
 import { formatCountry } from '../i18n/format.ts'
 import { allLocalizedValues, localizedText, t } from '../i18n/index.ts'
+import { type StoreEntityStatus, storeEntityStatusRank } from '../composables/useStoreAdmin.ts'
 import StoreEntityIcon from '../components/StoreEntityIcon.vue'
 import StoreTagList from '../components/StoreTagList.vue'
 import type { TableColumn } from '../components/table.ts'
 import { useStoreAdminContext } from './storeAdminContext.ts'
-import { formatNamesPreview } from './storeAdminHelpers.ts'
+import {
+  formatNamesPreview,
+  storeEntityStatusClass,
+  storeEntityStatusLabel,
+} from './storeAdminHelpers.ts'
 import StoreCrudSection from './StoreCrudSection.vue'
 import StoreProductEditDialog from './StoreProductEditDialog.vue'
 
@@ -21,6 +26,8 @@ interface ProductRow {
   tagsSortKey: string
   countryLabel: string
   categories: string[]
+  status: StoreEntityStatus
+  statusLabel: string
   searchTerms: string[]
 }
 
@@ -47,6 +54,8 @@ const rows = computed<ProductRow[]>(() =>
     const catLabels = cats.map((c) => localizedText(c.name))
     const cleanCountry = (product.country ?? '').trim().toLowerCase()
     const countryLabel = cleanCountry ? formatCountry(cleanCountry) : ''
+    const status = store.entityStatus('product', product.id)
+    const statusLabel = storeEntityStatusLabel(status)
     return {
       product,
       bundles,
@@ -55,9 +64,12 @@ const rows = computed<ProductRow[]>(() =>
       tagsSortKey: tags.map((tag) => localizedText(tag.name)).join(', '),
       countryLabel,
       categories: catLabels,
+      status,
+      statusLabel,
       searchTerms: [
         product.id,
         product.name,
+        statusLabel,
         ...(product.aliases ?? []),
         cleanCountry,
         countryLabel,
@@ -74,6 +86,7 @@ const columns = computed<TableColumn[]>(() => [
   { key: 'country', label: t.value.storeColCountry, class: 'prod-col-country' },
   { key: 'tags', label: t.value.storeColTags, class: 'prod-col-tags' },
   { key: 'bundles', label: t.value.storeColBundles, class: 'prod-col-bundles' },
+  { key: 'status', label: t.value.storeColStatus, class: 'prod-col-status' },
 ])
 
 const editingProduct = computed(() =>
@@ -85,6 +98,13 @@ function filterRow(row: ProductRow, q: SearchQuery): boolean {
 }
 
 function sortRow(a: ProductRow, b: ProductRow, sortKey: string, dir: 1 | -1): number {
+  if (sortKey === 'status') {
+    return (
+      (storeEntityStatusRank(a.status) - storeEntityStatusRank(b.status)) * dir ||
+      a.product.name.localeCompare(b.product.name) ||
+      a.product.id.localeCompare(b.product.id)
+    )
+  }
   let cmp = 0
   if (sortKey === 'country') cmp = a.countryLabel.localeCompare(b.countryLabel)
   else if (sortKey === 'tags') cmp = a.tagsSortKey.localeCompare(b.tagsSortKey)
@@ -133,8 +153,10 @@ function openEdit(id: string) {
             <span v-if="row.categories.length" class="app-meta">
               {{ row.categories.join(', ') }}
             </span>
-            <span v-if="row.countryLabel || row.bundlesPreview" class="mobile-only app-meta">
-              {{ [row.countryLabel, row.bundlesPreview].filter(Boolean).join('; ') }}
+            <span class="mobile-only app-meta">
+              {{
+                [row.countryLabel, row.bundlesPreview, row.statusLabel].filter(Boolean).join('; ')
+              }}
             </span>
             <div v-if="row.tags.length" class="mobile-only prod-mobile-tags">
               <StoreTagList :tags="row.tags" />
@@ -151,6 +173,11 @@ function openEdit(id: string) {
         <span v-else class="muted">{{ t.storeTagEmptyCell }}</span>
       </td>
       <td class="detail-cell prod-col-bundles">{{ row.bundlesPreview }}</td>
+      <td class="detail-cell prod-col-status">
+        <span class="badge store-status-badge" :class="storeEntityStatusClass(row.status)">
+          {{ row.statusLabel }}
+        </span>
+      </td>
     </template>
 
     <template #dialogs>
@@ -181,7 +208,10 @@ function openEdit(id: string) {
   width: 24%;
 }
 .store-products-panel :deep(th.prod-col-bundles) {
-  width: 24%;
+  width: 22%;
+}
+.store-products-panel :deep(th.prod-col-status) {
+  width: 124px;
 }
 .prod-mobile-tags {
   margin-top: var(--s1);
@@ -189,7 +219,8 @@ function openEdit(id: string) {
 @media (max-width: 600px) {
   .prod-col-country,
   .prod-col-tags,
-  .prod-col-bundles {
+  .prod-col-bundles,
+  .prod-col-status {
     display: none;
   }
 }

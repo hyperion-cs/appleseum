@@ -53,7 +53,7 @@ defineEmits<{ toggleAll: []; menu: [] }>()
     :selection="{
       checked: list.allSelected,
       partial: list.someSelected,
-      disabled: busy || !list.total,
+      disabled: busy || (!list.total && !list.allSelected && !list.someSelected),
     }"
     :loading="(!list.page && list.loading && !list.rows.length) || waiting"
     :skeleton-rows="5"

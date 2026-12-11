@@ -20,6 +20,7 @@ const props = withDefaults(
     searchLabel: string
     emptyText: string
     mode: 'add' | 'select'
+    single?: boolean
     initialSelected?: readonly string[]
     clearLabel?: string
     defaultSort?: string
@@ -33,6 +34,7 @@ const props = withDefaults(
     defaultSort: 'name',
     defaultDirection: 'asc',
     busy: false,
+    single: false,
   },
 )
 
@@ -96,6 +98,7 @@ function submit() {
         :default-direction="defaultDirection"
         :initial-selected="initialValidSelected"
         :wrapper-class="wrapperClass"
+        :single="single"
         :disabled="busy"
         dense
       >

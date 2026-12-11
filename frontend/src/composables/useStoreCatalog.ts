@@ -24,6 +24,7 @@ const syncPollMs = 1_000
 
 const emptyFacets: StoreFacets = {
   countries: [],
+  countryCounts: {},
   hasNoCountry: false,
   categories: [],
   tags: [],

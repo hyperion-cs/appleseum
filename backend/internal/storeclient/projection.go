@@ -5,22 +5,24 @@ import (
 	"slices"
 
 	"appleseum/backend/internal/db"
+	"appleseum/backend/internal/storeindex"
 	"appleseum/backend/internal/wire"
 )
 
 // BundleMetadata describes live store metadata resolved for one downloaded or queued store bundle.
 type BundleMetadata struct {
-	StoreId         string
-	ProductId       string
-	ProductName     string
-	ProductIcon     string
-	ProductIconName string
-	BundleIcon      string
-	BundleIconName  string
-	Country         string
-	Categories      []wire.StoreCategory
-	Tags            []wire.StoreTag
-	BundleTags      []wire.StoreTag
+	StoreId           string
+	ProductId         string
+	ProductName       string
+	ProductIcon       string
+	ProductIconName   string
+	BundleIcon        string
+	BundleIconName    string
+	Country           string
+	Categories        []wire.StoreCategory
+	Tags              []wire.StoreTag
+	BundleTags        []wire.StoreTag
+	BundleDescription storeindex.LocalizedText
 }
 
 func buildProjectionRows(cat *catalogCache) []db.StoreBundleProjection {
@@ -121,17 +123,18 @@ func (s *Service) lookupBundle(ctx context.Context, storeId, bundleId string) (B
 		}
 	}
 	return BundleMetadata{
-		StoreId:         storeId,
-		ProductId:       ce.productId,
-		ProductName:     ce.name,
-		ProductIcon:     storeIconUrl(storeId, ce.icon),
-		ProductIconName: ce.icon,
-		BundleIcon:      storeIconUrl(storeId, cat.bundleIcons[bundleId]),
-		BundleIconName:  cat.bundleIcons[bundleId],
-		Country:         ce.country,
-		Categories:      cats,
-		Tags:            tags,
-		BundleTags:      bundleTags,
+		StoreId:           storeId,
+		ProductId:         ce.productId,
+		ProductName:       ce.name,
+		ProductIcon:       storeIconUrl(storeId, ce.icon),
+		ProductIconName:   ce.icon,
+		BundleIcon:        storeIconUrl(storeId, cat.bundleIcons[bundleId]),
+		BundleIconName:    cat.bundleIcons[bundleId],
+		Country:           ce.country,
+		Categories:        cats,
+		Tags:              tags,
+		BundleTags:        bundleTags,
+		BundleDescription: cat.bundleDescriptions[bundleId].Clone(),
 	}, true
 }
 

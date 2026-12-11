@@ -54,6 +54,120 @@ func (s *Service) Sync(ctx context.Context, owner, repo string) (wire.StoreOverv
 	return s.overviewLocked(ctx, storeDb, owner, repo)
 }
 
+// DiscardDraft resets unsent local draft edits and staged IPAs back to the latest synced release,
+// deleting any remote GitHub draft release when one exists.
+func (s *Service) DiscardDraft(ctx context.Context, owner, repo string) (wire.StoreOverview, error) {
+	end := rawlog.Begin("store-admin discard draft")
+	defer end()
+	if err := validateRepo(owner, repo); err != nil {
+		return wire.StoreOverview{}, err
+	}
+	lk, err := s.lockMutation(owner + "/" + repo)
+	if err != nil {
+		rawlog.Log("store-admin discard draft error=%s", faultOrError(err))
+		return wire.StoreOverview{}, err
+	}
+	defer lk.mut.Unlock()
+
+	lk.rw.RLock()
+	storeDb, err := s.openExistingDb(owner, repo)
+	if err != nil {
+		lk.rw.RUnlock()
+		rawlog.Log("store-admin discard draft error=%s", faultOrError(err))
+		return wire.StoreOverview{}, err
+	}
+	st, err := storeDb.LoadState(ctx)
+	lk.rw.RUnlock()
+	if err != nil {
+		rawlog.Log("store-admin discard draft error=%s", faultOrError(err))
+		return wire.StoreOverview{}, err
+	}
+	if st.DraftReleaseId == 0 && !st.LocalDirty {
+		rawlog.Log("store-admin discard draft dirty=false remote=false noop=true")
+		lk.rw.RLock()
+		defer lk.rw.RUnlock()
+		return s.overviewLocked(ctx, storeDb, owner, repo)
+	}
+
+	hadRemote := st.DraftReleaseId != 0
+	var tok string
+	if hadRemote {
+		var source wire.StoreTokenSource
+		tok, source = s.resolveToken(st, owner, repo)
+		if source == wire.StoreTokenNone || tok == "" {
+			err := fault.StoreTokenRequired
+			if len(st.SealedToken) > 0 {
+				err = fault.StoreTokenRejected
+			}
+			rawlog.Log("store-admin discard draft remote=true error=%s", faultOrError(err))
+			return wire.StoreOverview{}, err
+		}
+		defer func() { tok = "" }()
+	}
+
+	latestYaml := st.LatestIndexYaml
+	latestTag := st.LatestTag
+	latestUrl := st.LatestUrl
+	if latestTag != "" && len(latestYaml) == 0 {
+		if tok == "" {
+			var source wire.StoreTokenSource
+			tok, source = s.resolveToken(st, owner, repo)
+			if source != wire.StoreTokenNone && tok != "" {
+				defer func() { tok = "" }()
+			}
+		}
+		releases, err := s.gh.listReleases(ctx, tok, owner, repo)
+		if err != nil {
+			rawlog.Log("store-admin discard draft stage=latest-index error=%s", faultOrError(err))
+			return wire.StoreOverview{}, err
+		}
+		_, latestRel, _ := classifyReleases(releases)
+		if latestRel != nil {
+			latestTag = latestRel.TagName
+			latestUrl = latestRel.HtmlUrl
+			if idxAsset := findReleaseIndexAsset(latestRel.Assets); idxAsset != nil {
+				_, downloadedYaml, err := s.downloadReleaseIndex(ctx, tok, *idxAsset)
+				if err != nil {
+					rawlog.Log("store-admin discard draft stage=latest-index-download error=%s", faultOrError(err))
+					return wire.StoreOverview{}, err
+				}
+				latestYaml = downloadedYaml
+			}
+		} else {
+			latestTag = ""
+			latestUrl = ""
+			latestYaml = nil
+		}
+	}
+
+	if hadRemote {
+		if err := s.gh.deleteRelease(ctx, tok, owner, repo, st.DraftReleaseId); err != nil {
+			rawlog.Log("store-admin discard draft remote=true error=%s", faultOrError(err))
+			return wire.StoreOverview{}, err
+		}
+	}
+
+	lk.rw.Lock()
+	clearStagedIpas(storeDb.IpaDir())
+	if err := storeDb.SaveSyncState(ctx, 0, "", "", latestTag, latestUrl, latestYaml, latestYaml, st.SyncedAt); err != nil {
+		lk.rw.Unlock()
+		rawlog.Log("store-admin discard draft error=%s", faultOrError(err))
+		return wire.StoreOverview{}, err
+	}
+	lk.rw.Unlock()
+	if owner == s.defOwner && repo == s.defRepo {
+		s.mu.Lock()
+		s.defSnapRev = ""
+		s.defSnapIdx = nil
+		s.mu.Unlock()
+	}
+
+	rawlog.Log("store-admin discard draft remote=%t dirty=%t error=none", hadRemote, st.LocalDirty)
+	lk.rw.RLock()
+	defer lk.rw.RUnlock()
+	return s.overviewLocked(ctx, storeDb, owner, repo)
+}
+
 // PushDraft uploads staged local IPAs and syncs pending removals, icons, index.v2.zip, legacy index.zip, SHA256SUMS, and Release Notes to GitHub Draft Release.
 func (s *Service) PushDraft(ctx context.Context, owner, repo string) (wire.StoreOverview, error) {
 	return s.PushDraftWithProgress(ctx, owner, repo, nil)
@@ -577,10 +691,12 @@ func (s *Service) downloadReleaseIndex(ctx context.Context, token string, asset 
 func (s *Service) ensureLatestIndex(ctx context.Context, lk *repoMutex, storeDb *db.StoreAdminDb, token string, st db.StoreAdminState, latestRel *githubRelease) (*storeindex.Index, []byte, error) {
 	if len(st.LatestIndexYaml) > 0 {
 		parsed, err := storeindex.DecodeYaml(st.LatestIndexYaml)
-		if err != nil {
+		if err == nil {
+			return &parsed, st.LatestIndexYaml, nil
+		}
+		if !errors.Is(err, storeindex.ErrLegacyFormatVersion) {
 			return nil, nil, err
 		}
-		return &parsed, st.LatestIndexYaml, nil
 	}
 	if latestRel == nil {
 		return nil, nil, nil

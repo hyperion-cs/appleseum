@@ -124,11 +124,12 @@ const pager = useClientPagination(() => sorted.value, {
 })
 
 const allFilteredSelected = computed(
-  () => filtered.value.length > 0 && filtered.value.every((item) => selected.value.has(item.dsid)),
+  () =>
+    filtered.value.length > 0 &&
+    selected.value.size === filtered.value.length &&
+    filtered.value.every((item) => selected.value.has(item.dsid)),
 )
-const someFilteredSelected = computed(
-  () => filtered.value.some((item) => selected.value.has(item.dsid)) && !allFilteredSelected.value,
-)
+const someFilteredSelected = computed(() => selected.value.size > 0 && !allFilteredSelected.value)
 const selectedItems = computed(() => items.value.filter((item) => selected.value.has(item.dsid)))
 
 watch(query, () => {
@@ -308,7 +309,7 @@ onMounted(() => {
       :selection="{
         checked: allFilteredSelected,
         partial: someFilteredSelected,
-        disabled: busy || !filtered.length,
+        disabled: busy || (!filtered.length && !selected.size),
       }"
       :pagination="pager.pagination(loading || busy)"
       :loading="loading && !items.length"

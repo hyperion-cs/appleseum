@@ -355,6 +355,10 @@ func (a *Server) storeAdminDeleteBundle(r *http.Request, _ visit, owner, repo st
 	return a.storeAdmin.DeleteBundle(r.Context(), owner, repo, bundleId)
 }
 
+func (a *Server) storeAdminDiscardDraft(r *http.Request, _ visit, owner, repo string) (wire.StoreOverview, error) {
+	return a.storeAdmin.DiscardDraft(r.Context(), owner, repo)
+}
+
 func (a *Server) storeAdminPublish(r *http.Request, _ visit, owner, repo string) (wire.StorePublishResult, error) {
 	return a.storeAdmin.Publish(r.Context(), owner, repo)
 }

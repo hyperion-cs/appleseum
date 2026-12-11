@@ -2,6 +2,7 @@ import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { PageDirection } from '../api/pagination.ts'
 import { prepareSearchQuery, type SearchQuery } from '../api/searchNorm.ts'
 import { type PageSizeResource } from './pageSizeStorage.ts'
+import { readTableSort, writeTableSort } from './tableSortStorage.ts'
 import { usePageSizing } from './usePageSizing.ts'
 
 export interface UseClientTableOptions<T> {
@@ -10,10 +11,13 @@ export interface UseClientTableOptions<T> {
   pageSizeKey: PageSizeResource | (() => PageSizeResource)
   defaultSort?: string
   defaultDirection?: 'asc' | 'desc'
+  persistSort?: boolean
+  validSortKeys?: () => readonly string[]
   filter?: (item: T, q: SearchQuery) => boolean
   sortBy?: (a: T, b: T, sort: string, dir: 1 | -1) => number
   disabled?: () => boolean
   pruneSelection?: boolean
+  single?: boolean
 }
 
 export interface ClientTableState<T> {
@@ -40,17 +44,31 @@ export interface ClientTableState<T> {
 }
 
 export function useClientTable<T>(opts: UseClientTableOptions<T>): ClientTableState<T> {
-  const query = ref('')
-  const sort = ref(opts.defaultSort ?? 'name')
-  const direction = ref<'asc' | 'desc'>(opts.defaultDirection ?? 'asc')
-  const pageIndex = ref(0)
-  const selected = ref(new Set<string>())
-  const menu = ref(false)
   const sizeKey =
     typeof opts.pageSizeKey === 'function'
       ? opts.pageSizeKey
       : () => opts.pageSizeKey as PageSizeResource
+  const fallbackSort = opts.defaultSort ?? 'name'
+  const fallbackDirection = opts.defaultDirection ?? 'asc'
+  const readInitialSort = () =>
+    opts.persistSort ? readTableSort(sizeKey(), opts.validSortKeys?.()) : null
+  const initialSort = readInitialSort()
+
+  const query = ref('')
+  const sort = ref(initialSort?.sort ?? fallbackSort)
+  const direction = ref<'asc' | 'desc'>(initialSort?.direction ?? fallbackDirection)
+  const pageIndex = ref(0)
+  const selected = ref(new Set<string>())
+  const menu = ref(false)
   const { limit, choosePageSize } = usePageSizing(sizeKey)
+
+  if (opts.persistSort) {
+    watch(sizeKey, () => {
+      const saved = readTableSort(sizeKey(), opts.validSortKeys?.())
+      sort.value = saved?.sort ?? fallbackSort
+      direction.value = saved?.direction ?? fallbackDirection
+    })
+  }
 
   const filtered = computed<readonly T[]>(() => {
     const list = opts.items()
@@ -76,13 +94,10 @@ export function useClientTable<T>(opts: UseClientTableOptions<T>): ClientTableSt
   const allFilteredSelected = computed(
     () =>
       filtered.value.length > 0 &&
+      selected.value.size === filtered.value.length &&
       filtered.value.every((item) => selected.value.has(opts.getId(item))),
   )
-  const someFilteredSelected = computed(
-    () =>
-      filtered.value.some((item) => selected.value.has(opts.getId(item))) &&
-      !allFilteredSelected.value,
-  )
+  const someFilteredSelected = computed(() => selected.value.size > 0 && !allFilteredSelected.value)
 
   watch(pageCount, () => {
     if (pageIndex.value >= pageCount.value) pageIndex.value = pageCount.value - 1
@@ -103,10 +118,17 @@ export function useClientTable<T>(opts: UseClientTableOptions<T>): ClientTableSt
   function changeSort(key: string) {
     direction.value = sort.value === key && direction.value === 'asc' ? 'desc' : 'asc'
     sort.value = key
+    if (opts.persistSort) {
+      writeTableSort(sizeKey(), { sort: sort.value, direction: direction.value })
+    }
   }
 
   function toggle(id: string) {
     if (opts.disabled?.()) return
+    if (opts.single) {
+      selected.value = selected.value.has(id) ? new Set() : new Set([id])
+      return
+    }
     const next = new Set(selected.value)
     if (next.has(id)) next.delete(id)
     else next.add(id)
@@ -114,7 +136,7 @@ export function useClientTable<T>(opts: UseClientTableOptions<T>): ClientTableSt
   }
 
   function selectAll() {
-    if (opts.disabled?.()) return
+    if (opts.disabled?.() || opts.single) return
     const next = new Set(selected.value)
     for (const item of filtered.value) next.add(opts.getId(item))
     selected.value = next
@@ -129,13 +151,11 @@ export function useClientTable<T>(opts: UseClientTableOptions<T>): ClientTableSt
 
   function toggleAll() {
     if (opts.disabled?.()) return
-    const next = new Set(selected.value)
-    if (allFilteredSelected.value) {
-      for (const item of filtered.value) next.delete(opts.getId(item))
-    } else {
-      for (const item of filtered.value) next.add(opts.getId(item))
+    if (selected.value.size > 0) {
+      clearSelection()
+      return
     }
-    selected.value = next
+    if (!opts.single) selectAll()
   }
 
   function navigate(dir: PageDirection) {

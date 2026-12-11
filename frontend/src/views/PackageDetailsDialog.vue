@@ -15,6 +15,7 @@ import {
 import { bytes, date, formatCountry, formatVersion, purchaseDate } from '../i18n/format.ts'
 import { allLocalizedValues, errorText, localizedText, t, useErrorMessage } from '../i18n/index.ts'
 import AppArtwork from '../components/AppArtwork.vue'
+import DescriptionText from '../components/DescriptionText.vue'
 import DetailsListModal, { type DetailsListItem } from '../components/DetailsListModal.vue'
 import Icon from '../components/Icon.vue'
 import LibraryVersionModal from '../components/LibraryVersionModal.vue'
@@ -348,6 +349,11 @@ const versionText = computed(() => {
 
 const isProduct = computed(() => Boolean(details.value?.productId))
 
+const descriptionText = computed(() => {
+  const desc = details.value?.description
+  return desc ? localizedText(desc).trim() : ''
+})
+
 const currentVersion = computed(
   () => details.value?.versions.find((v) => v.id === details.value?.id) ?? null,
 )
@@ -608,6 +614,17 @@ const canAddBindKey = computed(() =>
         </div>
       </div>
 
+      <section
+        v-if="descriptionText"
+        class="details-description-card"
+        aria-labelledby="details-description-title"
+      >
+        <h3 id="details-description-title" class="details-description-title">
+          {{ t.detailsDescription }}
+        </h3>
+        <DescriptionText :text="descriptionText" />
+      </section>
+
       <dl class="details-meta-grid">
         <div class="details-meta-item">
           <dt>{{ t.detailsBundleId }}</dt>
@@ -791,6 +808,21 @@ const canAddBindKey = computed(() =>
   border: 1px solid var(--subtle-line);
   border-radius: var(--r2);
 }
+.details-description-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px var(--s3);
+  background: var(--soft);
+  border: 1px solid var(--subtle-line);
+  border-radius: var(--r2);
+}
+.details-description-title {
+  margin: 0;
+  font-size: var(--xs);
+  font-weight: var(--normal);
+  color: var(--muted);
+}
 .details-source-main {
   display: block;
 }
@@ -914,6 +946,7 @@ const canAddBindKey = computed(() =>
 @media (max-width: 600px) {
   .details-version-bar,
   .details-meta-grid,
+  .details-description-card,
   .status-row {
     padding: var(--s2) var(--s3);
   }

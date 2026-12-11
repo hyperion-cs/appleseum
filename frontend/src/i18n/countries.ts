@@ -281,23 +281,28 @@ export function countrySelectOptions(
   lang: Language,
   unspecifiedLabel: string,
   currentCode?: string,
+  usageCounts?: ReadonlyMap<string, number>,
+  includeUnspecified = true,
 ): Array<{ value: string; label: string; keywords?: string }> {
+  const countOf = (code: string) => usageCounts?.get(code.trim().toLowerCase()) ?? 0
   const sorted = [...ISO_COUNTRIES].sort((a, b) => {
+    const diff = countOf(b.code) - countOf(a.code)
+    if (diff !== 0) return diff
     const na = lang === 'ru' ? a.ru : a.en
     const nb = lang === 'ru' ? b.ru : b.en
     return na.localeCompare(nb, lang)
   })
-  const options: Array<{ value: string; label: string; keywords?: string }> = [
-    { value: '', label: unspecifiedLabel },
-    ...sorted.map((c) => {
-      const name = lang === 'ru' ? c.ru : c.en
-      return {
-        value: c.code,
-        label: `${name} (${c.code.toUpperCase()})`,
-        keywords: `${c.ru} ${c.en}${c.keywords ? ' ' + c.keywords : ''}`,
-      }
-    }),
-  ]
+  const options: Array<{ value: string; label: string; keywords?: string }> = sorted.map((c) => {
+    const name = lang === 'ru' ? c.ru : c.en
+    return {
+      value: c.code,
+      label: `${name} (${c.code.toUpperCase()})`,
+      keywords: `${c.ru} ${c.en}${c.keywords ? ' ' + c.keywords : ''}`,
+    }
+  })
+  if (includeUnspecified) {
+    options.unshift({ value: '', label: unspecifiedLabel })
+  }
   const clean = currentCode?.trim().toLowerCase() ?? ''
   if (clean && !ISO_COUNTRY_MAP.has(clean)) {
     options.push({ value: clean, label: clean.toUpperCase() })

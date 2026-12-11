@@ -25,11 +25,13 @@ const props = withDefaults(
     sortBy?: (a: T, b: T, sort: string, dir: 1 | -1) => number
     defaultSort?: string
     defaultDirection?: 'asc' | 'desc'
+    persistSort?: boolean
     dense?: boolean
     scrollable?: boolean
     activatable?: boolean
     disabled?: boolean
     selectable?: boolean
+    single?: boolean
     mobileMenu?: boolean
     pruneSelection?: boolean
     rowDisabled?: (item: T) => boolean
@@ -43,11 +45,13 @@ const props = withDefaults(
   {
     defaultSort: 'name',
     defaultDirection: 'asc',
+    persistSort: false,
     dense: false,
     scrollable: false,
     activatable: false,
     disabled: false,
     selectable: true,
+    single: false,
     mobileMenu: true,
     pruneSelection: true,
   },
@@ -64,10 +68,13 @@ const table = useClientTable<T>({
   pageSizeKey: () => props.pageSizeKey,
   defaultSort: props.defaultSort,
   defaultDirection: props.defaultDirection,
+  persistSort: props.persistSort,
+  validSortKeys: () => props.columns.filter((c) => c.sortable !== false).map((c) => c.key),
   filter: props.filter,
   sortBy: props.sortBy,
   disabled: () => props.disabled,
   pruneSelection: props.pruneSelection,
+  single: props.single,
 })
 
 if (props.initialSelected?.length) {
@@ -119,11 +126,17 @@ defineExpose({
     :aria-label="ariaLabel ?? searchLabel"
     :selection="
       selectable
-        ? {
-            checked: table.allFilteredSelected.value,
-            partial: table.someFilteredSelected.value,
-            disabled: disabled || !table.filtered.value.length,
-          }
+        ? single
+          ? {
+              checked: false,
+              partial: table.selected.value.size > 0,
+              disabled: disabled || !table.selected.value.size,
+            }
+          : {
+              checked: table.allFilteredSelected.value,
+              partial: table.someFilteredSelected.value,
+              disabled: disabled || (!table.filtered.value.length && !table.selected.value.size),
+            }
         : undefined
     "
     :pagination="{
@@ -189,7 +202,7 @@ defineExpose({
       :searching="Boolean(table.query.value.trim())"
       :rows="table.filtered.value.length"
       :selected="table.selected.value.size"
-      :selectable="selectable"
+      :selectable="selectable && !single"
       @sort="table.changeSort"
       @select-all="table.selectAll"
       @clear="table.clearSelection"

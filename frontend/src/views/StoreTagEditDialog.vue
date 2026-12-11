@@ -205,23 +205,23 @@ async function confirmDeleteTag() {
       <section class="store-admin-meta-card">
         <div class="tag-fields-grid">
           <div class="store-admin-field">
-            <label :for="formId + '-name-en'">{{ t.storeNameEnLabel }}</label>
-            <input
-              :id="formId + '-name-en'"
-              v-model="nameEn"
-              type="text"
-              :placeholder="t.storeTagNamePlaceholder"
-              :disabled="busy"
-              @keydown.enter.prevent="submit"
-            />
-          </div>
-          <div class="store-admin-field">
             <label :for="formId + '-name-ru'">{{ t.storeNameRuLabel }}</label>
             <input
               :id="formId + '-name-ru'"
               v-model="nameRu"
               type="text"
-              :placeholder="t.storeNameRuPlaceholder"
+              :placeholder="t.storeTagNameRuPlaceholder"
+              :disabled="busy"
+              @keydown.enter.prevent="submit"
+            />
+          </div>
+          <div class="store-admin-field">
+            <label :for="formId + '-name-en'">{{ t.storeNameEnLabel }}</label>
+            <input
+              :id="formId + '-name-en'"
+              v-model="nameEn"
+              type="text"
+              :placeholder="t.storeTagNameEnPlaceholder"
               :disabled="busy"
               @keydown.enter.prevent="submit"
             />
@@ -341,6 +341,7 @@ async function confirmDeleteTag() {
 .tag-fields-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
+  align-items: end;
   gap: var(--s3);
 }
 .color-swatches {
@@ -349,6 +350,7 @@ async function confirmDeleteTag() {
   gap: var(--s2);
 }
 .color-swatch {
+  --swatch-color: var(--tag-blue);
   width: 30px;
   min-width: 30px;
   height: 30px;
@@ -356,12 +358,36 @@ async function confirmDeleteTag() {
   padding: 0;
   border-radius: 50%;
   border: 2px solid transparent;
+  background: var(--swatch-color);
+  color: var(--on-primary);
   display: grid;
   place-items: center;
 }
+.color-swatch:not(:disabled):hover {
+  background: var(--swatch-color);
+  filter: brightness(0.92);
+}
 .color-swatch.active {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 2px var(--bg);
+  border-color: var(--surface);
+  box-shadow: 0 0 0 2px var(--text);
+}
+.color-swatch.tag-blue {
+  --swatch-color: var(--tag-blue);
+}
+.color-swatch.tag-purple {
+  --swatch-color: var(--tag-purple);
+}
+.color-swatch.tag-green {
+  --swatch-color: var(--tag-green);
+}
+.color-swatch.tag-amber {
+  --swatch-color: var(--tag-amber);
+}
+.color-swatch.tag-red {
+  --swatch-color: var(--tag-red);
+}
+.color-swatch.tag-gray {
+  --swatch-color: var(--tag-gray);
 }
 @media (max-width: 600px) {
   .tag-fields-grid {

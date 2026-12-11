@@ -514,6 +514,10 @@ export function publishStore(owner: string, repo: string): Promise<StorePublishR
   return api.post<StorePublishResult>(storeBase(owner, repo) + '/publish')
 }
 
+export function discardDraft(owner: string, repo: string): Promise<StoreOverview> {
+  return api.delete<StoreOverview>(storeBase(owner, repo) + '/draft')
+}
+
 export async function listReadyLibraryItems(
   query = '',
   signal?: AbortSignal,

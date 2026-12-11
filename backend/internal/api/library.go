@@ -101,12 +101,16 @@ func (a *Server) enrichPackageDetails(ctx context.Context, details *wire.Package
 	details.Categories = []wire.StoreCategory{}
 	details.Tags = []wire.StoreTag{}
 	details.BundleTags = nil
+	details.Description = nil
 	if meta, ok := a.resolveStoreBundle(ctx, details.Source, details.SourceStore, details.Bundle); ok {
 		details.Country = meta.Country
 		details.Categories = meta.Categories
 		details.Tags = meta.Tags
 		if len(meta.BundleTags) > 0 {
 			details.BundleTags = meta.BundleTags
+		}
+		if len(meta.BundleDescription) > 0 {
+			details.Description = meta.BundleDescription
 		}
 		if meta.ProductId != "" {
 			details.ProductId = meta.ProductId

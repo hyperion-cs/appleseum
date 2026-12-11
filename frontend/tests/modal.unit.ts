@@ -47,6 +47,15 @@ function setup(t: import('node:test').TestContext) {
   })
   const window = new EventTarget()
   const stack: Record<string, unknown>[] = [{}]
+  const stepHistory = (delta: number) => {
+    queueMicrotask(() => {
+      if (!active || delta >= 0) return
+      const popCount = Math.min(-delta, stack.length - 1)
+      for (let i = 0; i < popCount; i += 1) stack.pop()
+      history.state = stack.at(-1)!
+      window.dispatchEvent(new Event('popstate'))
+    })
+  }
   const history = {
     state: stack[0]!,
 
@@ -60,13 +69,12 @@ function setup(t: import('node:test').TestContext) {
       this.state = value
     },
 
+    go(delta: number) {
+      stepHistory(delta)
+    },
+
     back() {
-      queueMicrotask(() => {
-        if (!active) return
-        if (stack.length > 1) stack.pop()
-        this.state = stack.at(-1)!
-        window.dispatchEvent(new Event('popstate'))
-      })
+      stepHistory(-1)
     },
   }
   for (const [key, value] of Object.entries({ document, window, history, HTMLElement: Element })) {
@@ -204,4 +212,64 @@ test('an async replacement modal survives the previous modal’s delayed history
   history.state = {}
   window.dispatchEvent(new Event('popstate'))
   assert.equal(second.closes.length, 1)
+})
+
+test('closing nested picker and confirmation modals together keeps the parent modal open', async (t) => {
+  for (const unmountFirst of ['confirm', 'picker'] as const) {
+    const { mount, history, window } = setup(t)
+    const parent = mount()
+    const parentModalId = history.state.modal
+    const picker = mount()
+    const confirm = mount()
+    assert.ok(parentModalId)
+
+    if (unmountFirst === 'confirm') {
+      confirm.unmount()
+      picker.unmount()
+    } else {
+      picker.unmount()
+      confirm.unmount()
+    }
+
+    await Promise.resolve()
+    await Promise.resolve()
+
+    assert.equal(parent.closes.length, 0)
+    assert.equal(history.state.modal, parentModalId)
+
+    // The remaining parent modal still responds to a real browser Back navigation.
+    history.back()
+    await Promise.resolve()
+    assert.equal(parent.closes.length, 1)
+    assert.deepEqual(history.state, {})
+
+    parent.unmount()
+    await Promise.resolve()
+    await Promise.resolve()
+    void window
+  }
+})
+
+test('batch modal unwind falls back to history.back when history.go is unavailable', async (t) => {
+  const { mount, history } = setup(t)
+  ;(history as { go?: unknown }).go = undefined
+
+  const parent = mount()
+  const parentModalId = history.state.modal
+  const picker = mount()
+  const confirm = mount()
+
+  confirm.unmount()
+  picker.unmount()
+
+  await Promise.resolve()
+  await Promise.resolve()
+
+  assert.equal(parent.closes.length, 0)
+  assert.equal(history.state.modal, parentModalId)
+
+  parent.unmount()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(history.state, {})
 })

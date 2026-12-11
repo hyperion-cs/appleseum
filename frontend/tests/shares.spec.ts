@@ -110,12 +110,9 @@ test('install link opens in a new tab without displaying its raw URL', async ({ 
 
 test('copy install link over HTTP without displaying a link field', async ({ page }) => {
   await fakeApi(page)
-  let qrTrace = ''
-  let qrLang = ''
+  let qrRequests = 0
   await page.route('**/api/shares/*/qr*', (route) => {
-    const params = new URL(route.request().url()).searchParams
-    qrTrace = params.get('trace_id') ?? ''
-    qrLang = params.get('lang') ?? ''
+    qrRequests++
     return route.fallback()
   })
   await page.goto('/downloads')
@@ -132,32 +129,24 @@ test('copy install link over HTTP without displaying a link field', async ({ pag
   await page.getByRole('button', { name: /^Раздать/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
   await expect(dialog.getByRole('link', { name: 'Установить', exact: true })).toHaveCount(0)
-  await expect(
-    dialog.getByRole('img', { name: 'QR-код для установки приложений', exact: true }),
-  ).toBeVisible()
-  expect(qrTrace).toMatch(/^[a-z0-9]{7}$/)
-  expect(qrLang).toBe('ru')
-  const expected =
-    'itms-services://localhost/?action=download-manifest&url=' +
-    encodeURIComponent(
-      `https://192.168.50.10:8443/manifests/test.plist?trace_id=${qrTrace}&lang=ru`,
-    )
+  const qrImage = dialog.getByRole('img', { name: 'QR-код для установки приложений', exact: true })
+  await expect(qrImage).toBeVisible()
+  await expect(qrImage).toHaveAttribute('src', /^data:image\/svg\+xml;charset=utf-8,/)
+  expect(qrRequests).toBe(0)
   await dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Скопировано', exact: true })).toBeVisible()
-  await expect(page.locator('html')).toHaveAttribute('data-copied-install-link', expected)
+  const copied = await page.locator('html').getAttribute('data-copied-install-link')
+  const manifestUrl = new URL(new URL(copied!).searchParams.get('url')!)
+  expect(manifestUrl.searchParams.get('trace_id')).toMatch(/^[a-z0-9]{7}$/)
+  expect(manifestUrl.searchParams.get('lang')).toBe('ru')
   await expect(page.locator('textarea')).toHaveCount(0)
 })
 
 test('desktop QR passively tracks installation progress once scanned', async ({ page }) => {
   await page.clock.install()
   await fakeApi(page)
-  let qrTrace = ''
   let progress = { stage: 'waiting', percent: 0, skipped: 0 }
   const seenTraces: string[] = []
-  await page.route('**/api/shares/*/qr*', (route) => {
-    qrTrace = new URL(route.request().url()).searchParams.get('trace_id') ?? ''
-    return route.fallback()
-  })
   await page.route('**/api/shares/*/progress/*', (route) => {
     seenTraces.push(new URL(route.request().url()).pathname.split('/').at(-1)!)
     return route.fulfill({ json: progress })
@@ -169,9 +158,9 @@ test('desktop QR passively tracks installation progress once scanned', async ({ 
   await expect(
     dialog.getByRole('img', { name: 'QR-код для установки приложений', exact: true }),
   ).toBeVisible()
-  expect(qrTrace).toMatch(/^[a-z0-9]{7}$/)
   await page.clock.runFor(11_000)
-  expect(seenTraces).toContain(qrTrace)
+  expect(seenTraces.length).toBeGreaterThan(0)
+  expect(seenTraces[0]).toMatch(/^[a-z0-9]{7}$/)
   await expect(dialog.locator('.install-feedback')).toHaveCount(0)
   await expect(dialog.getByRole('alert')).toHaveCount(0)
 
@@ -188,9 +177,20 @@ test('desktop QR passively tracks installation progress once scanned', async ({ 
   await expect(dialog.getByRole('status')).toContainText('Все файлы переданы')
 })
 
-test('desktop falls back to Safari instructions when QR returns 204', async ({ page }) => {
-  await fakeApi(page)
-  await page.route('**/api/shares/*/qr*', (route) => route.fulfill({ status: 204 }))
+test('desktop falls back to Safari instructions when qrUrl is absent', async ({ page }) => {
+  const env = await fakeApi(page)
+  await page.route('**/api/shares', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    const share = {
+      id: 'test-share',
+      url: 'itms-services://localhost/?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
+      qrUrl: '',
+      count: 1,
+      icon: '',
+    }
+    env.setShare(share)
+    await route.fulfill({ status: 201, json: share })
+  })
   await page.goto('/downloads')
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
   await page.getByRole('button', { name: /^Раздать/ }).click()

@@ -1,12 +1,20 @@
 <script lang="ts">
+interface DialogEntry {
+  entry: string
+  onPop: () => void
+}
+
 // Only the top dialog owns Escape, Tab and back navigation.
-const dialogs: string[] = []
+const dialogs: DialogEntry[] = []
+// Tracks history entries pushed by mounted modals so batch unmounts unwind cleanly.
+const pushedEntries: string[] = []
 const focusable =
   'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]'
 const sheetMargin = 24
 let bodyOverflow = ''
 let orphanedHistoryEntry: string | null = null
 let pendingModalBacks = 0
+let popstateTarget: EventTarget | null = null
 
 export function waitModalClose(): Promise<void> {
   if (typeof window === 'undefined' || !history.state?.modal) return Promise.resolve()
@@ -24,16 +32,54 @@ export function waitModalClose(): Promise<void> {
   })
 }
 
-function suppressUnmountedPopstate(event: PopStateEvent) {
-  if (pendingModalBacks <= 0) return
-  pendingModalBacks -= 1
-  if (pendingModalBacks === 0)
-    window.removeEventListener('popstate', suppressUnmountedPopstate, true)
+const hasDialog = (entry: string) => dialogs.some((item) => item.entry === entry)
+
+function maybeDetachPopstateListener() {
+  if (popstateTarget && !dialogs.length && pendingModalBacks === 0) {
+    popstateTarget.removeEventListener('popstate', handlePopstate as EventListener)
+    popstateTarget = null
+  }
+}
+
+function handlePopstate(event: PopStateEvent) {
+  if (pendingModalBacks > 0) {
+    pendingModalBacks -= 1
+    const top = dialogs.at(-1)
+    if (!top) {
+      maybeDetachPopstateListener()
+      return
+    }
+    event.stopImmediatePropagation()
+    if (history.state?.modal !== top.entry && typeof history.replaceState === 'function') {
+      history.replaceState({ ...history.state, modal: top.entry }, '')
+    }
+    return
+  }
   const top = dialogs.at(-1)
-  if (!top) return
-  event.stopImmediatePropagation()
-  if (history.state?.modal !== top && typeof history.replaceState === 'function') {
-    history.replaceState({ ...history.state, modal: top }, '')
+  if (!top) {
+    maybeDetachPopstateListener()
+    return
+  }
+  top.onPop()
+}
+
+function ensurePopstateListener() {
+  if (typeof window === 'undefined' || popstateTarget === window) return
+  if (popstateTarget) {
+    popstateTarget.removeEventListener('popstate', handlePopstate as EventListener)
+  }
+  // One shared listener guarantees unmount suppression runs before any parent dialog's onPop.
+  window.addEventListener('popstate', handlePopstate as EventListener)
+  popstateTarget = window
+}
+
+function trimPushedEntriesTo(targetEntry: unknown) {
+  while (
+    pushedEntries.length > 0 &&
+    pushedEntries.at(-1) !== targetEntry &&
+    !hasDialog(pushedEntries.at(-1)!)
+  ) {
+    pushedEntries.pop()
   }
 }
 </script>
@@ -54,7 +100,7 @@ const entry = useId()
 const frame = ref<{ top: number; height: number }>()
 let prior: Element | null = null
 
-const isTop = () => dialogs.at(-1) === entry
+const isTop = () => dialogs.at(-1)?.entry === entry
 
 function close() {
   if (props.dismissible) emit('close')
@@ -97,7 +143,6 @@ function pop() {
 }
 
 useEventListener(document, 'keydown', key)
-useEventListener(window, 'popstate', pop)
 useEventListener(
   () => (props.sheet ? window.visualViewport : undefined),
   ['resize', 'scroll'],
@@ -106,11 +151,12 @@ useEventListener(
 useEventListener(() => (props.sheet ? window : undefined), 'resize', fitViewport)
 
 onMounted(() => {
+  ensurePopstateListener()
   if (!dialogs.length) {
     bodyOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
   }
-  dialogs.push(entry)
+  dialogs.push({ entry, onPop: pop })
   prior = document.activeElement
   const nextState = { ...history.state, modal: entry }
   if (
@@ -118,10 +164,17 @@ onMounted(() => {
     history.state?.modal === orphanedHistoryEntry &&
     typeof history.replaceState === 'function'
   ) {
+    const replaced = orphanedHistoryEntry
     orphanedHistoryEntry = null
+    if (pushedEntries.at(-1) === replaced) {
+      pushedEntries[pushedEntries.length - 1] = entry
+    } else {
+      pushedEntries.push(entry)
+    }
     history.replaceState(nextState, '')
   } else {
     orphanedHistoryEntry = null
+    pushedEntries.push(entry)
     history.pushState(nextState, '')
   }
   root.value?.focus()
@@ -129,7 +182,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   const wasTop = isTop()
-  if (dialogs.includes(entry)) dialogs.splice(dialogs.indexOf(entry), 1)
+  const idx = dialogs.findIndex((item) => item.entry === entry)
+  if (idx !== -1) dialogs.splice(idx, 1)
   if (!dialogs.length) document.body.style.overflow = bodyOverflow
   if (wasTop && prior instanceof HTMLElement && prior.isConnected)
     prior.focus({ preventScroll: true })
@@ -139,14 +193,27 @@ onBeforeUnmount(() => {
       if (orphanedHistoryEntry === entry) {
         orphanedHistoryEntry = null
         if (history.state?.modal === entry) {
-          if (pendingModalBacks === 0) {
-            window.addEventListener('popstate', suppressUnmountedPopstate, true)
+          let steps = 0
+          while (pushedEntries.length > 0 && !hasDialog(pushedEntries.at(-1)!)) {
+            pushedEntries.pop()
+            steps += 1
           }
-          pendingModalBacks += 1
-          history.back()
+          if (steps === 0) steps = 1
+          ensurePopstateListener()
+          if (steps <= 1 || typeof history.go !== 'function') {
+            pendingModalBacks += steps
+            for (let i = 0; i < steps; i += 1) history.back()
+          } else {
+            pendingModalBacks += 1
+            history.go(-steps)
+          }
         }
       }
+      maybeDetachPopstateListener()
     })
+  } else {
+    trimPushedEntriesTo(history.state?.modal)
+    maybeDetachPopstateListener()
   }
 })
 </script>

@@ -296,6 +296,7 @@ test('store catalog ignores persisted server table sort and persists/prunes loca
     previous: false,
     facets: {
       countries: ['ru'],
+      countryCounts: { ru: 1 },
       hasNoCountry: false,
       categories: [{ id: 'cat1', name: 'Cat 1' }],
       tags: [

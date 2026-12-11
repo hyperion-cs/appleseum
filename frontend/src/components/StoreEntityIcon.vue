@@ -9,7 +9,7 @@ const props = withDefaults(
     repo?: string
     icon?: string
     src?: string
-    size?: 'sm' | 'md' | 'lg'
+    size?: 'xs' | 'sm' | 'md' | 'lg'
   }>(),
   {
     owner: '',
@@ -27,8 +27,12 @@ const resolvedSrc = computed(() => {
   return ''
 })
 
-const px = computed(() => (props.size === 'sm' ? 32 : props.size === 'lg' ? 48 : 40))
-const iconPx = computed(() => (props.size === 'sm' ? 16 : props.size === 'lg' ? 24 : 20))
+const px = computed(() =>
+  props.size === 'xs' ? 22 : props.size === 'sm' ? 32 : props.size === 'lg' ? 48 : 40,
+)
+const iconPx = computed(() =>
+  props.size === 'xs' ? 12 : props.size === 'sm' ? 16 : props.size === 'lg' ? 24 : 20,
+)
 </script>
 
 <template>
@@ -60,6 +64,11 @@ const iconPx = computed(() => (props.size === 'sm' ? 16 : props.size === 'lg' ? 
   color: var(--muted);
   display: grid;
   place-items: center;
+}
+.entity-icon-xs {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r1);
 }
 .entity-icon-sm {
   width: 32px;

@@ -28,6 +28,7 @@ export type PageSizeResource =
   | 'storePickProducts'
   | 'storePickCategories'
   | 'storePickTags'
+  | 'storeCategoryBlocked'
   | 'storeAddBatch'
   | 'storeAddLibrary'
 
@@ -54,6 +55,7 @@ function defSize(resource: PageSizeResource) {
     case 'storePickProducts':
     case 'storePickCategories':
     case 'storePickTags':
+    case 'storeCategoryBlocked':
     case 'storeAddBatch':
     case 'storeAddLibrary':
       return defVersionPageSize

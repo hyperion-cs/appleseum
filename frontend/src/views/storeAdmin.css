@@ -40,8 +40,32 @@
   color: var(--muted);
 }
 
-.store-admin-field input {
+.store-admin-field input,
+.store-admin-field textarea {
   width: 100%;
+}
+
+.store-admin-field input {
+  height: var(--control);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r2);
+}
+
+.store-admin-field textarea {
+  resize: vertical;
+  min-height: 76px;
+  font: inherit;
+  line-height: 1.45;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.store-admin-field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 
 .store-admin-field-hint {
@@ -104,6 +128,24 @@
 .badge.status-bad {
   background: var(--danger-bg);
   color: var(--danger);
+}
+
+.store-status-badge {
+  white-space: nowrap;
+}
+
+.store-required-mark {
+  color: var(--danger);
+}
+
+.store-admin-field-label-required {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.store-field-invalid {
+  border-color: var(--danger) !important;
 }
 
 .member-col-product {

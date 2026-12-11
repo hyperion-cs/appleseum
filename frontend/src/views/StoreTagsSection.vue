@@ -4,9 +4,15 @@ import { matchesSearch, type SearchQuery } from '../api/searchNorm.ts'
 import { tagColorClass } from '../api/tagColors.ts'
 import type { Tag } from '../api/types.ts'
 import { allLocalizedValues, localizedText, t } from '../i18n/index.ts'
+import { type StoreEntityStatus, storeEntityStatusRank } from '../composables/useStoreAdmin.ts'
 import type { TableColumn } from '../components/table.ts'
 import { useStoreAdminContext } from './storeAdminContext.ts'
-import { formatAliasesPreview, formatNamesPreview } from './storeAdminHelpers.ts'
+import {
+  formatAliasesPreview,
+  formatNamesPreview,
+  storeEntityStatusClass,
+  storeEntityStatusLabel,
+} from './storeAdminHelpers.ts'
 import StoreCrudSection from './StoreCrudSection.vue'
 import StoreTagEditDialog from './StoreTagEditDialog.vue'
 
@@ -15,6 +21,8 @@ interface TagRow {
   name: string
   usageCount: number
   appsPreview: string
+  status: StoreEntityStatus
+  statusLabel: string
   searchTerms: string[]
 }
 
@@ -28,13 +36,18 @@ const rows = computed<TagRow[]>(() =>
     const prods = store.productsByTagId.value.get(tag.id) ?? []
     const buns = store.bundlesByTagId.value.get(tag.id) ?? []
     const memberNames = [...prods.map((p) => p.name), ...buns.map((b) => b.name || b.id)]
+    const status = store.entityStatus('tag', tag.id)
+    const statusLabel = storeEntityStatusLabel(status)
     return {
       tag,
       name: localizedText(tag.name),
       usageCount: memberNames.length,
       appsPreview: formatNamesPreview(memberNames),
+      status,
+      statusLabel,
       searchTerms: [
         ...allLocalizedValues(tag.name),
+        statusLabel,
         ...(tag.aliases ?? []),
         ...prods.flatMap((p) => [p.name, ...(p.aliases ?? [])]),
         ...buns.flatMap((b) => [b.id, b.name, ...(b.aliases ?? [])]),
@@ -48,6 +61,7 @@ const columns = computed<TableColumn[]>(() => [
   { key: 'weight', label: t.value.storeColTagWeight, class: 'tag-col-weight' },
   { key: 'apps', label: t.value.storeColUsage, class: 'tag-col-apps' },
   { key: 'aliases', label: t.value.storeColAliases, class: 'tag-col-aliases' },
+  { key: 'status', label: t.value.storeColStatus, class: 'tag-col-status' },
 ])
 
 const editingTag = computed(() =>
@@ -59,6 +73,12 @@ function filterRow(row: TagRow, q: SearchQuery): boolean {
 }
 
 function sortRow(a: TagRow, b: TagRow, sortKey: string, dir: 1 | -1): number {
+  if (sortKey === 'status') {
+    return (
+      (storeEntityStatusRank(a.status) - storeEntityStatusRank(b.status)) * dir ||
+      a.name.localeCompare(b.name)
+    )
+  }
   let cmp = 0
   if (sortKey === 'weight') cmp = (a.tag.weight ?? 0) - (b.tag.weight ?? 0)
   else if (sortKey === 'apps') cmp = a.usageCount - b.usageCount
@@ -107,7 +127,8 @@ function openEdit(id: string) {
             {{ row.name }}
           </span>
           <span class="mobile-only app-meta">
-            {{ t.storeColTagWeight }}: {{ row.tag.weight ?? 0 }}; {{ row.appsPreview }}
+            {{ t.storeColTagWeight }}: {{ row.tag.weight ?? 0 }}; {{ row.appsPreview }};
+            {{ row.statusLabel }}
           </span>
           <span v-if="row.tag.aliases?.length" class="mobile-only app-meta">
             {{ formatAliasesPreview(row.tag.aliases) }}
@@ -117,6 +138,11 @@ function openEdit(id: string) {
       <td class="detail-cell tabular tag-col-weight">{{ row.tag.weight ?? 0 }}</td>
       <td class="detail-cell tag-col-apps">{{ row.appsPreview }}</td>
       <td class="detail-cell tag-col-aliases">{{ formatAliasesPreview(row.tag.aliases) }}</td>
+      <td class="detail-cell tag-col-status">
+        <span class="badge store-status-badge" :class="storeEntityStatusClass(row.status)">
+          {{ row.statusLabel }}
+        </span>
+      </td>
     </template>
 
     <template #dialogs>
@@ -140,15 +166,19 @@ function openEdit(id: string) {
   width: 12%;
 }
 .store-tags-panel :deep(th.tag-col-apps) {
-  width: 32%;
+  width: 28%;
 }
 .store-tags-panel :deep(th.tag-col-aliases) {
-  width: 24%;
+  width: 22%;
+}
+.store-tags-panel :deep(th.tag-col-status) {
+  width: 124px;
 }
 @media (max-width: 600px) {
   .tag-col-weight,
   .tag-col-apps,
-  .tag-col-aliases {
+  .tag-col-aliases,
+  .tag-col-status {
     display: none;
   }
 }

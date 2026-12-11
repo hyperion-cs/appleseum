@@ -265,6 +265,9 @@ func TestStoreClientV2ProductsFiltersCollationAndDownload(t *testing.T) {
 	if !slices.Equal(fullPage.Facets.Countries, []string{"kz", "ru"}) || fullPage.Facets.HasNoCountry || len(fullPage.Facets.Categories) != 2 || len(fullPage.Facets.Tags) != 1 {
 		t.Fatalf("unexpected facets: %+v", fullPage.Facets)
 	}
+	if fullPage.Facets.CountryCounts["kz"] != 1 || fullPage.Facets.CountryCounts["ru"] != 1 {
+		t.Fatalf("unexpected country counts: %+v", fullPage.Facets.CountryCounts)
+	}
 
 	// Country MUST NOT match in text search.
 	noCountrySearch, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "name", Search: "kz", Page: paging.Page{Limit: 10}})
@@ -1114,5 +1117,214 @@ func TestCatalogRelevanceSortAndCursorPaging(t *testing.T) {
 	pBack, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "relevance", Search: "вк", Page: paging.Page{Limit: 2, After: &cBack, Back: true}})
 	if err != nil || len(pBack.Items) != 2 || pBack.Items[0].Id != "ru.vk.client" || pBack.Items[1].Id != "ru.vk.music" {
 		t.Fatalf("relevance back page: %+v err=%v", pBack, err)
+	}
+}
+
+func TestStoreClientHidesEmptyLocalDraftSource(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := db.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	lib := library.New(s, nil, func(string, error) {}, false)
+
+	var draftIdx *storeindex.Index
+	var draftRev = "empty"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	svc, err := New(ctx, Config{
+		DataDir: dir,
+		Stores: []StoreConfig{
+			{
+				Id:       storeindex.DefStoreId,
+				Name:     storeindex.DefStoreName,
+				IndexUrl: srv.URL + "/releases/latest/download/index.v2.zip",
+			},
+			{
+				Id:    "local/draft",
+				Name:  "Admin: draft",
+				Draft: true,
+				LocalSnapshot: func(context.Context) (LocalSnapshot, error) {
+					return LocalSnapshot{
+						Index:    draftIdx,
+						Revision: draftRev,
+						SyncedAt: time.Date(2_026, 12, 11, 12, 0, 0, 0, time.UTC),
+					}, nil
+				},
+			},
+		},
+		HttpClient:   srv.Client(),
+		SyncInterval: -1,
+	}, s, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	stores := svc.Stores(ctx)
+	if len(stores.Stores) != 1 || stores.Stores[0].Draft {
+		t.Fatalf("expected empty draft source to be hidden, got %+v", stores.Stores)
+	}
+
+	idx := storeindex.Index{
+		Version: storeindex.FormatVersion,
+		Store:   storeindex.StoreMeta{Id: storeindex.DefStoreId, Name: storeindex.DefStoreName},
+		Bundles: []storeindex.Bundle{{Id: "com.example.draft", Name: "Draft App"}},
+	}
+	draftIdx = &idx
+	draftRev = "rev-1"
+
+	stores = svc.Stores(ctx)
+	if len(stores.Stores) != 2 || !stores.Stores[1].Draft || stores.Stores[1].Id != "local/draft" {
+		t.Fatalf("expected active draft source to appear, got %+v", stores.Stores)
+	}
+
+	draftIdx = nil
+	draftRev = "empty"
+	stores = svc.Stores(ctx)
+	if len(stores.Stores) != 1 || stores.Stores[0].Draft {
+		t.Fatalf("expected published/cleared draft source to disappear, got %+v", stores.Stores)
+	}
+}
+
+func TestCatalogIgnoresLegacyFieldsOnProductAttachedBundles(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := db.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	lib := library.New(s, nil, func(string, error) {}, false)
+
+	prodWithCountryId := storeindex.NewProductId()
+	prodEmptyCountryId := storeindex.NewProductId()
+	idx := storeindex.Index{
+		Version:   storeindex.FormatVersion,
+		ReleaseId: "2026-12-12-001",
+		Store:     storeindex.StoreMeta{Id: storeindex.DefStoreId, Name: storeindex.DefStoreName},
+		Categories: []storeindex.Category{
+			{Id: "finance", Name: storeindex.LocalizedText{"en": "Finance", "ru": "Финансы"}},
+			{Id: "social", Name: storeindex.LocalizedText{"en": "Social", "ru": "Соцсети"}},
+		},
+		Products: []storeindex.Product{
+			{
+				Id:         prodWithCountryId,
+				Name:       "СберБанк",
+				Aliases:    []string{"Сбер"},
+				Country:    "ru",
+				Categories: []string{"finance"},
+			},
+			{
+				Id:         prodEmptyCountryId,
+				Name:       "Без Страны",
+				Categories: []string{"finance"},
+			},
+		},
+		Bundles: []storeindex.Bundle{
+			{
+				Id:            "ru.sberbank.mimic",
+				ProductId:     prodWithCountryId,
+				Name:          "Sber Mimic",
+				DeveloperName: "Legacy Dev",
+				AppStoreId:    123_456,
+				Country:       "kz",
+				Categories:    []string{"social"},
+				Aliases:       []string{"LegacyAlias"},
+				Versions: []storeindex.Version{{
+					Version: "1.0.0", Build: "1", MinOs: "15.0", ReleasedAt: "2026-12-12T00:00:00Z",
+					CdHash: strings.Repeat("1", 40),
+					File:   storeindex.AssetFile{Path: "2026-12-12-001/sber.ipa", Size: 100, Sha256: strings.Repeat("a", 64)},
+				}},
+			},
+			{
+				Id:        "com.example.nocountry",
+				ProductId: prodEmptyCountryId,
+				Name:      "No Country Bundle",
+				Country:   "kz",
+				Versions: []storeindex.Version{{
+					Version: "1.0.0", Build: "1", MinOs: "15.0", ReleasedAt: "2026-12-12T01:00:00Z",
+					CdHash: strings.Repeat("2", 40),
+					File:   storeindex.AssetFile{Path: "2026-12-12-001/nc.ipa", Size: 100, Sha256: strings.Repeat("b", 64)},
+				}},
+			},
+		},
+	}
+
+	svc, err := New(ctx, Config{
+		DataDir: dir,
+		Stores: []StoreConfig{{
+			Id:    storeindex.DefStoreId,
+			Name:  storeindex.DefStoreName,
+			Draft: true,
+			LocalSnapshot: func(context.Context) (LocalSnapshot, error) {
+				return LocalSnapshot{Index: &idx, IconsDir: dir}, nil
+			},
+		}},
+		SyncInterval: -1,
+	}, s, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	scope := db.Scope{}
+	page, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "name", Page: paging.Page{Limit: 10}})
+	if err != nil || page.Total != 2 {
+		t.Fatalf("expected 2 catalog items, got %+v err=%v", page, err)
+	}
+	byProduct := make(map[string]wire.StoreCatalogItem, len(page.Items))
+	for _, it := range page.Items {
+		byProduct[it.ProductId] = it
+	}
+	sber := byProduct[prodWithCountryId]
+	if sber.Country != "ru" {
+		t.Fatalf("expected product country 'ru' (not bundle 'kz'), got %q", sber.Country)
+	}
+	if len(sber.Categories) != 1 || sber.Categories[0].Id != "finance" {
+		t.Fatalf("expected only product category 'finance' (not 'social'), got %+v", sber.Categories)
+	}
+	vers, err := svc.Versions(ctx, scope, wire.StoreVersionsRequest{Ids: []string{sber.Id}})
+	if err != nil || len(vers.Apps) != 1 {
+		t.Fatalf("Versions failed: %+v err=%v", vers, err)
+	}
+	if slices.Contains(vers.Apps[0].Aliases, "LegacyAlias") || !slices.Contains(vers.Apps[0].Aliases, "Сбер") {
+		t.Fatalf("expected product aliases without legacy bundle alias, got %+v", vers.Apps[0].Aliases)
+	}
+	noCountry := byProduct[prodEmptyCountryId]
+	if noCountry.Country != "" {
+		t.Fatalf("expected empty product country not to fall back to bundle 'kz', got %q", noCountry.Country)
+	}
+	if !slices.Equal(page.Facets.Countries, []string{"ru"}) || !page.Facets.HasNoCountry {
+		t.Fatalf("expected facets countries=['ru'] and HasNoCountry=true, got %+v", page.Facets)
+	}
+	if len(page.Facets.Categories) != 1 || page.Facets.Categories[0].Id != "finance" {
+		t.Fatalf("expected only 'finance' category in facets, got %+v", page.Facets.Categories)
+	}
+
+	// Legacy bundle alias must not match text search, whereas bundle name / ID / developer / AppStoreId still match.
+	legacySearch, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "name", Search: "LegacyAlias", Page: paging.Page{Limit: 10}})
+	if err != nil || legacySearch.Total != 0 {
+		t.Fatalf("expected legacy bundle alias excluded from search, got %+v err=%v", legacySearch, err)
+	}
+	for _, q := range []string{"Sber Mimic", "ru.sberbank.mimic", "Legacy Dev", "123456"} {
+		res, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "name", Search: q, Page: paging.Page{Limit: 10}})
+		if err != nil || res.Total != 1 || res.Items[0].ProductId != prodWithCountryId {
+			t.Fatalf("expected bundle search %q to find product, got %+v err=%v", q, res, err)
+		}
 	}
 }

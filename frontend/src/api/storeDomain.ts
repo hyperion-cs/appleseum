@@ -1,4 +1,12 @@
-import type { Tag } from './types.ts'
+import type { Bundle, Tag } from './types.ts'
+
+export function bundleHasOwnFields(
+  bundle?: Pick<Bundle, 'country' | 'categories' | 'aliases'>,
+): boolean {
+  return Boolean(
+    bundle && (bundle.country?.trim() || bundle.categories?.length || bundle.aliases?.length),
+  )
+}
 
 export function parseAliases(raw: string): string[] {
   const seen = new Set<string>()

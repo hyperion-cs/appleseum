@@ -38,6 +38,8 @@ export type TagColor = "blue" | "purple" | "green" | "amber" | "red" | "gray"
 export type LocalizedText = Record<string, string>
 export interface Error {
   code: string
+  fields: string[]
+  items: string[]
 }
 export interface Health {
   ok: boolean
@@ -264,6 +266,7 @@ export interface StoreCatalogItem {
 }
 export interface StoreFacets {
   countries: string[]
+  countryCounts: Record<string, number>
   hasNoCountry: boolean
   categories: StoreCategory[]
   tags: StoreTag[]
@@ -446,6 +449,7 @@ export interface PackageDetails {
   categories: StoreCategory[]
   tags: StoreTag[]
   bundleTags: StoreTag[]
+  description: LocalizedText
   name: string
   bundle: string
   developer: string
@@ -545,6 +549,7 @@ export interface Share {
   icon: string
   id: string
   url: string
+  qrUrl: string
   count: number
   items: ShareItem[]
 }
@@ -678,6 +683,16 @@ export interface ReleaseDiff {
   productsRemoved: string[]
   bundlesUpdated: string[]
 }
+export interface EntityChanges {
+  bundlesAdded: string[]
+  bundlesUpdated: string[]
+  productsAdded: string[]
+  productsUpdated: string[]
+  categoriesAdded: string[]
+  categoriesUpdated: string[]
+  tagsAdded: string[]
+  tagsUpdated: string[]
+}
 export interface StoreMeta {
   id: string
   name: string
@@ -725,6 +740,7 @@ export interface Bundle {
   appStoreId: number
   name: string
   aliases: string[]
+  description: LocalizedText
   developerName: string
   developerId: number
   icon: string
@@ -767,6 +783,7 @@ export interface StoreOverview {
   syncedAt: string
   releaseNotes: string
   diff: ReleaseDiff
+  changes: EntityChanges
   index: Index | null
   draftVersionPaths: string[]
   push: StorePushStatus | null
@@ -852,6 +869,7 @@ export interface StoreBundleUpdateRequest {
   categories: string[]
   tags: string[]
   aliases: string[]
+  description: LocalizedText
 }
 export interface StorePublishResult {
   releaseId: string

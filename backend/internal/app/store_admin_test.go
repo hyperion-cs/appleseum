@@ -124,6 +124,17 @@ func TestStoreAdminHttpApiLifecycle(t *testing.T) {
 		t.Fatal("PAT leaked in overview response")
 	}
 
+	// Client store list omits local/draft before any draft/local changes exist.
+	initialSourcesRec := doAppReq(t, a, http.MethodGet, "/api/store/stores", tokenCsrf, nil, "")
+	if initialSourcesRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/store/stores = %d", initialSourcesRec.Code)
+	}
+	var initialSources wire.StoreListResult
+	_ = json.Unmarshal(initialSourcesRec.Body.Bytes(), &initialSources)
+	if len(initialSources.Stores) != 1 || initialSources.Stores[0].Draft {
+		t.Fatalf("expected no local/draft before changes, got %+v", initialSources)
+	}
+
 	// Create category, badge tag, attach tagIds on upload, edit bundle & create product, preview draft via /api/store/catalog?store=local/draft, and publish release.
 	catRec := doAppReq(t, a, http.MethodPost, "/api/store-admin/stores/hyperion-cs/appleseum-store/categories", tokenCsrf, strings.NewReader(`{"id":"utils","name":{"en":"Utilities","ru":"Утилиты"},"aliases":["Tools"]}`), "application/json")
 	if catRec.Code != http.StatusOK {
@@ -241,6 +252,15 @@ func TestStoreAdminHttpApiLifecycle(t *testing.T) {
 	if !ov.HasDraft || ov.HasLocalChanges || ov.PendingUploads != 0 {
 		t.Fatalf("unexpected overview after push: %+v", ov)
 	}
+	pushedSourcesRec := doAppReq(t, a, http.MethodGet, "/api/store/stores", tokenCsrf, nil, "")
+	if pushedSourcesRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/store/stores after push = %d", pushedSourcesRec.Code)
+	}
+	var pushedSources wire.StoreListResult
+	_ = json.Unmarshal(pushedSourcesRec.Body.Bytes(), &pushedSources)
+	if len(pushedSources.Stores) != 2 || !pushedSources.Stores[1].Draft || pushedSources.Stores[1].Id != "local/draft" {
+		t.Fatalf("expected local/draft while pushed draft exists, got %+v", pushedSources)
+	}
 
 	pubRec := doAppReq(t, a, http.MethodPost, "/api/store-admin/stores/hyperion-cs/appleseum-store/publish", tokenCsrf, nil, "")
 	if pubRec.Code != http.StatusOK {
@@ -250,6 +270,16 @@ func TestStoreAdminHttpApiLifecycle(t *testing.T) {
 	_ = json.Unmarshal(pubRec.Body.Bytes(), &pub)
 	if pub.ReleaseId == "" {
 		t.Fatalf("expected published releaseId, got %+v", pub)
+	}
+
+	pubSourcesRec := doAppReq(t, a, http.MethodGet, "/api/store/stores", tokenCsrf, nil, "")
+	if pubSourcesRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/store/stores after publish = %d", pubSourcesRec.Code)
+	}
+	var pubSources wire.StoreListResult
+	_ = json.Unmarshal(pubSourcesRec.Body.Bytes(), &pubSources)
+	if len(pubSources.Stores) != 1 || pubSources.Stores[0].Draft {
+		t.Fatalf("expected local/draft to disappear after publish, got %+v", pubSources)
 	}
 }
 

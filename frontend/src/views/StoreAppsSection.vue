@@ -1,28 +1,33 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { matchesSearch, type SearchQuery } from '../api/searchNorm.ts'
-import { sameStringSet, sortTagsByWeight } from '../api/storeDomain.ts'
+import { bundleHasOwnFields, sameStringSet, sortTagsByWeight } from '../api/storeDomain.ts'
 import { compareIsoTimestamps, compareVersionStrings } from '../api/storeSort.ts'
 import type { Bundle, Tag } from '../api/types.ts'
 import { formatCountry, formatVersionBuild, purchaseDate } from '../i18n/format.ts'
 import { allLocalizedValues, localizedText, t } from '../i18n/index.ts'
+import { type StoreEntityStatus, storeEntityStatusRank } from '../composables/useStoreAdmin.ts'
 import StoreEntityIcon from '../components/StoreEntityIcon.vue'
 import StoreTagList from '../components/StoreTagList.vue'
 import type { TableColumn } from '../components/table.ts'
 import { useStoreAdminContext } from './storeAdminContext.ts'
+import { storeEntityStatusClass, storeEntityStatusLabel } from './storeAdminHelpers.ts'
 import StoreAppVersionsDialog from './StoreAppVersionsDialog.vue'
+import StoreBundleProductPickerDialog from './StoreBundleProductPickerDialog.vue'
 import StoreCrudSection from './StoreCrudSection.vue'
 import StoreTagPickerDialog from './StoreTagPickerDialog.vue'
 
 interface BundleRow {
   bundle: Bundle
   productName: string
+  productAriaLabel: string
   tags: Tag[]
   tagsSortKey: string
   tagsAriaLabel: string
   latestVersion: string
   latestReleasedAt: string
-  hasDraft: boolean
+  status: StoreEntityStatus
+  statusLabel: string
   mobileSummary: string
   searchTerms: string[]
 }
@@ -35,6 +40,7 @@ const repo = computed(() => store.selectedRepo.value?.repo ?? '')
 
 const versionsBundleId = ref('')
 const tagPickerBundleId = ref('')
+const productPickerBundleId = ref('')
 
 const columns = computed<TableColumn[]>(() => [
   { key: 'name', label: t.value.storeColBundle, class: 'apps-col-app' },
@@ -63,7 +69,8 @@ const rows = computed<BundleRow[]>(() =>
       ? formatVersionBuild(latest.version, latest.build)
       : t.value.noValue
     const latestReleasedAt = latest?.releasedAt ?? ''
-    const hasDraft = bundle.versions.some((ver) => store.draftPathSet.value.has(ver.file.path))
+    const status = store.entityStatus('bundle', bundle.id)
+    const statusLabel = storeEntityStatusLabel(status)
     const versionPart =
       bundle.versions.length > 1
         ? `${latestVersion} (${t.value.andMore(bundle.versions.length - 1)})`
@@ -71,13 +78,14 @@ const rows = computed<BundleRow[]>(() =>
     const mobileSummary = [
       latestReleasedAt ? purchaseDate(latestReleasedAt) : '',
       versionPart,
-      hasDraft ? t.value.storeBadgeDraft : t.value.storeBadgePublished,
+      statusLabel,
     ]
       .filter(Boolean)
       .join('; ')
     return {
       bundle,
       productName: prodName,
+      productAriaLabel: `${t.value.storeColProduct}: ${prodName || t.value.storeBundleProductNone}`,
       tags: attachedTags,
       tagsSortKey: attachedTags.map((tg) => localizedText(tg.name)).join(', '),
       tagsAriaLabel: `${t.value.storeColTags}: ${
@@ -87,7 +95,8 @@ const rows = computed<BundleRow[]>(() =>
       }`,
       latestVersion,
       latestReleasedAt,
-      hasDraft,
+      status,
+      statusLabel,
       mobileSummary,
       searchTerms: [
         bundle.name,
@@ -95,6 +104,7 @@ const rows = computed<BundleRow[]>(() =>
         bundle.developerName,
         bundle.appStoreId ? String(bundle.appStoreId) : '',
         prodName,
+        statusLabel,
         bundle.country ?? '',
         bundle.country ? formatCountry(bundle.country) : '',
         latestReleasedAt ? purchaseDate(latestReleasedAt) : '',
@@ -118,12 +128,20 @@ const versionsBundle = computed(() =>
 const tagPickerBundle = computed(() =>
   tagPickerBundleId.value ? (store.bundleById.value.get(tagPickerBundleId.value) ?? null) : null,
 )
+const productPickerBundle = computed(() =>
+  productPickerBundleId.value
+    ? (store.bundleById.value.get(productPickerBundleId.value) ?? null)
+    : null,
+)
 
 watch(
   () => store.bundleById.value,
   (valid) => {
     if (versionsBundleId.value && !valid.has(versionsBundleId.value)) versionsBundleId.value = ''
     if (tagPickerBundleId.value && !valid.has(tagPickerBundleId.value)) tagPickerBundleId.value = ''
+    if (productPickerBundleId.value && !valid.has(productPickerBundleId.value)) {
+      productPickerBundleId.value = ''
+    }
   },
 )
 
@@ -139,10 +157,16 @@ function sortRow(a: BundleRow, b: BundleRow, sortKey: string, dir: 1 | -1): numb
       a.bundle.id.localeCompare(b.bundle.id) * dir
     )
   }
+  if (sortKey === 'status') {
+    return (
+      (storeEntityStatusRank(a.status) - storeEntityStatusRank(b.status)) * dir ||
+      a.bundle.name.localeCompare(b.bundle.name) ||
+      a.bundle.id.localeCompare(b.bundle.id)
+    )
+  }
   let cmp = 0
   if (sortKey === 'product') cmp = a.productName.localeCompare(b.productName)
   else if (sortKey === 'tags') cmp = a.tagsSortKey.localeCompare(b.tagsSortKey)
-  else if (sortKey === 'status') cmp = Number(b.hasDraft) - Number(a.hasDraft)
   else cmp = a.bundle.name.localeCompare(b.bundle.name)
   return (cmp || a.bundle.id.localeCompare(b.bundle.id)) * dir
 }
@@ -151,18 +175,40 @@ function canPickTags(bundle: Bundle): boolean {
   return store.tags.value.length > 0 || (bundle.tags?.length ?? 0) > 0
 }
 
+function canPickProduct(bundle: Bundle): boolean {
+  return store.products.value.length > 0 || Boolean(bundle.productId)
+}
+
+async function applyProduct(nextProductId: string) {
+  const bundle = productPickerBundle.value
+  productPickerBundleId.value = ''
+  if (!bundle || store.busy.value) return
+  if ((bundle.productId ?? '') === nextProductId) return
+  await store.updateBundle(bundle.id, {
+    productId: nextProductId,
+    name: bundle.name,
+    country: nextProductId ? '' : (bundle.country ?? ''),
+    categories: nextProductId ? [] : [...(bundle.categories ?? [])],
+    tags: [...(bundle.tags ?? [])],
+    aliases: nextProductId ? [] : [...(bundle.aliases ?? [])],
+    description: bundle.description ?? {},
+  })
+}
+
 async function applyTags(nextTagIds: string[]) {
   const bundle = tagPickerBundle.value
   tagPickerBundleId.value = ''
   if (!bundle || store.busy.value) return
   if (sameStringSet(bundle.tags ?? [], nextTagIds)) return
+  const hasProduct = Boolean(bundle.productId)
   await store.updateBundle(bundle.id, {
     productId: bundle.productId ?? '',
     name: bundle.name,
-    country: bundle.country ?? '',
-    categories: bundle.categories ?? [],
+    country: hasProduct ? '' : (bundle.country ?? ''),
+    categories: hasProduct ? [] : [...(bundle.categories ?? [])],
     tags: nextTagIds,
-    aliases: bundle.aliases ?? [],
+    aliases: hasProduct ? [] : [...(bundle.aliases ?? [])],
+    description: bundle.description ?? {},
   })
 }
 </script>
@@ -194,14 +240,21 @@ async function applyTags(nextTagIds: string[]) {
           <div class="apps-title-stack">
             <strong>{{ row.bundle.name }}</strong>
             <span class="app-meta mono">{{ row.bundle.id }}</span>
-            <span v-if="row.bundle.country" class="app-meta">
+            <span v-if="!row.bundle.productId && row.bundle.country" class="app-meta">
               {{ formatCountry(row.bundle.country) }}
-            </span>
-            <span v-if="row.productName" class="mobile-only app-meta">
-              {{ row.productName }}
             </span>
             <span class="mobile-only app-meta">{{ row.mobileSummary }}</span>
             <div class="mobile-only apps-mobile-badges">
+              <button
+                type="button"
+                class="apps-tags-button"
+                :disabled="store.busy.value || !canPickProduct(row.bundle)"
+                :aria-label="row.productAriaLabel"
+                @click.stop="productPickerBundleId = row.bundle.id"
+              >
+                <span v-if="row.productName" class="badge">{{ row.productName }}</span>
+                <span v-else class="badge muted">{{ t.storeColProduct }}: {{ t.noValue }}</span>
+              </button>
               <button
                 type="button"
                 class="apps-tags-button"
@@ -217,8 +270,16 @@ async function applyTags(nextTagIds: string[]) {
         </div>
       </td>
       <td class="detail-cell apps-col-product">
-        <span v-if="row.productName">{{ row.productName }}</span>
-        <span v-else class="muted">{{ t.noValue }}</span>
+        <button
+          type="button"
+          class="apps-tags-button"
+          :disabled="store.busy.value || !canPickProduct(row.bundle)"
+          :aria-label="row.productAriaLabel"
+          @click.stop="productPickerBundleId = row.bundle.id"
+        >
+          <span v-if="row.productName" class="apps-product-cell-text">{{ row.productName }}</span>
+          <span v-else class="muted">{{ t.noValue }}</span>
+        </button>
       </td>
       <td class="detail-cell apps-col-tags">
         <button
@@ -248,8 +309,8 @@ async function applyTags(nextTagIds: string[]) {
         </div>
       </td>
       <td class="detail-cell apps-col-status">
-        <span class="badge" :class="row.hasDraft ? 'warning' : ''">
-          {{ row.hasDraft ? t.storeBadgeDraft : t.storeBadgePublished }}
+        <span class="badge store-status-badge" :class="storeEntityStatusClass(row.status)">
+          {{ row.statusLabel }}
         </span>
       </td>
     </template>
@@ -259,6 +320,14 @@ async function applyTags(nextTagIds: string[]) {
         v-if="versionsBundle"
         :bundle="versionsBundle"
         @close="versionsBundleId = ''"
+      />
+      <StoreBundleProductPickerDialog
+        v-if="productPickerBundle"
+        :selected-product-id="productPickerBundle.productId ?? ''"
+        :has-conflicting-fields="bundleHasOwnFields(productPickerBundle)"
+        :busy="store.busy.value"
+        @close="productPickerBundleId = ''"
+        @confirm="applyProduct"
       />
       <StoreTagPickerDialog
         v-if="tagPickerBundle"
@@ -352,6 +421,11 @@ async function applyTags(nextTagIds: string[]) {
   display: inline-flex;
   align-items: center;
   text-align: left;
+  color: var(--text);
+}
+.apps-product-cell-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .apps-tags-button:not(:disabled) {
   cursor: pointer;

@@ -109,7 +109,6 @@ func (a *Server) table() []route {
 
 		{"GET /api/shares", Read, reader, noKey, out(http.StatusOK, a.sharesPage)},
 		{"GET /api/shares/{id}/progress/{trace}", Read, reader, noKey, out(http.StatusOK, a.installationProgress)},
-		{"GET /api/shares/{id}/qr", Read, reader, noKey, raw(a.shareQr, nil)},
 		{"GET /api/shares/{id}", Read, reader, noKey, out(http.StatusOK, a.share)},
 		{"POST /api/shares/preflight", Read, reader, keyOffered, in(http.StatusOK, a.preflightShare)},
 		{"POST /api/shares", Action, reader, keyOffered, in(http.StatusCreated, a.startShare)},
@@ -157,8 +156,9 @@ func (a *Server) table() []route {
 			route{"DELETE /api/store-admin/stores/{owner}/{repo}/tags/{id}", Action, reader, noKey, storeAdminRepoOut(a, http.StatusOK, a.storeAdminDeleteTag)},
 			route{"PUT /api/store-admin/stores/{owner}/{repo}/bundles/{bundleId}", Action, reader, noKey, storeAdminRepoIn(a, http.StatusOK, a.storeAdminUpdateBundle)},
 			route{"DELETE /api/store-admin/stores/{owner}/{repo}/bundles/{bundleId}", Action, reader, noKey, storeAdminRepoOut(a, http.StatusOK, a.storeAdminDeleteBundle)},
-			route{"POST /api/store-admin/stores/{owner}/{repo}/push", Action, reader, noKey, storeAdminRepoRaw(a, a.storeAdminPushDraft, nil, wire.StoreOverview{}, wire.StoreAddEvent{})},
 			route{"GET /api/store-admin/stores/{owner}/{repo}/push", Read, reader, noKey, storeAdminRepoRaw(a, a.storeAdminWatchPush, nil, wire.StoreOverview{}, wire.StoreAddEvent{})},
+			route{"DELETE /api/store-admin/stores/{owner}/{repo}/draft", Action, reader, noKey, storeAdminRepoOut(a, http.StatusOK, a.storeAdminDiscardDraft)},
+			route{"POST /api/store-admin/stores/{owner}/{repo}/push", Action, reader, noKey, storeAdminRepoRaw(a, a.storeAdminPushDraft, nil, wire.StoreOverview{}, wire.StoreAddEvent{})},
 			route{"POST /api/store-admin/stores/{owner}/{repo}/publish", Action, reader, noKey, storeAdminRepoOut(a, http.StatusOK, a.storeAdminPublish)},
 		)
 	}

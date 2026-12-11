@@ -212,14 +212,14 @@ export function useStoreAddBatch(opts: UseStoreAddBatchOptions) {
               )
               if (peer) {
                 next.productId = peer.productId
-                next.country = peer.country
-                next.categoryIds = [...peer.categoryIds]
+                next.country = peer.productId ? '' : peer.country
+                next.categoryIds = peer.productId ? [] : [...peer.categoryIds]
                 next.tagIds = [...peer.tagIds]
               } else {
                 const existing = opts.bundles().find((bundle) => bundle.id === res.bundleId)
                 next.productId = existing?.productId ?? ''
-                next.country = existing?.country ?? ''
-                next.categoryIds = [...(existing?.categories ?? [])]
+                next.country = next.productId ? '' : (existing?.country ?? '')
+                next.categoryIds = next.productId ? [] : [...(existing?.categories ?? [])]
                 next.tagIds = [...(existing?.tags ?? [])]
               }
               next.metaResolved = true
@@ -395,6 +395,10 @@ export function useStoreAddBatch(opts: UseStoreAddBatchOptions) {
     const clean = productId.trim()
     updateItemMeta(key, (item) => {
       item.productId = clean
+      if (clean) {
+        item.country = ''
+        item.categoryIds = []
+      }
     })
   }
 
@@ -445,9 +449,9 @@ export function useStoreAddBatch(opts: UseStoreAddBatchOptions) {
 
         const addOpts: StoreAddOptions = {
           productId: item.productId,
-          categoryIds: [...item.categoryIds],
+          categoryIds: item.productId ? [] : [...item.categoryIds],
           tagIds: [...item.tagIds],
-          country: item.country,
+          country: item.productId ? '' : item.country,
           allowSameVersion: item.allowSameVersion,
         }
 

@@ -17,7 +17,20 @@ import {
 } from '../api/types.ts'
 import { browserStorage } from '../platform/browser.ts'
 import { useAlive, useLatest } from './lifetime.ts'
-import { useAction } from './useAction.ts'
+import { type ActionRunOptions, useAction } from './useAction.ts'
+
+export type StoreEntityStatus = 'added' | 'updated' | 'published'
+
+export function storeEntityStatusRank(status: StoreEntityStatus): number {
+  switch (status) {
+    case 'added':
+      return 0
+    case 'updated':
+      return 1
+    case 'published':
+      return 2
+  }
+}
 
 const repoStorageKey = productName + '.storeAdmin.repo'
 const repoPartPattern = /^[A-Za-z0-9._-]{1,100}$/
@@ -141,6 +154,57 @@ export function useStoreAdmin(errorCode: Ref<string>) {
   const productsByTagId = computed(() => groupByKeys(products.value, (p) => p.tags))
   const bundlesByCategoryId = computed(() => groupByKeys(bundles.value, (b) => b.categories))
   const productsByCategoryId = computed(() => groupByKeys(products.value, (p) => p.categories))
+  const countryUsageCounts = computed(() => {
+    const counts = new Map<string, number>()
+    const bump = (code: string | undefined) => {
+      const norm = code?.trim().toLowerCase() ?? ''
+      if (!norm) return
+      counts.set(norm, (counts.get(norm) ?? 0) + 1)
+    }
+    for (const p of products.value) bump(p.country)
+    for (const b of bundles.value) {
+      if (!b.productId) bump(b.country)
+    }
+    return counts
+  })
+  const changeSets = computed(() => {
+    const c = overview.value?.changes
+    return {
+      bundleAdded: new Set(c?.bundlesAdded ?? []),
+      bundleUpdated: new Set(c?.bundlesUpdated ?? []),
+      productAdded: new Set(c?.productsAdded ?? []),
+      productUpdated: new Set(c?.productsUpdated ?? []),
+      categoryAdded: new Set(c?.categoriesAdded ?? []),
+      categoryUpdated: new Set(c?.categoriesUpdated ?? []),
+      tagAdded: new Set(c?.tagsAdded ?? []),
+      tagUpdated: new Set(c?.tagsUpdated ?? []),
+    }
+  })
+
+  function entityStatus(
+    kind: 'bundle' | 'product' | 'category' | 'tag',
+    id: string,
+  ): StoreEntityStatus {
+    const sets = changeSets.value
+    if (kind === 'bundle') {
+      if (sets.bundleAdded.has(id)) return 'added'
+      if (sets.bundleUpdated.has(id)) return 'updated'
+      return 'published'
+    }
+    if (kind === 'product') {
+      if (sets.productAdded.has(id)) return 'added'
+      if (sets.productUpdated.has(id)) return 'updated'
+      return 'published'
+    }
+    if (kind === 'category') {
+      if (sets.categoryAdded.has(id)) return 'added'
+      if (sets.categoryUpdated.has(id)) return 'updated'
+      return 'published'
+    }
+    if (sets.tagAdded.has(id)) return 'added'
+    if (sets.tagUpdated.has(id)) return 'updated'
+    return 'published'
+  }
   const pendingPushAttach = ref(false)
 
   watch(
@@ -190,23 +254,36 @@ export function useStoreAdmin(errorCode: Ref<string>) {
     }
   }
 
-  async function runValue<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
+  async function runValue<T>(
+    name: string,
+    fn: () => Promise<T>,
+    options?: ActionRunOptions,
+  ): Promise<T | null> {
     let result: T | null = null
-    await action.run(async () => {
-      result = await fn()
-    }, name)
+    await action.run(
+      async () => {
+        result = await fn()
+      },
+      name,
+      options,
+    )
     return result
   }
 
   async function runOverview(
     name: string,
     fn: (repo: StoreRepoRef) => Promise<StoreOverview>,
+    options?: ActionRunOptions,
   ): Promise<StoreOverview | null> {
-    return runValue(name, async () => {
-      const next = await fn(currentRepo())
-      if (alive()) applyOverview(next)
-      return next
-    })
+    return runValue(
+      name,
+      async () => {
+        const next = await fn(currentRepo())
+        if (alive()) applyOverview(next)
+        return next
+      },
+      options,
+    )
   }
 
   async function loadOverviewFor(owner: string, repo: string) {
@@ -422,18 +499,34 @@ export function useStoreAdmin(errorCode: Ref<string>) {
     })
   }
 
-  function saveCategory(req: StoreCategorySaveRequest): Promise<StoreOverview | null> {
-    return runOverview('saveCategory', (repo) => storeApi.saveCategory(repo.owner, repo.repo, req))
-  }
-
-  function deleteCategory(id: string): Promise<StoreOverview | null> {
-    return runOverview('deleteCategory', (repo) =>
-      storeApi.deleteCategory(repo.owner, repo.repo, id),
+  function saveCategory(
+    req: StoreCategorySaveRequest,
+    options?: ActionRunOptions,
+  ): Promise<StoreOverview | null> {
+    return runOverview(
+      'saveCategory',
+      (repo) => storeApi.saveCategory(repo.owner, repo.repo, req),
+      options,
     )
   }
 
-  function saveProduct(req: StoreProductSaveRequest): Promise<StoreOverview | null> {
-    return runOverview('saveProduct', (repo) => storeApi.saveProduct(repo.owner, repo.repo, req))
+  function deleteCategory(id: string, options?: ActionRunOptions): Promise<StoreOverview | null> {
+    return runOverview(
+      'deleteCategory',
+      (repo) => storeApi.deleteCategory(repo.owner, repo.repo, id),
+      options,
+    )
+  }
+
+  function saveProduct(
+    req: StoreProductSaveRequest,
+    options?: ActionRunOptions,
+  ): Promise<StoreOverview | null> {
+    return runOverview(
+      'saveProduct',
+      (repo) => storeApi.saveProduct(repo.owner, repo.repo, req),
+      options,
+    )
   }
 
   function deleteProduct(id: string): Promise<StoreOverview | null> {
@@ -475,6 +568,10 @@ export function useStoreAdmin(errorCode: Ref<string>) {
     })
   }
 
+  function discardDraft(): Promise<StoreOverview | null> {
+    return runOverview('discardDraft', (repo) => storeApi.discardDraft(repo.owner, repo.repo))
+  }
+
   return {
     stores,
     selectedSlug,
@@ -501,6 +598,8 @@ export function useStoreAdmin(errorCode: Ref<string>) {
     productsByTagId,
     bundlesByCategoryId,
     productsByCategoryId,
+    countryUsageCounts,
+    entityStatus,
     loadStores,
     selectStore,
     applyOverview,
@@ -522,5 +621,6 @@ export function useStoreAdmin(errorCode: Ref<string>) {
     updateBundle,
     deleteBundle,
     publish,
+    discardDraft,
   }
 }

@@ -258,8 +258,8 @@ func TestProjectV1ProjectionAndV2ForwardCompat(t *testing.T) {
 	if _, err := ReadIndexZip(legacyZip); err == nil {
 		t.Fatalf("expected ReadIndexZip to reject legacy v1 archive")
 	}
-	if _, err := DecodeYaml(legacyYaml); err == nil {
-		t.Fatalf("expected DecodeYaml to reject legacy v1 YAML")
+	if _, err := DecodeYaml(legacyYaml); !errors.Is(err, ErrLegacyFormatVersion) {
+		t.Fatalf("expected ErrLegacyFormatVersion for legacy v1 YAML, got %v", err)
 	}
 
 	v2Yaml, err := EncodeYaml(idx)
@@ -403,20 +403,48 @@ func TestV2OpsCategoriesProductsTagsBundlesAndReleaseNotes(t *testing.T) {
 	if p, _, _ := FindProduct(idx, prod1.Id); !slices.Equal(p.Categories, []string{"banks"}) {
 		t.Fatalf("expected SaveCategory rename to update product ref, got %v", p.Categories)
 	}
-	if _, err := SaveCategory(&idx, "banks", "banks", LocalizedText{"en": "Banks", "ru": "Банки"}, nil, []string{}, []string{"com.example.app"}); err != nil {
+	// Cannot attach a bundle already assigned to a product, and cannot detach a product's last category.
+	if _, err := SaveCategory(&idx, "banks", "banks", LocalizedText{"en": "Banks", "ru": "Банки"}, nil, nil, []string{"com.example.app"}); !errors.Is(err, ErrBundleAssignedToProduct) {
+		t.Fatalf("expected ErrBundleAssignedToProduct, got %v", err)
+	}
+	if _, err := SaveCategory(&idx, "banks", "banks", LocalizedText{"en": "Banks", "ru": "Банки"}, nil, []string{}, nil); !errors.Is(err, ErrCategoryRequiredByProducts) {
+		t.Fatalf("expected ErrCategoryRequiredByProducts on detach, got %v", err)
+	}
+	if _, err := DeleteCategory(&idx, "banks"); !errors.Is(err, ErrCategoryRequiredByProducts) {
+		t.Fatalf("expected ErrCategoryRequiredByProducts on delete, got %v", err)
+	}
+	// Assigning a product clears bundle country/categories/aliases, while preserving name/tags/description.
+	desc := LocalizedText{"ru": "Нужна активация:\n[Активировать](logistin://common-host/facadeHost?qr=123)"}
+	if err := UpdateBundleMeta(&idx, "com.example.app", prod1.Id, "Renamed Bundle", "KZ", []string{"banks"}, []string{tag1.Id}, []string{"Alias"}, desc); err != nil {
 		t.Fatal(err)
 	}
-	if p, _, _ := FindProduct(idx, prod1.Id); len(p.Categories) != 0 {
-		t.Fatalf("expected SaveCategory membership sync to detach product, got %v", p.Categories)
+	if b, _, _ := FindBundle(idx, "com.example.app"); b.Country != "" || len(b.Categories) != 0 || len(b.Aliases) != 0 || b.Name != "Renamed Bundle" || !b.Description.Equal(desc) {
+		t.Fatalf("unexpected UpdateBundleMeta result with product: %+v", b)
 	}
-	if b, _, _ := FindBundle(idx, "com.example.app"); !slices.Equal(b.Categories, []string{"banks"}) {
-		t.Fatalf("expected SaveCategory membership sync to attach bundle, got %v", b.Categories)
-	}
-	if err := UpdateBundleMeta(&idx, "com.example.app", prod1.Id, "Renamed Bundle", "KZ", []string{"banks"}, []string{tag1.Id}, []string{"Alias"}); err != nil {
+	// Standalone bundle keeps country/categories/aliases/description.
+	if err := UpdateBundleMeta(&idx, "com.example.app", "", "Renamed Bundle", "KZ", []string{"banks"}, []string{tag1.Id}, []string{"Alias"}, desc); err != nil {
 		t.Fatal(err)
 	}
-	if b, _, _ := FindBundle(idx, "com.example.app"); b.Country != "kz" || b.Name != "Renamed Bundle" {
-		t.Fatalf("unexpected UpdateBundleMeta result: %+v", b)
+	if b, _, _ := FindBundle(idx, "com.example.app"); b.Country != "kz" || !slices.Equal(b.Categories, []string{"banks"}) || !slices.Equal(b.Aliases, []string{"Alias"}) {
+		t.Fatalf("unexpected UpdateBundleMeta standalone result: %+v", b)
+	}
+	// Re-link bundle to product via SaveProduct and verify roundtrip + EntityChanges.
+	if _, err := SaveProduct(&idx, prod1.Id, "Example Product", []string{"ExProd"}, iconNew, "RU", []string{"banks"}, []string{tag1.Id}, []string{"com.example.app"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _, _ := FindBundle(idx, "com.example.app"); b.ProductId != prod1.Id || b.Country != "" || len(b.Categories) != 0 || len(b.Aliases) != 0 || !b.Description.Equal(desc) {
+		t.Fatalf("expected SaveProduct to clear bundle country/categories/aliases while keeping description: %+v", b)
+	}
+	rawYaml, err := EncodeYaml(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedIdx, err := DecodeYaml(rawYaml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _, _ := FindBundle(decodedIdx, "com.example.app"); !b.Description.Equal(desc) {
+		t.Fatalf("description roundtrip mismatch: got %+v, want %+v", b.Description, desc)
 	}
 
 	diff := ComputeDiff(nil, idx)
@@ -424,7 +452,7 @@ func TestV2OpsCategoriesProductsTagsBundlesAndReleaseNotes(t *testing.T) {
 	for _, want := range []string{
 		"Release `2026-12-09-001` — 1 bundle (2 versions total).",
 		"### Bundles added — 1 bundle (2 versions)",
-		"[Example Product, Russian]: `com.example.app`",
+		"[Example Product]: `com.example.app`",
 		"### Products added — 1 product",
 		"### Categories added — 1 category",
 		"### Tags added — 1 tag",
@@ -433,14 +461,30 @@ func TestV2OpsCategoriesProductsTagsBundlesAndReleaseNotes(t *testing.T) {
 			t.Fatalf("missing %q in notes:\n%s", want, notes)
 		}
 	}
+	if strings.Contains(notes, "Example Product, Russian") {
+		t.Fatalf("did not expect tag name in bundle label:\n%s", notes)
+	}
 
+	// Required product fields and second product conflict.
+	if _, err := SaveProduct(&idx, "", "", nil, "", "", nil, nil, nil); !errors.Is(err, ErrInvalidProduct) {
+		t.Fatalf("expected ErrInvalidProduct, got %v", err)
+	} else {
+		var pErr *ProductValidationError
+		if !errors.As(err, &pErr) || !slices.Equal(pErr.MissingFields, []string{"name", "icon", "country", "categories"}) {
+			t.Fatalf("unexpected ProductValidationError: %+v", pErr)
+		}
+	}
+	if _, err := SaveProduct(&idx, "", "Another Product", nil, iconNew, "RU", []string{"banks"}, nil, []string{"com.example.app"}); !errors.Is(err, ErrBundleAssignedToProduct) {
+		t.Fatalf("expected ErrBundleAssignedToProduct for second product, got %v", err)
+	}
+
+	if _, err := DeleteProduct(&idx, prod1.Id); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := DeleteCategory(&idx, "banks"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := DeleteTag(&idx, tag1.Id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := DeleteProduct(&idx, prod1.Id); err != nil {
 		t.Fatal(err)
 	}
 	if b, _, _ := FindBundle(idx, "com.example.app"); b.ProductId != "" || len(b.Categories) != 0 || len(b.Tags) != 0 {
@@ -459,6 +503,203 @@ func TestV2OpsCategoriesProductsTagsBundlesAndReleaseNotes(t *testing.T) {
 	}
 	if _, ok := DeleteBundle(&idx, "com.example.app"); ok {
 		t.Fatal("expected DeleteBundle on missing bundle to return false")
+	}
+}
+
+func TestSaveCategoryWithLegacyProductOwnedBundles(t *testing.T) {
+	iconName, _ := makeTestIcon(t, color.NRGBA{R: 12, G: 34, B: 56, A: 255})
+	prodId := NewProductId()
+	idx := Index{
+		Version: FormatVersion,
+		Categories: []Category{
+			{Id: "finance", Name: LocalizedText{"en": "Finance", "ru": "Финансы"}},
+		},
+		Products: []Product{
+			{Id: prodId, Name: "Bank", Icon: iconName, Country: "ru", Categories: []string{"finance"}},
+		},
+		Bundles: []Bundle{
+			// Legacy index entry carrying both productId and own categories.
+			{Id: "com.legacy.app", ProductId: prodId, Name: "Legacy App", Categories: []string{"finance"}},
+			// Product-owned bundle without direct category membership.
+			{Id: "com.clean.app", ProductId: prodId, Name: "Clean App"},
+		},
+	}
+
+	// Updating category text/aliases with existing legacy bundle still selected succeeds.
+	if _, err := SaveCategory(&idx, "finance", "finance", LocalizedText{"en": "Finance", "ru": "Финансы и банки"}, []string{"Money"}, []string{prodId}, []string{"com.legacy.app"}); err != nil {
+		t.Fatalf("unexpected error editing category text with legacy bundle: %v", err)
+	}
+
+	// Newly attaching another product-owned bundle that did not have prevId is still rejected.
+	if _, err := SaveCategory(&idx, "finance", "finance", LocalizedText{"en": "Finance", "ru": "Финансы и банки"}, []string{"Money"}, []string{prodId}, []string{"com.legacy.app", "com.clean.app"}); !errors.Is(err, ErrBundleAssignedToProduct) {
+		t.Fatalf("expected ErrBundleAssignedToProduct when attaching clean product-owned bundle, got %v", err)
+	}
+
+	// Renaming category slug updates both product and legacy bundle references.
+	if _, err := SaveCategory(&idx, "finance", "banks", LocalizedText{"en": "Banks", "ru": "Банки"}, []string{"Money"}, []string{prodId}, []string{"com.legacy.app"}); err != nil {
+		t.Fatalf("unexpected error renaming category with legacy bundle: %v", err)
+	}
+	if p, _, _ := FindProduct(idx, prodId); !slices.Equal(p.Categories, []string{"banks"}) {
+		t.Fatalf("expected product categories updated to [banks], got %v", p.Categories)
+	}
+	if b, _, _ := FindBundle(idx, "com.legacy.app"); !slices.Equal(b.Categories, []string{"banks"}) {
+		t.Fatalf("expected legacy bundle categories updated to [banks], got %v", b.Categories)
+	}
+
+	// Detaching the legacy bundle by omitting it from bundleIds succeeds and clears its direct reference.
+	if _, err := SaveCategory(&idx, "banks", "banks", LocalizedText{"en": "Banks", "ru": "Банки"}, []string{"Money"}, []string{prodId}, []string{}); err != nil {
+		t.Fatalf("unexpected error detaching legacy bundle: %v", err)
+	}
+	if b, _, _ := FindBundle(idx, "com.legacy.app"); len(b.Categories) != 0 {
+		t.Fatalf("expected legacy bundle categories cleared, got %v", b.Categories)
+	}
+}
+
+func TestComputeDiffAndChangesSuppressNoiseOnCategoryRename(t *testing.T) {
+	iconName, _ := makeTestIcon(t, color.NRGBA{R: 12, G: 34, B: 56, A: 255})
+	prodId := NewProductId()
+	base := Index{
+		Version:   FormatVersion,
+		ReleaseId: "2026-12-10-001",
+		Categories: []Category{
+			{Id: "finance", Name: LocalizedText{"en": "Finance", "ru": "Финансы"}},
+			{Id: "payments", Name: LocalizedText{"en": "Payments", "ru": "Платежи"}},
+		},
+		Products: []Product{
+			{
+				Id:         prodId,
+				Name:       "Alpha Bank",
+				Icon:       iconName,
+				Country:    "ru",
+				Categories: []string{"finance", "payments"},
+			},
+		},
+		Bundles: []Bundle{
+			{
+				Id:         "com.example.standalone",
+				Name:       "Standalone App",
+				Country:    "ru",
+				Categories: []string{"finance", "payments"},
+				Versions: []Version{
+					{Version: "1.0", Build: "1", CdHash: "cd-1"},
+				},
+			},
+		},
+	}
+
+	// 1. Rename slug only (`finance` -> `banks`): category order in products/bundles shifts,
+	//    but neither ProductsUpdated nor BundlesUpdated should be reported.
+	slugRenamed := Index{
+		Version:    FormatVersion,
+		ReleaseId:  "2026-12-11-001",
+		Categories: slices.Clone(base.Categories),
+		Products:   slices.Clone(base.Products),
+		Bundles:    slices.Clone(base.Bundles),
+	}
+	slugRenamed.Products[0].Categories = slices.Clone(base.Products[0].Categories)
+	slugRenamed.Bundles[0].Categories = slices.Clone(base.Bundles[0].Categories)
+	if _, err := SaveCategory(&slugRenamed, "finance", "banks", LocalizedText{"en": "Finance", "ru": "Финансы"}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	diff1 := ComputeDiff(&base, slugRenamed)
+	changes1 := ComputeEntityChanges(&base, slugRenamed)
+	if len(diff1.CategoriesAdded) != 0 || len(diff1.CategoriesRemoved) != 0 || !slices.Equal(diff1.CategoriesUpdated, []string{"Finance"}) {
+		t.Fatalf("unexpected category diff on slug rename: %+v", diff1)
+	}
+	if len(diff1.ProductsUpdated) != 0 || len(diff1.BundlesUpdated) != 0 {
+		t.Fatalf("expected no ProductsUpdated/BundlesUpdated on category slug rename, got products=%v bundles=%v", diff1.ProductsUpdated, diff1.BundlesUpdated)
+	}
+	if !slices.Equal(changes1.CategoriesUpdated, []string{"banks"}) || len(changes1.CategoriesAdded) != 0 || len(changes1.ProductsUpdated) != 0 || len(changes1.BundlesUpdated) != 0 {
+		t.Fatalf("unexpected entity changes on slug rename: %+v", changes1)
+	}
+	notes1 := FormatReleaseNotes(slugRenamed, &base, diff1)
+	if !strings.Contains(notes1, "### Categories updated — 1 category\n- Finance\n") {
+		t.Fatalf("expected Categories updated in release notes:\n%s", notes1)
+	}
+	if strings.Contains(notes1, "### Products updated") || strings.Contains(notes1, "### Bundles updated") {
+		t.Fatalf("did not expect Products/Bundles updated in release notes:\n%s", notes1)
+	}
+
+	// 2. Rename both slug and title (`finance` -> `banks` / "Banks") with matching members:
+	//    still reports only the updated category.
+	bothRenamed := Index{
+		Version:    FormatVersion,
+		ReleaseId:  "2026-12-11-001",
+		Categories: slices.Clone(base.Categories),
+		Products:   slices.Clone(base.Products),
+		Bundles:    slices.Clone(base.Bundles),
+	}
+	bothRenamed.Products[0].Categories = slices.Clone(base.Products[0].Categories)
+	bothRenamed.Bundles[0].Categories = slices.Clone(base.Bundles[0].Categories)
+	if _, err := SaveCategory(&bothRenamed, "finance", "banks", LocalizedText{"en": "Banks", "ru": "Банки"}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	diff2 := ComputeDiff(&base, bothRenamed)
+	changes2 := ComputeEntityChanges(&base, bothRenamed)
+	if len(diff2.CategoriesAdded) != 0 || len(diff2.CategoriesRemoved) != 0 || !slices.Equal(diff2.CategoriesUpdated, []string{"Banks"}) {
+		t.Fatalf("unexpected category diff on slug+title rename: %+v", diff2)
+	}
+	if len(diff2.ProductsUpdated) != 0 || len(diff2.BundlesUpdated) != 0 {
+		t.Fatalf("expected no ProductsUpdated/BundlesUpdated on slug+title rename, got products=%v bundles=%v", diff2.ProductsUpdated, diff2.BundlesUpdated)
+	}
+	if !slices.Equal(changes2.CategoriesUpdated, []string{"banks"}) || len(changes2.ProductsUpdated) != 0 || len(changes2.BundlesUpdated) != 0 {
+		t.Fatalf("unexpected entity changes on slug+title rename: %+v", changes2)
+	}
+
+	// 3. Unrelated edit on a bundle alongside a category rename still reports that bundle as updated.
+	withBundleEdit := Index{
+		Version:    FormatVersion,
+		ReleaseId:  "2026-12-11-001",
+		Categories: slices.Clone(bothRenamed.Categories),
+		Products:   slices.Clone(bothRenamed.Products),
+		Bundles:    slices.Clone(bothRenamed.Bundles),
+	}
+	withBundleEdit.Bundles[0].Name = "Standalone App Renamed"
+	diff3 := ComputeDiff(&base, withBundleEdit)
+	changes3 := ComputeEntityChanges(&base, withBundleEdit)
+	if !slices.Equal(diff3.BundlesUpdated, []string{"com.example.standalone"}) || len(diff3.ProductsUpdated) != 0 {
+		t.Fatalf("expected only edited bundle updated alongside category rename, got diff=%+v", diff3)
+	}
+	if !slices.Equal(changes3.BundlesUpdated, []string{"com.example.standalone"}) || len(changes3.ProductsUpdated) != 0 {
+		t.Fatalf("expected only edited bundle in EntityChanges, got %+v", changes3)
+	}
+
+	// 4. Deleting a category and adding a different unrelated category reports removed + added + affected bundle.
+	deletedAndAdded := Index{
+		Version:   FormatVersion,
+		ReleaseId: "2026-12-11-001",
+		Categories: []Category{
+			{Id: "payments", Name: LocalizedText{"en": "Payments", "ru": "Платежи"}},
+			{Id: "games", Name: LocalizedText{"en": "Games", "ru": "Игры"}},
+		},
+		Products: []Product{
+			{
+				Id:         prodId,
+				Name:       "Alpha Bank",
+				Icon:       iconName,
+				Country:    "ru",
+				Categories: []string{"payments"},
+			},
+		},
+		Bundles: []Bundle{
+			{
+				Id:         "com.example.standalone",
+				Name:       "Standalone App",
+				Country:    "ru",
+				Categories: []string{"payments"},
+				Versions: []Version{
+					{Version: "1.0", Build: "1", CdHash: "cd-1"},
+				},
+			},
+		},
+	}
+	diff4 := ComputeDiff(&base, deletedAndAdded)
+	if !slices.Equal(diff4.CategoriesRemoved, []string{"Finance"}) || !slices.Equal(diff4.CategoriesAdded, []string{"Games"}) {
+		t.Fatalf("expected CategoriesRemoved=[Finance] and CategoriesAdded=[Games], got %+v", diff4)
+	}
+	if !slices.Equal(diff4.ProductsUpdated, []string{"Alpha Bank"}) || !slices.Equal(diff4.BundlesUpdated, []string{"com.example.standalone"}) {
+		t.Fatalf("expected affected product and bundle updated when category was truly removed, got %+v", diff4)
 	}
 }
 

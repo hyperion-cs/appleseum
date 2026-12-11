@@ -55,12 +55,13 @@ type catalogEntry struct {
 }
 
 type catalogCache struct {
-	entries     []catalogEntry
-	byId        map[string]catalogEntry
-	byBundle    map[string]int
-	bundleIcons map[string]string
-	bundleTags  map[string][]wire.StoreTag
-	facets      wire.StoreFacets
+	entries            []catalogEntry
+	byId               map[string]catalogEntry
+	byBundle           map[string]int
+	bundleIcons        map[string]string
+	bundleTags         map[string][]wire.StoreTag
+	bundleDescriptions map[string]storeindex.LocalizedText
+	facets             wire.StoreFacets
 }
 
 type storeRow struct {
@@ -78,7 +79,16 @@ type storeDownloadChoice struct {
 func (s *Service) Stores(ctx context.Context) wire.StoreListResult {
 	out := make([]wire.StoreSourceInfo, 0, len(s.order))
 	for _, id := range s.order {
-		out = append(out, s.snapshotInfo(ctx, s.stores[id]))
+		entry := s.stores[id]
+		if entry.cfg.Draft && entry.cfg.LocalSnapshot != nil {
+			idx, _, _, info, err := s.localSnapshot(ctx, entry)
+			if err != nil || idx == nil {
+				continue
+			}
+			out = append(out, info)
+			continue
+		}
+		out = append(out, s.snapshotInfo(ctx, entry))
 	}
 	return wire.StoreListResult{
 		Stores:   out,
@@ -416,14 +426,16 @@ func (s *Service) libraryMatcher(ctx context.Context, scope db.Scope) (*libraryM
 
 func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 	cache := &catalogCache{
-		byId:        make(map[string]catalogEntry),
-		byBundle:    make(map[string]int),
-		bundleIcons: make(map[string]string),
-		bundleTags:  make(map[string][]wire.StoreTag),
+		byId:               make(map[string]catalogEntry),
+		byBundle:           make(map[string]int),
+		bundleIcons:        make(map[string]string),
+		bundleTags:         make(map[string][]wire.StoreTag),
+		bundleDescriptions: make(map[string]storeindex.LocalizedText),
 		facets: wire.StoreFacets{
-			Countries:  []string{},
-			Categories: []wire.StoreCategory{},
-			Tags:       []wire.StoreTag{},
+			Countries:     []string{},
+			CountryCounts: make(map[string]int),
+			Categories:    []wire.StoreCategory{},
+			Tags:          []wire.StoreTag{},
 		},
 	}
 	if idx == nil {
@@ -448,6 +460,9 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 			if bTags, _, _, _ := resolveTags(b.Tags, tagById); len(bTags) > 0 {
 				cache.bundleTags[b.Id] = bTags
 			}
+		}
+		if len(b.Description) > 0 {
+			cache.bundleDescriptions[b.Id] = b.Description.Clone()
 		}
 		if b.ProductId != "" {
 			bundlesByProd[b.ProductId] = append(bundlesByProd[b.ProductId], b)
@@ -502,27 +517,19 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 		latest := allVers[0]
 		icon := prod.Icon
 		country := prod.Country
-		if country == "" {
-			country = latest.bundle.Country
-		}
 
-		catIds := make([]string, 0, len(prod.Categories))
-		catIds = append(catIds, prod.Categories...)
-		var bundleAliases []string
 		searchFields := []string{prod.Name}
 		searchFields = append(searchFields, prod.Aliases...)
 		for _, b := range members {
-			catIds = append(catIds, b.Categories...)
-			bundleAliases = append(bundleAliases, b.Aliases...)
-			searchFields = appendBundleSearchFields(searchFields, b)
+			searchFields = appendBundleSearchFields(searchFields, b, false)
 		}
 
-		cats, catSet, catSearch, catAliases := resolveCategories(catIds, catById, catSortKey)
+		cats, catSet, catSearch, catAliases := resolveCategories(prod.Categories, catById, catSortKey)
 		tags, tagSet, tagSearch, tagAliases := resolveTags(prod.Tags, tagById)
 		searchFields = append(searchFields, catSearch...)
 		searchFields = append(searchFields, tagSearch...)
 
-		aliases := collectUniqueStrings(prod.Aliases, bundleAliases, catAliases, tagAliases)
+		aliases := collectUniqueStrings(prod.Aliases, catAliases, tagAliases)
 		appendEntry(catalogEntry{
 			id:          "product:" + prod.Id,
 			productId:   prod.Id,
@@ -551,7 +558,7 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 		latest := allVers[0]
 		cats, catSet, catSearch, catAliases := resolveCategories(b.Categories, catById, catSortKey)
 		tags, tagSet, tagSearch, tagAliases := resolveTags(b.Tags, tagById)
-		searchFields := appendBundleSearchFields(nil, b)
+		searchFields := appendBundleSearchFields(nil, b, true)
 		searchFields = append(searchFields, catSearch...)
 		searchFields = append(searchFields, tagSearch...)
 
@@ -575,14 +582,14 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 	}
 
 	// Build facets from the full unfiltered catalog.
-	countrySet := make(map[string]bool)
+	countryCounts := make(map[string]int)
 	usedCats := make(map[string]wire.StoreCategory)
 	usedTags := make(map[string]wire.StoreTag)
 	for _, ce := range cache.entries {
 		if ce.country == "" {
 			cache.facets.HasNoCountry = true
 		} else {
-			countrySet[ce.country] = true
+			countryCounts[ce.country]++
 		}
 		for _, c := range ce.categories {
 			usedCats[c.Id] = c
@@ -591,10 +598,16 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 			usedTags[t.Id] = t
 		}
 	}
-	for c := range countrySet {
+	cache.facets.CountryCounts = countryCounts
+	for c := range countryCounts {
 		cache.facets.Countries = append(cache.facets.Countries, c)
 	}
-	slices.Sort(cache.facets.Countries)
+	slices.SortFunc(cache.facets.Countries, func(a, b string) int {
+		if c := cmp.Compare(countryCounts[b], countryCounts[a]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
 	for _, c := range usedCats {
 		cache.facets.Categories = append(cache.facets.Categories, c)
 	}
@@ -688,12 +701,15 @@ func resolveTags(ids []string, tagById map[string]storeindex.Tag) ([]wire.StoreT
 	return out, set, searchFields, aliases
 }
 
-func appendBundleSearchFields(dst []string, b storeindex.Bundle) []string {
+func appendBundleSearchFields(dst []string, b storeindex.Bundle, includeAliases bool) []string {
 	dst = append(dst, b.Name, b.Id, b.DeveloperName)
 	if b.AppStoreId > 0 {
 		dst = append(dst, strconv.FormatUint(b.AppStoreId, 10))
 	}
-	return append(dst, b.Aliases...)
+	if includeAliases {
+		dst = append(dst, b.Aliases...)
+	}
+	return dst
 }
 
 func compareStoreTags(a, b wire.StoreTag) int {

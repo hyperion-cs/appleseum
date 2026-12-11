@@ -64,6 +64,13 @@ func Text(value string, max int) bool {
 	return len(value) <= max && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
+// MultilineText reports whether value is valid UTF-8 of at most max bytes without control characters other than LF/CR/TAB.
+func MultilineText(value string, max int) bool {
+	return len(value) <= max && utf8.ValidString(value) && !strings.ContainsFunc(value, func(r rune) bool {
+		return r != '\n' && r != '\r' && r != '\t' && unicode.IsControl(r)
+	})
+}
+
 // Search reports whether a query is empty or long enough for the search index.
 func Search(value string) bool {
 	return Text(value, maxQueryLength) && (value == "" || utf8.RuneCountInString(value) >= MinSearchLength)

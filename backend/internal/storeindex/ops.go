@@ -261,6 +261,29 @@ func SaveCategory(idx *Index, prevId, id string, name LocalizedText, aliases, pr
 		}
 	}
 
+	if wantBundles != nil {
+		var assignedConflicts []string
+		for _, b := range idx.Bundles {
+			if wantBundles[b.Id] && b.ProductId != "" && (prevId == "" || !slices.Contains(b.Categories, prevId)) {
+				assignedConflicts = append(assignedConflicts, b.Id)
+			}
+		}
+		if len(assignedConflicts) > 0 {
+			return Category{}, &BundleAssignedError{BundleIds: assignedConflicts}
+		}
+	}
+	if wantProducts != nil && prevId != "" {
+		var blocked []string
+		for _, p := range idx.Products {
+			if slices.Contains(p.Categories, prevId) && !wantProducts[p.Id] && len(p.Categories) <= 1 {
+				blocked = append(blocked, p.Id)
+			}
+		}
+		if len(blocked) > 0 {
+			return Category{}, &CategoryRequiredError{ProductIds: blocked}
+		}
+	}
+
 	cat := Category{
 		Id:      id,
 		Name:    normName,
@@ -301,6 +324,15 @@ func DeleteCategory(idx *Index, id string) (Category, error) {
 	removed, pos, found := FindCategory(*idx, id)
 	if !found {
 		return Category{}, fmt.Errorf("%w: category %q", ErrNotFound, id)
+	}
+	var blocked []string
+	for _, p := range idx.Products {
+		if slices.Contains(p.Categories, removed.Id) && len(p.Categories) <= 1 {
+			blocked = append(blocked, p.Id)
+		}
+	}
+	if len(blocked) > 0 {
+		return Category{}, &CategoryRequiredError{ProductIds: blocked}
 	}
 	idx.Categories = slices.Delete(idx.Categories, pos, pos+1)
 	for i := range idx.Products {
@@ -434,9 +466,6 @@ func SaveProduct(idx *Index, id, name string, aliases []string, icon, country st
 	name = strings.TrimSpace(name)
 	icon = strings.TrimSpace(icon)
 	country = NormalizeCountryCode(country)
-	if name == "" {
-		return Product{}, fmt.Errorf("%w: product name is required", ErrInvalidProduct)
-	}
 	if icon != "" && !ValidIconName(icon) {
 		return Product{}, fmt.Errorf("%w: invalid icon filename %q", ErrInvalidProduct, icon)
 	}
@@ -446,6 +475,22 @@ func SaveProduct(idx *Index, id, name string, aliases []string, icon, country st
 	cleanCats, cleanTags, err := validateRefSelection(*idx, categoryIds, tagIds)
 	if err != nil {
 		return Product{}, err
+	}
+	var missing []string
+	if name == "" {
+		missing = append(missing, "name")
+	}
+	if icon == "" {
+		missing = append(missing, "icon")
+	}
+	if country == "" {
+		missing = append(missing, "country")
+	}
+	if len(cleanCats) == 0 {
+		missing = append(missing, "categories")
+	}
+	if len(missing) > 0 {
+		return Product{}, &ProductValidationError{MissingFields: missing}
 	}
 	wantBundles, err := resolveBundleIdSet(*idx, bundleIds)
 	if err != nil {
@@ -459,6 +504,15 @@ func SaveProduct(idx *Index, id, name string, aliases []string, icon, country st
 			return Product{}, fmt.Errorf("%w: product %q", ErrNotFound, id)
 		}
 		targetIdx = pos
+	}
+	var assignedConflicts []string
+	for _, b := range idx.Bundles {
+		if wantBundles[b.Id] && b.ProductId != "" && b.ProductId != id {
+			assignedConflicts = append(assignedConflicts, b.Id)
+		}
+	}
+	if len(assignedConflicts) > 0 {
+		return Product{}, &BundleAssignedError{BundleIds: assignedConflicts}
 	}
 
 	var savedId string
@@ -488,6 +542,9 @@ func SaveProduct(idx *Index, id, name string, aliases []string, icon, country st
 		b := &idx.Bundles[i]
 		if wantBundles[b.Id] {
 			b.ProductId = savedId
+			b.Country = ""
+			b.Categories = nil
+			b.Aliases = nil
 		} else if b.ProductId == savedId {
 			b.ProductId = ""
 		}
@@ -518,8 +575,8 @@ func DeleteProduct(idx *Index, id string) (Product, error) {
 	return removed, nil
 }
 
-// UpdateBundleMeta updates a bundle's product link, manual display name, country, categories, tags, and search aliases.
-func UpdateBundleMeta(idx *Index, bundleId, productId, name, country string, categoryIds, tagIds, aliases []string) error {
+// UpdateBundleMeta updates a bundle's product link, manual display name, country, categories, tags, aliases, and description.
+func UpdateBundleMeta(idx *Index, bundleId, productId, name, country string, categoryIds, tagIds, aliases []string, description LocalizedText) error {
 	if idx == nil {
 		return nil
 	}
@@ -537,7 +594,17 @@ func UpdateBundleMeta(idx *Index, bundleId, productId, name, country string, cat
 	if country != "" && !ValidCountryCode(country) {
 		return fmt.Errorf("%w: %q", ErrInvalidCountry, country)
 	}
-	cleanCats, cleanTags, err := validateRefSelection(*idx, categoryIds, tagIds)
+	normDesc := NormalizeLocalizedMultilineText(description)
+	if err := ValidateOptionalLocalizedMultilineText(normDesc, "bundle "+bundleId+" description"); err != nil {
+		return err
+	}
+	var cleanCats, cleanTags []string
+	var err error
+	if productId != "" {
+		_, cleanTags, err = validateRefSelection(*idx, nil, tagIds)
+	} else {
+		cleanCats, cleanTags, err = validateRefSelection(*idx, categoryIds, tagIds)
+	}
 	if err != nil {
 		return err
 	}
@@ -546,10 +613,17 @@ func UpdateBundleMeta(idx *Index, bundleId, productId, name, country string, cat
 		b.Name = trimmedName
 	}
 	b.ProductId = productId
-	b.Country = country
-	b.Categories = cleanCats
 	b.Tags = cleanTags
-	b.Aliases = uniqueNonEmpty(aliases)
+	b.Description = normDesc
+	if productId != "" {
+		b.Country = ""
+		b.Categories = nil
+		b.Aliases = nil
+	} else {
+		b.Country = country
+		b.Categories = cleanCats
+		b.Aliases = uniqueNonEmpty(aliases)
+	}
 	Canonicalize(idx)
 	return nil
 }
@@ -632,345 +706,6 @@ func FormatChecksums(entries map[string]string) []byte {
 		fmt.Fprintf(&b, "%s  %s\n", entries[name], name)
 	}
 	return []byte(b.String())
-}
-
-// ComputeDiff computes the release diff between the last published release index (nil on initial release) and active.
-func ComputeDiff(latest *Index, active Index) ReleaseDiff {
-	var diff ReleaseDiff
-	if latest == nil {
-		for _, b := range active.Bundles {
-			for _, ver := range b.Versions {
-				diff.Added = append(diff.Added, VersionRef{
-					BundleId: b.Id,
-					Version:  ver.Version,
-					Build:    ver.Build,
-				})
-			}
-		}
-		for _, cat := range active.Categories {
-			diff.CategoriesAdded = append(diff.CategoriesAdded, cat.Name.Primary())
-		}
-		for _, prod := range active.Products {
-			diff.ProductsAdded = append(diff.ProductsAdded, prod.Name)
-		}
-		for _, tag := range active.Tags {
-			diff.TagsAdded = append(diff.TagsAdded, tag.Name.Primary())
-		}
-		return diff
-	}
-
-	latestVersions := make(map[string]bool)
-	latestBundles := make(map[string]Bundle, len(latest.Bundles))
-	for _, b := range latest.Bundles {
-		latestBundles[b.Id] = b
-		for _, ver := range b.Versions {
-			latestVersions[b.Id+":"+ver.CdHash] = true
-		}
-	}
-
-	activeVersions := make(map[string]bool)
-	for _, b := range active.Bundles {
-		for _, ver := range b.Versions {
-			key := b.Id + ":" + ver.CdHash
-			activeVersions[key] = true
-			if !latestVersions[key] {
-				diff.Added = append(diff.Added, VersionRef{
-					BundleId: b.Id,
-					Version:  ver.Version,
-					Build:    ver.Build,
-				})
-			}
-		}
-		if prev, exists := latestBundles[b.Id]; exists && bundleMetaChanged(prev, b) {
-			diff.BundlesUpdated = append(diff.BundlesUpdated, b.Id)
-		}
-	}
-
-	for _, b := range latest.Bundles {
-		for _, ver := range b.Versions {
-			if !activeVersions[b.Id+":"+ver.CdHash] {
-				diff.Removed = append(diff.Removed, VersionRef{
-					BundleId: b.Id,
-					Version:  ver.Version,
-					Build:    ver.Build,
-				})
-			}
-		}
-	}
-
-	diff.CategoriesAdded, diff.CategoriesUpdated, diff.CategoriesRemoved = diffNamedEntities(
-		latest.Categories,
-		active.Categories,
-		func(c Category) string { return c.Id },
-		func(c Category) string { return c.Name.Primary() },
-		func(a, b Category) bool { return !a.Name.Equal(b.Name) || !slices.Equal(a.Aliases, b.Aliases) },
-	)
-	diff.ProductsAdded, diff.ProductsUpdated, diff.ProductsRemoved = diffNamedEntities(
-		latest.Products,
-		active.Products,
-		func(p Product) string { return p.Id },
-		func(p Product) string { return p.Name },
-		productMetaChanged,
-	)
-	diff.TagsAdded, diff.TagsUpdated, diff.TagsRemoved = diffNamedEntities(
-		latest.Tags,
-		active.Tags,
-		func(t Tag) string { return t.Id },
-		func(t Tag) string { return t.Name.Primary() },
-		func(a, b Tag) bool {
-			return !a.Name.Equal(b.Name) || a.Color != b.Color || a.Weight != b.Weight || !slices.Equal(a.Aliases, b.Aliases)
-		},
-	)
-	return diff
-}
-
-func bundleMetaChanged(a, b Bundle) bool {
-	return a.ProductId != b.ProductId ||
-		a.Name != b.Name ||
-		a.Country != b.Country ||
-		!slices.Equal(a.Categories, b.Categories) ||
-		!slices.Equal(a.Tags, b.Tags) ||
-		!slices.Equal(a.Aliases, b.Aliases)
-}
-
-func productMetaChanged(a, b Product) bool {
-	return a.Name != b.Name ||
-		a.Icon != b.Icon ||
-		a.Country != b.Country ||
-		!slices.Equal(a.Categories, b.Categories) ||
-		!slices.Equal(a.Tags, b.Tags) ||
-		!slices.Equal(a.Aliases, b.Aliases)
-}
-
-func diffNamedEntities[T any](
-	prevList, nextList []T,
-	getId func(T) string,
-	getName func(T) string,
-	changed func(T, T) bool,
-) (added, updated, removed []string) {
-	prevMap := make(map[string]T, len(prevList))
-	for _, item := range prevList {
-		prevMap[getId(item)] = item
-	}
-	activeIds := make(map[string]bool, len(nextList))
-	for _, item := range nextList {
-		id := getId(item)
-		activeIds[id] = true
-		prev, exists := prevMap[id]
-		if !exists {
-			added = append(added, getName(item))
-		} else if changed(prev, item) {
-			updated = append(updated, getName(item))
-		}
-	}
-	for _, item := range prevList {
-		if !activeIds[getId(item)] {
-			removed = append(removed, getName(item))
-		}
-	}
-	return added, updated, removed
-}
-
-// FormatReleaseNotes formats concise technical English release notes for a draft or published release.
-func FormatReleaseNotes(idx Index, latest *Index, diff ReleaseDiff) string {
-	totalVersions := 0
-	tagById := make(map[string]Tag, len(idx.Tags))
-	productById := make(map[string]Product, len(idx.Products))
-	if latest != nil {
-		for _, tag := range latest.Tags {
-			tagById[tag.Id] = tag
-		}
-		for _, prod := range latest.Products {
-			productById[prod.Id] = prod
-		}
-	}
-	for _, tag := range idx.Tags {
-		tagById[tag.Id] = tag
-	}
-	for _, prod := range idx.Products {
-		productById[prod.Id] = prod
-	}
-
-	labelsByBundle := make(map[string]string, len(idx.Bundles))
-	activeBundles := make(map[string]bool, len(idx.Bundles))
-	for _, b := range idx.Bundles {
-		totalVersions += len(b.Versions)
-		activeBundles[b.Id] = true
-		if label := formatBundleContextLabel(b, productById, tagById); label != "" {
-			labelsByBundle[b.Id] = label
-		}
-	}
-	if latest != nil {
-		for _, b := range latest.Bundles {
-			if activeBundles[b.Id] {
-				continue
-			}
-			if label := formatBundleContextLabel(b, productById, tagById); label != "" {
-				labelsByBundle[b.Id] = label
-			}
-		}
-	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "Release `%s` — %s (%s total).\n",
-		idx.ReleaseId,
-		pluralCount(len(idx.Bundles), "bundle", "bundles"),
-		pluralCount(totalVersions, "version", "versions"),
-	)
-	if len(diff.Added) > 0 {
-		lines := formatReleaseSectionLines(diff.Added, labelsByBundle)
-		fmt.Fprintf(&b, "\n### Bundles added — %s (%s)\n",
-			pluralCount(len(lines), "bundle", "bundles"),
-			pluralCount(len(diff.Added), "version", "versions"),
-		)
-		for _, line := range lines {
-			fmt.Fprintf(&b, "- %s\n", line)
-		}
-	}
-	if len(diff.BundlesUpdated) > 0 {
-		bundles := uniqueSortedStrings(diff.BundlesUpdated)
-		sortBundlesByLabel(bundles, labelsByBundle)
-		fmt.Fprintf(&b, "\n### Bundles updated — %s\n", pluralCount(len(bundles), "bundle", "bundles"))
-		for _, bundleId := range bundles {
-			if label := labelsByBundle[bundleId]; label != "" {
-				fmt.Fprintf(&b, "- [%s]: `%s`\n", label, bundleId)
-			} else {
-				fmt.Fprintf(&b, "- `%s`\n", bundleId)
-			}
-		}
-	}
-	if len(diff.Removed) > 0 {
-		lines := formatReleaseSectionLines(diff.Removed, labelsByBundle)
-		fmt.Fprintf(&b, "\n### Bundles removed — %s (%s)\n",
-			pluralCount(len(lines), "bundle", "bundles"),
-			pluralCount(len(diff.Removed), "version", "versions"),
-		)
-		for _, line := range lines {
-			fmt.Fprintf(&b, "- %s\n", line)
-		}
-	}
-	writeReleaseListSection(&b, "Products added", "product", "products", diff.ProductsAdded)
-	writeReleaseListSection(&b, "Products updated", "product", "products", diff.ProductsUpdated)
-	writeReleaseListSection(&b, "Products removed", "product", "products", diff.ProductsRemoved)
-	writeReleaseListSection(&b, "Categories added", "category", "categories", diff.CategoriesAdded)
-	writeReleaseListSection(&b, "Categories updated", "category", "categories", diff.CategoriesUpdated)
-	writeReleaseListSection(&b, "Categories removed", "category", "categories", diff.CategoriesRemoved)
-	writeReleaseListSection(&b, "Tags added", "tag", "tags", diff.TagsAdded)
-	writeReleaseListSection(&b, "Tags updated", "tag", "tags", diff.TagsUpdated)
-	writeReleaseListSection(&b, "Tags removed", "tag", "tags", diff.TagsRemoved)
-	return b.String()
-}
-
-func formatBundleContextLabel(b Bundle, productById map[string]Product, tagById map[string]Tag) string {
-	var parts []string
-	if prod, ok := productById[b.ProductId]; ok && prod.Name != "" {
-		parts = append(parts, prod.Name)
-	}
-	var resolved []Tag
-	for _, tid := range b.Tags {
-		if tag, ok := tagById[tid]; ok && tag.Name.Primary() != "" {
-			resolved = append(resolved, tag)
-		}
-	}
-	slices.SortFunc(resolved, func(a, b Tag) int {
-		return CompareTagOrder(a.Weight, a.Name.Primary(), a.Id, b.Weight, b.Name.Primary(), b.Id)
-	})
-	for _, tag := range resolved {
-		parts = append(parts, tag.Name.Primary())
-	}
-	return strings.Join(parts, ", ")
-}
-
-func sortBundlesByLabel(bundleIds []string, labelsByBundle map[string]string) {
-	slices.SortFunc(bundleIds, func(a, b string) int {
-		la, lb := labelsByBundle[a], labelsByBundle[b]
-		if (la == "") != (lb == "") {
-			if la != "" {
-				return -1
-			}
-			return 1
-		}
-		if c := compareStringsFold(la, lb); c != 0 {
-			return c
-		}
-		return compareStringsFold(a, b)
-	})
-}
-
-func uniqueSortedStrings(values []string) []string {
-	out := slices.Clone(values)
-	slices.SortFunc(out, compareStringsFold)
-	return slices.Compact(out)
-}
-
-func writeReleaseListSection(b *strings.Builder, heading, singular, plural string, names []string) {
-	if len(names) == 0 {
-		return
-	}
-	items := uniqueSortedStrings(names)
-	fmt.Fprintf(b, "\n### %s — %s\n", heading, pluralCount(len(items), singular, plural))
-	for _, name := range items {
-		fmt.Fprintf(b, "- %s\n", name)
-	}
-}
-
-func pluralCount(count int, singular, plural string) string {
-	if count == 1 {
-		return "1 " + singular
-	}
-	return fmt.Sprintf("%d %s", count, plural)
-}
-
-func formatReleaseSectionLines(refs []VersionRef, labelsByBundle map[string]string) []string {
-	byBundle := make(map[string][]VersionRef)
-	bundleIds := make([]string, 0)
-	for _, ref := range refs {
-		if _, exists := byBundle[ref.BundleId]; !exists {
-			bundleIds = append(bundleIds, ref.BundleId)
-		}
-		byBundle[ref.BundleId] = append(byBundle[ref.BundleId], ref)
-	}
-	sortBundlesByLabel(bundleIds, labelsByBundle)
-
-	lines := make([]string, 0, len(bundleIds))
-	for _, bundleId := range bundleIds {
-		vers := slices.Clone(byBundle[bundleId])
-		slices.SortFunc(vers, func(a, b VersionRef) int {
-			if cmp := compareNatural(a.Version, b.Version); cmp != 0 {
-				return cmp
-			}
-			return compareNatural(a.Build, b.Build)
-		})
-		parts := make([]string, len(vers))
-		for i, ref := range vers {
-			parts[i] = formatVersionTag(ref)
-		}
-		joined := strings.Join(parts, "; ")
-		if label := labelsByBundle[bundleId]; label != "" {
-			lines = append(lines, fmt.Sprintf("[%s]: `%s` %s", label, bundleId, joined))
-		} else {
-			lines = append(lines, fmt.Sprintf("`%s` %s", bundleId, joined))
-		}
-	}
-	return lines
-}
-
-func formatVersionTag(ref VersionRef) string {
-	ver := ref.Version
-	if ver != "" && !strings.HasPrefix(ver, "v") && !strings.HasPrefix(ver, "V") {
-		ver = "v" + ver
-	}
-	if ref.Build != "" && ref.Build != ref.Version {
-		return fmt.Sprintf("%s (`%s`)", ver, ref.Build)
-	}
-	return ver
-}
-
-func compareStringsFold(a, b string) int {
-	if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
-		return c
-	}
-	return strings.Compare(a, b)
 }
 
 func mergeBundleMetadata(dst *Bundle, src Bundle, preferSrc bool) {

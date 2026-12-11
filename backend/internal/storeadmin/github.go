@@ -331,6 +331,14 @@ func (c *githubClient) deleteAsset(ctx context.Context, token, owner, repo strin
 	return nil
 }
 
+func (c *githubClient) deleteRelease(ctx context.Context, token, owner, repo string, releaseId int64) error {
+	status, err := c.doJson(ctx, token, "delete-release", http.MethodDelete, c.repoUrl(owner, repo, "/releases/"+strconv.FormatInt(releaseId, 10)), nil, nil)
+	if err != nil && status != http.StatusNotFound {
+		return mapGithubStatus(status, err)
+	}
+	return nil
+}
+
 func (c *githubClient) repoUrl(owner, repo, suffix string) string {
 	return c.apiBaseUrl + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + suffix
 }

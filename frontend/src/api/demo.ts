@@ -39,20 +39,6 @@ import type {
   VersionPageRequest,
 } from './types.ts'
 
-const demoShareQrSvg =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" shape-rendering="crispEdges">' +
-  '<rect width="25" height="25" fill="#fff"/>' +
-  '<path fill="#000" d="' +
-  'M2 2h7v7H2zm1 1v5h5V3zm1 1h3v3H4z' +
-  'M16 2h7v7h-7zm1 1v5h5V3zm1 1h3v3h-3z' +
-  'M2 16h7v7H2zm1 1v5h5v-5zm1 1h3v3H4z' +
-  'M10 3h1v1h-1zm2 0h2v1h-2zm-2 2h2v2h-2zm3 0h1v2h-1zm-2 3h1v1h-1zm2 0h2v1h-2z' +
-  'M3 10h2v1H3zm4 0h3v1H7zm4 0h2v2h-2zm3 0h1v1h-1zm3 0h2v1h-2zm4 0h2v1h-2z' +
-  'M2 12h1v2H2zm2 1h2v1H4zm4-1h2v2H8zm6 0h3v1h-3zm4 1h2v2h-2zm3-1h2v1h-2z' +
-  'M10 15h2v2h-2zm3 1h2v1h-2zm3-1h2v2h-2zm4 1h3v1h-3z' +
-  'M11 18h2v2h-2zm4 0h3v1h-3zm4 1h2v2h-2zm-7 2h2v2h-2zm4 0h2v2h-2zm3 1h4v1h-4z' +
-  '"/></svg>'
-
 function json(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
     status,
@@ -336,6 +322,7 @@ export function createDemo(now: () => number = Date.now) {
   function demoStoreFacets(): StoreFacets {
     return {
       countries: ['ru'],
+      countryCounts: { ru: 1 },
       hasNoCountry: true,
       categories: [demoStoreCategory],
       tags: [demoStoreTag],
@@ -975,6 +962,7 @@ export function createDemo(now: () => number = Date.now) {
           count: selected.length,
           icon: selected[0].icon,
           url: 'about:blank#' + key,
+          qrUrl: 'about:blank#' + key,
           items: selected.map((file) => ({
             id: file.id,
             name: file.name,
@@ -1336,6 +1324,7 @@ export function createDemo(now: () => number = Date.now) {
         bundle: item.bundle || 'com.example.demo',
         developer: storeEntry?.artistName || 'Demo Developer',
         developerUrl: fromStore ? 'https://example.com/developer/demo' : '',
+        description: {},
         source: fromStore ? ('store' as const) : ('appstore' as const),
         sourceStore: fromStore ? 'hyperion-cs/appleseum-store' : '',
         productId: item.productId,
@@ -1451,10 +1440,6 @@ export function createDemo(now: () => number = Date.now) {
       const share = shares.find((share) => share.id === route.split('/')[2])
       if (share && /^\/shares\/[^/]+\/progress\/[a-z0-9]{7}$/.test(route))
         return json({ stage: 'waiting', percent: 0, skipped: 0 } satisfies InstallationProgress)
-      if (share && /^\/shares\/[^/]+\/qr$/.test(route))
-        return new Response(demoShareQrSvg, {
-          headers: { 'content-type': 'image/svg+xml; charset=utf-8' },
-        })
       return share ? json(share) : failure('not_found', 404)
     }
     return failure('operation_unavailable', 403)

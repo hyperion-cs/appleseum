@@ -816,8 +816,8 @@ test('useStoreAddBatch checks multiple IPAs sequentially, detects batch duplicat
   assert.equal(batch.items.value.length, 4)
   assert.equal(batch.items.value[0]?.status, 'valid')
   assert.equal(batch.items.value[0]?.productId, '44444444-4444-4444-8444-444444444444')
-  assert.equal(batch.items.value[0]?.country, 'ru')
-  assert.deepEqual(batch.items.value[0]?.categoryIds, ['finance'])
+  assert.equal(batch.items.value[0]?.country, '')
+  assert.deepEqual(batch.items.value[0]?.categoryIds, [])
   assert.deepEqual(batch.items.value[0]?.tagIds, [tagIdExisting])
   assert.equal(batch.items.value[1]?.status, 'invalid')
   assert.equal(batch.items.value[1]?.batchDuplicateKind, 'cd_hash')
@@ -832,15 +832,25 @@ test('useStoreAddBatch checks multiple IPAs sequentially, detects batch duplicat
   assert.equal(batch.items.value[1]?.status, 'valid')
   assert.equal(batch.validCount.value, 3)
 
-  batch.setItemProduct(batch.items.value[0]!.key, '55555555-5555-4555-8555-555555555555')
+  // Standalone item retains country and categories; assigning a product clears conflicting fields.
+  batch.setItemCountry(batch.items.value[2]!.key, 'KZ')
+  batch.setItemCategories(batch.items.value[2]!.key, ['finance', 'bank'])
+  batch.setItemTags(batch.items.value[2]!.key, [tagIdSecond])
+  assert.equal(batch.items.value[2]?.country, 'kz')
+  assert.deepEqual(batch.items.value[2]?.categoryIds, ['finance', 'bank'])
+
+  batch.setItemProduct(batch.items.value[0]!.key, '')
   batch.setItemCountry(batch.items.value[0]!.key, 'KZ')
   batch.setItemCategories(batch.items.value[0]!.key, ['finance', 'bank'])
-  batch.setItemTags(batch.items.value[0]!.key, [tagIdExisting, tagIdSecond])
-  assert.equal(batch.items.value[1]?.productId, '55555555-5555-4555-8555-555555555555')
   assert.equal(batch.items.value[1]?.country, 'kz')
   assert.deepEqual(batch.items.value[1]?.categoryIds, ['finance', 'bank'])
+
+  batch.setItemProduct(batch.items.value[0]!.key, '55555555-5555-4555-8555-555555555555')
+  batch.setItemTags(batch.items.value[0]!.key, [tagIdExisting, tagIdSecond])
+  assert.equal(batch.items.value[1]?.productId, '55555555-5555-4555-8555-555555555555')
+  assert.equal(batch.items.value[1]?.country, '')
+  assert.deepEqual(batch.items.value[1]?.categoryIds, [])
   assert.deepEqual(batch.items.value[1]?.tagIds, [tagIdExisting, tagIdSecond])
-  batch.setItemTags(batch.items.value[2]!.key, [tagIdSecond])
 
   const summary = await batch.submitAll()
   assert.equal(summary.addedCount, 2)
@@ -852,8 +862,8 @@ test('useStoreAddBatch checks multiple IPAs sequentially, detects batch duplicat
   assert.equal(batch.items.value[2]?.errorCode, 'invalid_package')
 
   assert.equal(addUrls[0]?.includes('productId=55555555-5555-4555-8555-555555555555'), true)
-  assert.equal(addUrls[0]?.includes('country=kz'), true)
-  assert.equal(addUrls[0]?.includes(`categoryIds=${encodeURIComponent('finance,bank')}`), true)
+  assert.equal(addUrls[0]?.includes('country='), false)
+  assert.equal(addUrls[0]?.includes('categoryIds='), false)
   assert.equal(
     addUrls[0]?.includes(`tagIds=${encodeURIComponent(`${tagIdExisting},${tagIdSecond}`)}`),
     true,
@@ -863,6 +873,8 @@ test('useStoreAddBatch checks multiple IPAs sequentially, detects batch duplicat
     true,
   )
   assert.equal(addUrls[1]?.includes('allowSameVersion=1'), true)
+  assert.equal(addUrls[2]?.includes('country=kz'), true)
+  assert.equal(addUrls[2]?.includes(`categoryIds=${encodeURIComponent('finance,bank')}`), true)
   assert.equal(addUrls[2]?.includes(`tagIds=${tagIdSecond}`), true)
 })
 
@@ -1335,4 +1347,95 @@ test('watched push stream failure sets errorCode and refreshes overview without 
   assert.equal(watchCalls, 1)
   assert.equal(store.overview.value?.pendingUploads, 1)
   assert.equal(store.pushProgress.value, null)
+})
+
+test('discardDraft calls DELETE /draft and updates overview', async (t) => {
+  const dirtyOverview: StoreOverview = {
+    owner: 'hyperion-cs',
+    repo: 'appleseum-store',
+    hasToken: false,
+    tokenSource: 'none',
+    hasDraft: false,
+    hasLocalChanges: true,
+    pendingUploads: 1,
+    draftReleaseId: '2026-12-11-001',
+    draftTag: '',
+    draftUrl: '',
+    latestTag: '2026-12-10-001',
+    latestUrl: '',
+    syncedAt: '2026-12-10T10:00:00Z',
+    releaseNotes: '',
+    diff: {
+      added: [],
+      removed: [],
+      categoriesAdded: [],
+      categoriesUpdated: [],
+      categoriesRemoved: [],
+      tagsAdded: [],
+      tagsUpdated: [],
+      tagsRemoved: [],
+      productsAdded: [],
+      productsUpdated: [],
+      productsRemoved: [],
+      bundlesUpdated: [],
+    },
+    index: null,
+    draftVersionPaths: [],
+    push: null,
+  }
+  const cleanOverview: StoreOverview = {
+    ...structuredClone(dirtyOverview),
+    hasLocalChanges: false,
+    pendingUploads: 0,
+    draftReleaseId: '',
+  }
+
+  let deleteCalls = 0
+  t.mock.method(globalThis, 'fetch', async (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    if (method === 'GET' && path === '/api/store-admin/stores') {
+      return Response.json({
+        defRepo: 'hyperion-cs/appleseum-store',
+        stores: [
+          {
+            owner: 'hyperion-cs',
+            repo: 'appleseum-store',
+            id: 'hyperion-cs/appleseum-store',
+            hasToken: false,
+            tokenSource: 'none',
+            releaseId: '2026-12-11-001',
+            hasDraft: false,
+            hasLocalChanges: true,
+            pendingUploads: 1,
+            syncedAt: '2026-12-10T10:00:00Z',
+          },
+        ],
+      } satisfies StoreList)
+    }
+    if (method === 'GET' && path === '/api/store-admin/stores/hyperion-cs/appleseum-store') {
+      return Response.json(dirtyOverview)
+    }
+    if (
+      method === 'DELETE' &&
+      path === '/api/store-admin/stores/hyperion-cs/appleseum-store/draft'
+    ) {
+      deleteCalls++
+      return Response.json(cleanOverview)
+    }
+    throw new Error(`Unexpected fetch: ${method} ${path}`)
+  })
+
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const errorCode = ref('')
+  const store = scope.run(() => useStoreAdmin(errorCode))!
+  await store.loadStores()
+  assert.equal(store.overview.value?.hasLocalChanges, true)
+
+  const result = await store.discardDraft()
+  assert.equal(deleteCalls, 1)
+  assert.equal(result?.hasLocalChanges, false)
+  assert.equal(store.overview.value?.hasLocalChanges, false)
+  assert.equal(store.overview.value?.draftReleaseId, '')
+  assert.equal(errorCode.value, '')
 })

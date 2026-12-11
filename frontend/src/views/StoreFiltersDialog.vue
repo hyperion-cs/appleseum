@@ -54,9 +54,10 @@ const searchQuery = ref('')
 
 const countryItems = computed<FilterRowItem[]>(() => {
   const locale = languages[language.value].locale
+  const countOf = (code: string) => props.facets.countryCounts?.[code.trim().toLowerCase()] ?? 0
   const codes = [...props.facets.countries].sort((a, b) => {
-    if (a === 'ru') return -1
-    if (b === 'ru') return 1
+    const diff = countOf(b) - countOf(a)
+    if (diff !== 0) return diff
     return formatCountry(a).localeCompare(formatCountry(b), locale)
   })
   const items: FilterRowItem[] = codes.map((code) => {
@@ -201,13 +202,12 @@ function toggleItem(value: string) {
 const allFilteredSelected = computed(
   () =>
     filteredItems.value.length > 0 &&
+    activeSelectedSet.value.size === filteredItems.value.length &&
     filteredItems.value.every((item) => activeSelectedSet.value.has(item.value)),
 )
 
 const someFilteredSelected = computed(
-  () =>
-    !allFilteredSelected.value &&
-    filteredItems.value.some((item) => activeSelectedSet.value.has(item.value)),
+  () => activeSelectedSet.value.size > 0 && !allFilteredSelected.value,
 )
 
 const unselectedVisibleCount = computed(
@@ -216,18 +216,17 @@ const unselectedVisibleCount = computed(
 
 function toggleAll() {
   const group = activeTab.value
-  const visibleValues = new Set(filteredItems.value.map((item) => item.value))
-  if (allFilteredSelected.value || someFilteredSelected.value) {
+  if (activeSelectedSet.value.size > 0) {
     draft.value = {
       ...draft.value,
-      [group]: draft.value[group].filter((v) => !visibleValues.has(v)),
+      [group]: [],
     }
     return
   }
-  const next = [...draft.value[group]]
+  const next: string[] = []
   for (const item of filteredItems.value) {
     if (next.length >= maxFilterValues) break
-    if (!activeSelectedSet.value.has(item.value)) next.push(item.value)
+    next.push(item.value)
   }
   draft.value = { ...draft.value, [group]: next }
 }
@@ -301,10 +300,8 @@ function apply() {
             checked: allFilteredSelected,
             partial: someFilteredSelected,
             disabled:
-              !filteredItems.length ||
-              (!allFilteredSelected &&
-                !someFilteredSelected &&
-                draft[activeTab].length + unselectedVisibleCount > maxFilterValues),
+              activeSelectedSet.size === 0 &&
+              (!filteredItems.length || unselectedVisibleCount > maxFilterValues),
           }"
           :pagination="{ ...pager.pagination(false), pending: '' }"
           :empty="!filteredItems.length"

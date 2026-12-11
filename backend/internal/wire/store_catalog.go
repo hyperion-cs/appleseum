@@ -43,10 +43,11 @@ type StoreTag struct {
 
 // StoreFacets describes available filter facets computed from the store catalog index.
 type StoreFacets struct {
-	Countries    []string        `json:"countries"`
-	HasNoCountry bool            `json:"hasNoCountry"`
-	Categories   []StoreCategory `json:"categories"`
-	Tags         []StoreTag      `json:"tags"`
+	Countries     []string        `json:"countries"`
+	CountryCounts map[string]int  `json:"countryCounts"`
+	HasNoCountry  bool            `json:"hasNoCountry"`
+	Categories    []StoreCategory `json:"categories"`
+	Tags          []StoreTag      `json:"tags"`
 }
 
 // StoreCatalogItem describes one product or standalone bundle row in a store catalog page.

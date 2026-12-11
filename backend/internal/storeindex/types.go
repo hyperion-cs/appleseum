@@ -57,11 +57,46 @@ var (
 	ErrUnsupportedVersion  = errors.New("storeindex: unsupported format version")
 	ErrLegacyFormatVersion = errors.New("storeindex: legacy format version")
 	ErrNotFound            = errors.New("storeindex: entity not found")
-	ErrInvalidProduct      = errors.New("storeindex: invalid product reference")
-	ErrInvalidCategory     = errors.New("storeindex: invalid category reference")
-	ErrInvalidTag          = errors.New("storeindex: invalid tag reference")
-	ErrInvalidCountry      = errors.New("storeindex: invalid country code")
+	ErrInvalidProduct             = errors.New("storeindex: invalid product reference")
+	ErrInvalidCategory            = errors.New("storeindex: invalid category reference")
+	ErrInvalidTag                 = errors.New("storeindex: invalid tag reference")
+	ErrInvalidCountry             = errors.New("storeindex: invalid country code")
+	ErrBundleAssignedToProduct    = errors.New("storeindex: bundle already assigned to a product")
+	ErrCategoryRequiredByProducts = errors.New("storeindex: category is the only category for one or more products")
 )
+
+// ProductValidationError reports which required product fields are missing.
+type ProductValidationError struct {
+	MissingFields []string
+}
+
+func (e *ProductValidationError) Error() string {
+	return fmt.Sprintf("storeindex: missing required product fields: %s", strings.Join(e.MissingFields, ", "))
+}
+
+func (e *ProductValidationError) Unwrap() error { return ErrInvalidProduct }
+
+// CategoryRequiredError reports products that cannot lose their only category.
+type CategoryRequiredError struct {
+	ProductIds []string
+}
+
+func (e *CategoryRequiredError) Error() string {
+	return fmt.Sprintf("storeindex: category required by products: %s", strings.Join(e.ProductIds, ", "))
+}
+
+func (e *CategoryRequiredError) Unwrap() error { return ErrCategoryRequiredByProducts }
+
+// BundleAssignedError reports bundles already linked to another product.
+type BundleAssignedError struct {
+	BundleIds []string
+}
+
+func (e *BundleAssignedError) Error() string {
+	return fmt.Sprintf("storeindex: bundles already assigned to a product: %s", strings.Join(e.BundleIds, ", "))
+}
+
+func (e *BundleAssignedError) Unwrap() error { return ErrBundleAssignedToProduct }
 
 // DuplicateKind classifies why a candidate IPA collides with an existing store version.
 type DuplicateKind string
@@ -212,6 +247,36 @@ func ValidateLocalizedText(m LocalizedText, owner string) error {
 	if len(m) == 0 {
 		return fmt.Errorf("storeindex: %s name is required", owner)
 	}
+	return ValidateOptionalLocalizedMultilineText(m, owner)
+}
+
+// NormalizeLocalizedMultilineText trims keys/values, normalizes line endings to LF, lowercases language codes, and drops empty values.
+func NormalizeLocalizedMultilineText(in LocalizedText) LocalizedText {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(LocalizedText, len(in))
+	for k, v := range in {
+		nk := strings.ToLower(strings.TrimSpace(k))
+		nv := strings.ReplaceAll(v, "\r\n", "\n")
+		nv = strings.ReplaceAll(nv, "\r", "\n")
+		nv = strings.TrimSpace(nv)
+		if nk == "" || nv == "" {
+			continue
+		}
+		out[nk] = nv
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ValidateOptionalLocalizedMultilineText checks that any present entries in m have valid language codes and trimmed non-empty text.
+func ValidateOptionalLocalizedMultilineText(m LocalizedText, owner string) error {
+	if len(m) == 0 {
+		return nil
+	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
@@ -223,7 +288,7 @@ func ValidateLocalizedText(m LocalizedText, owner string) error {
 		}
 		v := m[k]
 		if strings.TrimSpace(v) == "" || strings.TrimSpace(v) != v {
-			return fmt.Errorf("storeindex: %s name[%q] must be non-empty without surrounding whitespace", owner, k)
+			return fmt.Errorf("storeindex: %s[%q] must be non-empty without surrounding whitespace", owner, k)
 		}
 	}
 	return nil
@@ -258,18 +323,19 @@ type Product struct {
 
 // Bundle describes one bundle identifier, optional product link, metadata, and available versions.
 type Bundle struct {
-	Id            string    `yaml:"id" json:"id"`
-	ProductId     string    `yaml:"productId,omitempty" json:"productId,omitempty"`
-	AppStoreId    uint64    `yaml:"appStoreId,omitempty" json:"appStoreId,omitempty"`
-	Name          string    `yaml:"name" json:"name"`
-	Aliases       []string  `yaml:"aliases,omitempty" json:"aliases,omitempty"`
-	DeveloperName string    `yaml:"developerName,omitempty" json:"developerName,omitempty"`
-	DeveloperId   uint64    `yaml:"developerId,omitempty" json:"developerId,omitempty"`
-	Icon          string    `yaml:"icon,omitempty" json:"icon,omitempty"`
-	Country       string    `yaml:"country,omitempty" json:"country,omitempty"`
-	Categories    []string  `yaml:"categories,omitempty" json:"categories,omitempty"`
-	Tags          []string  `yaml:"tags,omitempty" json:"tags,omitempty"`
-	Versions      []Version `yaml:"versions" json:"versions"`
+	Id            string        `yaml:"id" json:"id"`
+	ProductId     string        `yaml:"productId,omitempty" json:"productId,omitempty"`
+	AppStoreId    uint64        `yaml:"appStoreId,omitempty" json:"appStoreId,omitempty"`
+	Name          string        `yaml:"name" json:"name"`
+	Aliases       []string      `yaml:"aliases,omitempty" json:"aliases,omitempty"`
+	Description   LocalizedText `yaml:"description,omitempty" json:"description,omitempty"`
+	DeveloperName string        `yaml:"developerName,omitempty" json:"developerName,omitempty"`
+	DeveloperId   uint64        `yaml:"developerId,omitempty" json:"developerId,omitempty"`
+	Icon          string        `yaml:"icon,omitempty" json:"icon,omitempty"`
+	Country       string        `yaml:"country,omitempty" json:"country,omitempty"`
+	Categories    []string      `yaml:"categories,omitempty" json:"categories,omitempty"`
+	Tags          []string      `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Versions      []Version     `yaml:"versions" json:"versions"`
 }
 
 // Version describes one Apple-signed IPA build of a Bundle.
@@ -303,6 +369,18 @@ type ReleaseDiff struct {
 	ProductsUpdated   []string     `json:"productsUpdated,omitempty"`
 	ProductsRemoved   []string     `json:"productsRemoved,omitempty"`
 	BundlesUpdated    []string     `json:"bundlesUpdated,omitempty"`
+}
+
+// EntityChanges lists entity IDs added or updated in the working draft relative to the latest published release.
+type EntityChanges struct {
+	BundlesAdded      []string `json:"bundlesAdded,omitempty"`
+	BundlesUpdated    []string `json:"bundlesUpdated,omitempty"`
+	ProductsAdded     []string `json:"productsAdded,omitempty"`
+	ProductsUpdated   []string `json:"productsUpdated,omitempty"`
+	CategoriesAdded   []string `json:"categoriesAdded,omitempty"`
+	CategoriesUpdated []string `json:"categoriesUpdated,omitempty"`
+	TagsAdded         []string `json:"tagsAdded,omitempty"`
+	TagsUpdated       []string `json:"tagsUpdated,omitempty"`
 }
 
 // IsEmpty reports whether the diff records any bundle, product, category, or tag changes.
@@ -365,6 +443,7 @@ func (idx Index) Clone() Index {
 		out.Bundles = make([]Bundle, len(idx.Bundles))
 		for i, b := range idx.Bundles {
 			b.Aliases = slices.Clone(b.Aliases)
+			b.Description = b.Description.Clone()
 			b.Categories = slices.Clone(b.Categories)
 			b.Tags = slices.Clone(b.Tags)
 			b.Versions = slices.Clone(b.Versions)

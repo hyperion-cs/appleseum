@@ -190,6 +190,7 @@ function itemMetaSummary(item: BatchIpaItem): string {
   const parts: string[] = []
   if (item.productId) {
     parts.push(store.productById.value.get(item.productId)?.name ?? item.productId)
+    return parts.join('; ')
   }
   if (item.country) parts.push(formatCountry(item.country))
   const cats = categoryLabels(item)

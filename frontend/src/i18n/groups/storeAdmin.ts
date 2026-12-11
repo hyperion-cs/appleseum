@@ -19,6 +19,17 @@ export const ru = {
       ? `Неотправленные локальные изменения и подготовленные файлы .ipa (${uploads} шт.) будут удалены, а индекс вернётся к текущему состоянию на GitHub.`
       : 'Неотправленные локальные изменения будут сброшены к текущему состоянию на GitHub.',
   storeSyncDiscardAction: 'Обновить и сбросить',
+  storeDiscardDraftButton: 'Сбросить черновик',
+  storeDiscardDraftConfirmTitle: 'Сбросить черновик?',
+  storeDiscardDraftConfirmLocalText: (uploads: number) =>
+    uploads > 0
+      ? `Неотправленные локальные правки и подготовленные файлы .ipa (${uploads} шт.) будут удалены, а индекс вернётся к последнему синхронизированному релизу.`
+      : 'Неотправленные локальные правки будут удалены, а индекс вернётся к последнему синхронизированному релизу.',
+  storeDiscardDraftConfirmRemoteText: (releaseId: string, uploads: number) =>
+    uploads > 0
+      ? `Релиз-черновик ${releaseId} на GitHub, локальные правки и подготовленные файлы .ipa (${uploads} шт.) будут удалены.`
+      : `Релиз-черновик ${releaseId} на GitHub и все локальные правки будут удалены.`,
+  storeDiscardDraftAction: 'Сбросить',
   storePushDraftButton: 'Отправить в черновик',
   storePushingDraft: 'Отправка черновика…',
   storeLocalChangesBadge: (uploads: number) =>
@@ -69,7 +80,6 @@ export const ru = {
   storeEmptyCategories: 'Категории пока не созданы.',
   storeSyncHint: 'Нажмите «Обновить с GitHub», чтобы загрузить индекс.',
   storeVersionsCount: (count: number) => `${count} верс.`,
-  storeMoreVersions: (count: number) => `и ещё ${count} шт.`,
   storeMinOs: (os: string) => `iOS ${os}+`,
   storeBadgeDraft: 'Черновик',
   storeBadgePublished: 'Опубликовано',
@@ -134,8 +144,9 @@ export const ru = {
   storeLibraryColApp: 'Приложение',
   storeTagsEmpty: 'Теги ещё не созданы.',
   storeCreateTagTitle: 'Создать тег',
-  storeTagNamePlaceholder: 'Например: Требует РФ IP',
-  storeTagWeightLabel: 'Вес (выше — левее)',
+  storeTagNameRuPlaceholder: 'Например: Требует РФ IP',
+  storeTagNameEnPlaceholder: 'Например: Russian IP required',
+  storeTagWeightLabel: 'Вес',
   storeTagColorLabel: 'Цвет тега',
   storeTagColorNames: {
     blue: 'Синий',
@@ -234,10 +245,10 @@ export const ru = {
   storeCategoryIdLabel: 'Slug (идентификатор)',
   storeCategoryIdPlaceholder: 'Например: finance, transport',
   storeCategoryIdHint: 'Строчные латинские буквы, цифры и дефис ([a-z0-9-]).',
-  storeCategoryNamePlaceholder: 'Например: Finance',
+  storeCategoryNameRuPlaceholder: 'Например: Финансы',
+  storeCategoryNameEnPlaceholder: 'Например: Finance',
   storeNameEnLabel: 'Название (EN)',
   storeNameRuLabel: 'Название (RU)',
-  storeNameRuPlaceholder: 'Необязательно (по умолчанию EN)',
   storeCreateCategoryButton: 'Создать категорию',
   storeDeleteCategory: 'Удалить категорию',
   storeDeleteCategoriesConfirmTitle: (count: number) =>
@@ -253,7 +264,6 @@ export const ru = {
   storeProductNameLabel: 'Название продукта',
   storeProductNamePlaceholder: 'Например: СберБанк Онлайн',
   storeProductIconUpload: 'Загрузить иконку',
-  storeProductIconClear: 'Убрать иконку',
   storeProductIconInvalid: 'Не удалось прочитать файл изображения.',
   storeProductCountryLabel: 'Страна',
   storeProductCategoriesLabel: 'Категории',
@@ -273,6 +283,30 @@ export const ru = {
   storeDraftStatCategories: (a: number, u: number, r: number) => `Категории: +${a} / ~${u} / -${r}`,
   storeDraftStatTags: (a: number, u: number, r: number) => `Теги: +${a} / ~${u} / -${r}`,
   storeDraftStatBundles: (u: number) => `Обновлено бандлов: ${u}`,
+  storeStatusAdded: 'Добавлен',
+  storeStatusUpdated: 'Изменён',
+  storeStatusPublished: 'Опубликовано',
+  storePickBundleProductTitle: 'Выбор продукта',
+  storePickBundleProductClear: 'Убрать продукт',
+  storePickBundleProductEmpty: 'Продукты ещё не созданы.',
+  storeBundleProductNote: 'Страна, категории и псевдонимы берутся из выбранного продукта.',
+  storeBundleProductOverwriteTitle: 'Очистить собственные поля бандла?',
+  storeBundleProductOverwriteText:
+    'При назначении продукта страна, категории и псевдонимы этого бандла будут очищены — они наследуются от продукта.',
+  storeBundleProductOverwriteConfirm: 'Очистить и назначить',
+  storeProductAttachOverwriteTitle: 'Очистить поля у выбранных бандлов?',
+  storeProductAttachOverwriteText: (count: number) =>
+    `У выбранных бандлов (${count} шт.) заполнены страна, категории или псевдонимы. При привязке к продукту эти поля будут очищены.`,
+  storeBundleDescriptionLabel: 'Описание / инструкция',
+  storeBundleDescriptionHint:
+    'Необязательно, отображается в деталях скачанного приложения. Поддерживаются ссылки [текст](url) и прямые deep-link адреса (например: app://...).',
+  storeProductIconLabel: 'Иконка',
+  storeCategoryBlockedTitle: 'Категория обязательна для продуктов',
+  storeCategoryBlockedDeleteText:
+    'Нельзя удалить категорию: она является единственной у перечисленных ниже продуктов. Сначала назначьте им другую категорию.',
+  storeCategoryBlockedDetachText:
+    'Нельзя отвязать категорию: она является единственной у перечисленных ниже продуктов. Сначала назначьте им другую категорию.',
+  storeCategoryBlockedEmpty: 'Блокирующих продуктов не найдено.',
 }
 
 export const en: typeof ru = {
@@ -293,6 +327,17 @@ export const en: typeof ru = {
       ? `Unsent local changes and staged .ipa files (${enItems(uploads)}) will be discarded, resetting the index to GitHub.`
       : 'Unsent local changes will be discarded, resetting the index to GitHub.',
   storeSyncDiscardAction: 'Pull & discard',
+  storeDiscardDraftButton: 'Discard draft',
+  storeDiscardDraftConfirmTitle: 'Discard draft?',
+  storeDiscardDraftConfirmLocalText: (uploads: number) =>
+    uploads > 0
+      ? `Unsent local changes and staged .ipa files (${enItems(uploads)}) will be deleted, resetting the index to the last synced release.`
+      : 'Unsent local changes will be deleted, resetting the index to the last synced release.',
+  storeDiscardDraftConfirmRemoteText: (releaseId: string, uploads: number) =>
+    uploads > 0
+      ? `GitHub draft release ${releaseId}, local edits, and staged .ipa files (${enItems(uploads)}) will be deleted.`
+      : `GitHub draft release ${releaseId} and any local edits will be deleted.`,
+  storeDiscardDraftAction: 'Discard',
   storePushDraftButton: 'Push to draft',
   storePushingDraft: 'Pushing draft…',
   storeLocalChangesBadge: (uploads: number) =>
@@ -341,7 +386,6 @@ export const en: typeof ru = {
   storeEmptyCategories: 'No categories created yet.',
   storeSyncHint: 'Click "Pull from GitHub" to load the index.',
   storeVersionsCount: (count: number) => `${count} ver.`,
-  storeMoreVersions: (count: number) => `and ${count} more`,
   storeMinOs: (os: string) => `iOS ${os}+`,
   storeBadgeDraft: 'Draft',
   storeBadgePublished: 'Published',
@@ -405,8 +449,9 @@ export const en: typeof ru = {
   storeLibraryColApp: 'App',
   storeTagsEmpty: 'No tags created yet.',
   storeCreateTagTitle: 'Create tag',
-  storeTagNamePlaceholder: 'Example: Russian IP required',
-  storeTagWeightLabel: 'Weight (higher first)',
+  storeTagNameRuPlaceholder: 'Example: Требует РФ IP',
+  storeTagNameEnPlaceholder: 'Example: Russian IP required',
+  storeTagWeightLabel: 'Weight',
   storeTagColorLabel: 'Tag color',
   storeTagColorNames: {
     blue: 'Blue',
@@ -505,10 +550,10 @@ export const en: typeof ru = {
   storeCategoryIdLabel: 'Slug (ID)',
   storeCategoryIdPlaceholder: 'Example: finance, transport',
   storeCategoryIdHint: 'Lowercase Latin letters, digits, and hyphens ([a-z0-9-]).',
-  storeCategoryNamePlaceholder: 'Example: Finance',
+  storeCategoryNameRuPlaceholder: 'Example: Финансы',
+  storeCategoryNameEnPlaceholder: 'Example: Finance',
   storeNameEnLabel: 'Name (EN)',
   storeNameRuLabel: 'Name (RU)',
-  storeNameRuPlaceholder: 'Optional (defaults to EN)',
   storeCreateCategoryButton: 'Create category',
   storeDeleteCategory: 'Delete category',
   storeDeleteCategoriesConfirmTitle: (count: number) =>
@@ -524,7 +569,6 @@ export const en: typeof ru = {
   storeProductNameLabel: 'Product name',
   storeProductNamePlaceholder: 'Example: Sberbank Online',
   storeProductIconUpload: 'Upload icon',
-  storeProductIconClear: 'Remove icon',
   storeProductIconInvalid: 'Could not decode image file.',
   storeProductCountryLabel: 'Country',
   storeProductCategoriesLabel: 'Categories',
@@ -545,4 +589,28 @@ export const en: typeof ru = {
     `Categories: +${a} / ~${u} / -${r}`,
   storeDraftStatTags: (a: number, u: number, r: number) => `Tags: +${a} / ~${u} / -${r}`,
   storeDraftStatBundles: (u: number) => `Bundles updated: ${u}`,
+  storeStatusAdded: 'Added',
+  storeStatusUpdated: 'Updated',
+  storeStatusPublished: 'Published',
+  storePickBundleProductTitle: 'Select product',
+  storePickBundleProductClear: 'Remove product',
+  storePickBundleProductEmpty: 'No products created yet.',
+  storeBundleProductNote: 'Country, categories, and aliases come from the selected product.',
+  storeBundleProductOverwriteTitle: 'Clear bundle fields?',
+  storeBundleProductOverwriteText:
+    'Assigning a product will clear this bundle’s own country, categories, and aliases, as they come from the product.',
+  storeBundleProductOverwriteConfirm: 'Clear & assign',
+  storeProductAttachOverwriteTitle: 'Clear fields on selected bundles?',
+  storeProductAttachOverwriteText: (count: number) =>
+    `Selected bundles (${enItems(count)}) have their own country, categories, or aliases. Attaching them to this product will clear those fields.`,
+  storeBundleDescriptionLabel: 'Description / instructions',
+  storeBundleDescriptionHint:
+    'Optional, shown in downloaded app details. Supports [text](url) links and direct deep-link URLs (for example: app://...).',
+  storeProductIconLabel: 'Icon',
+  storeCategoryBlockedTitle: 'Category required by products',
+  storeCategoryBlockedDeleteText:
+    'Cannot delete this category because it is the only category on the products listed below. Assign another category to them first.',
+  storeCategoryBlockedDetachText:
+    'Cannot detach this category because it is the only category on the products listed below. Assign another category to them first.',
+  storeCategoryBlockedEmpty: 'No blocking products found.',
 }

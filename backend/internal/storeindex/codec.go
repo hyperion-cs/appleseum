@@ -141,16 +141,22 @@ func ValidCountryCode(code string) bool {
 }
 
 // DecodeYaml parses and validates a v2 store index YAML document.
-// Unknown optional fields are ignored for forward compatibility, while versions > FormatVersion return ErrUnsupportedVersion.
+// Unknown optional fields are ignored for forward compatibility, while versions > FormatVersion return ErrUnsupportedVersion
+// and versions < FormatVersion return ErrLegacyFormatVersion even when older schemas have incompatible field types.
 func DecodeYaml(raw []byte) (Index, error) {
+	var hdr struct {
+		Version *uint64 `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(raw, &hdr); err == nil && hdr.Version != nil {
+		if *hdr.Version > FormatVersion {
+			return Index{}, fmt.Errorf("%w %d", ErrUnsupportedVersion, *hdr.Version)
+		}
+		if *hdr.Version < FormatVersion {
+			return Index{}, fmt.Errorf("%w %d", ErrLegacyFormatVersion, *hdr.Version)
+		}
+	}
 	var idx Index
 	if err := yaml.Unmarshal(raw, &idx); err != nil {
-		var hdr struct {
-			Version uint64 `yaml:"version"`
-		}
-		if hdrErr := yaml.Unmarshal(raw, &hdr); hdrErr == nil && hdr.Version > FormatVersion {
-			return Index{}, fmt.Errorf("%w %d", ErrUnsupportedVersion, hdr.Version)
-		}
 		return Index{}, fmt.Errorf("storeindex: decode yaml: %w", err)
 	}
 	if idx.Version > FormatVersion {
@@ -223,6 +229,7 @@ func Canonicalize(idx *Index) {
 		idx.Bundles[i].ProductId = strings.TrimSpace(idx.Bundles[i].ProductId)
 		idx.Bundles[i].Country = NormalizeCountryCode(idx.Bundles[i].Country)
 		idx.Bundles[i].Aliases = uniqueNonEmpty(idx.Bundles[i].Aliases)
+		idx.Bundles[i].Description = NormalizeLocalizedMultilineText(idx.Bundles[i].Description)
 		idx.Bundles[i].Categories = sortCategoryRefs(idx.Bundles[i].Categories)
 		idx.Bundles[i].Tags = sortTagRefs(idx.Bundles[i].Tags, tagById)
 		for j := range idx.Bundles[i].Versions {
@@ -422,6 +429,9 @@ func validateBundles(bundles []Bundle, prodSet, catSet, tagSet map[string]bool) 
 			return fmt.Errorf("storeindex: invalid country code %q for %s", b.Country, b.Id)
 		}
 		if err := validateAliasList(b.Aliases, "bundle "+b.Id); err != nil {
+			return err
+		}
+		if err := ValidateOptionalLocalizedMultilineText(b.Description, "bundle "+b.Id+" description"); err != nil {
 			return err
 		}
 		if err := validateRefLists("bundle "+b.Id, b.Categories, b.Tags, catSet, tagSet); err != nil {
@@ -810,6 +820,9 @@ func encodeBundleNode(b Bundle) *yaml.Node {
 	appendOptUint(n, "appStoreId", b.AppStoreId)
 	appendYamlString(n, "name", b.Name)
 	encodeStringFlowList(n, "aliases", b.Aliases)
+	if len(b.Description) > 0 {
+		appendYamlNode(n, "description", encodeLocalizedTextNode(b.Description))
+	}
 	appendOptString(n, "developerName", b.DeveloperName)
 	appendOptUint(n, "developerId", b.DeveloperId)
 	appendOptString(n, "icon", b.Icon)

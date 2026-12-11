@@ -100,6 +100,10 @@ func (g *generator) ts(t reflect.Type) string {
 		return g.ts(t.Elem()) + " | null"
 	case reflect.Slice:
 		return g.ts(t.Elem()) + "[]"
+	case reflect.Map:
+		if t.Key().Kind() == reflect.String {
+			return "Record<string, " + g.ts(t.Elem()) + ">"
+		}
 	case reflect.Struct:
 		if name, arg, ok := generic(t); ok {
 			return name + "<" + g.ts(arg) + ">"
@@ -111,7 +115,7 @@ func (g *generator) ts(t reflect.Type) string {
 
 // write emits a struct after the structs its fields use.
 func (g *generator) write(t reflect.Type) {
-	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map {
 		t = t.Elem()
 	}
 	if t.Kind() != reflect.Struct || t.Name() == "" || g.done[t] {
