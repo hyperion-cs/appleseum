@@ -218,10 +218,10 @@ You can now continue:
 
 1. On first use, you will probably need to sign in to an Apple account. In either local mode, you can skip this step if you plan to upload existing `.ipa` files to the library for installation. Enter a [two-factor authentication (2FA)](https://en.wikipedia.org/wiki/Multi-factor_authentication) code if prompted during sign-in;
 2. Add the apps you need to the local library in one of the following ways:
-   - **From the App Store catalog:** in "Available", select the apps you want (including hidden ones) and choose "Download";
-   - **From [Appleseum Store](https://github.com/hyperion-cs/appleseum-store):** switch the catalog source to Appleseum Store, select the apps you want and choose "Download" (see the [Appleseum Store README](https://github.com/hyperion-cs/appleseum-store#2-usage));
+   - **From [Appleseum Store](https://github.com/hyperion-cs/appleseum-store):** in "Available", select the apps you want and choose "Download";
+   - **From the App Store catalog:** switch the catalog source to App Store (requires signing in to an Apple account; shows apps from the account's "purchase" history, including hidden ones), select the apps you want and choose "Download";
    - <a name="4-ipa-import"></a> **Manually:** upload `.ipa` files in "Downloads" (choose "More" => "Import .ipa" => "Choose files", or use [drag and drop](https://en.wikipedia.org/wiki/Drag_and_drop)).
-3. In "Downloads", select the apps to install and choose "Start hosting";
+3. In "Downloads", wait for the downloads to finish, then select the apps to install and choose "Start hosting";
 4. In the "Prepare for hosting" window, select the target Apple account (the one signed in on your iPhone/iPad) and choose "Start hosting";
 5. Start the installation on the target iPhone/iPad and confirm when the system prompts you:
    - **If you were already in Safari on the target iPhone/iPad:** simply tap "Install" in the corresponding window;
