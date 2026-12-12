@@ -6,15 +6,18 @@ import (
 	"context"
 	"sync"
 
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
+
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/wire"
 )
 
 type Service struct {
-	db     *db.Db
-	report func(string, error)
-	Icons  *Icons
+	db              *db.Db
+	report          func(string, error)
+	Icons           *Icons
+	InspectPortable PortableInspector
 
 	// Exports read files while deletion waits; publication only adds new files.
 	files sync.RWMutex
@@ -24,6 +27,13 @@ type Service struct {
 	public  bool
 	slots   transferSlots
 	storage storageGuard
+}
+
+func (s *Service) InspectTrustedPortable(path string) (ipa.Details, bool, error) {
+	if s.InspectPortable != nil {
+		return s.InspectPortable(path)
+	}
+	return InspectTrustedPortable(path)
 }
 
 func New(s *db.Db, fetchArtwork func(context.Context, string) ([]byte, error), report func(string, error), public bool) *Service {

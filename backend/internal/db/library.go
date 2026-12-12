@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/wire"
@@ -34,14 +35,14 @@ func (d *Db) libraryGroupedCte(scope Scope, mine bool, search string) (string, [
 	displayName, nameArgs := d.storeDisplayNameExpr("")
 	prodId, prodArgs := d.storeProductIdExpr("")
 	cte := `WITH visible_ready AS (
-  SELECT id,account_id,app_id,(` + displayName + `) AS name,name AS bundle_name,shown_version,minimum_os,released_at,size,created_at,version_id,source,source_store,bundle,
+  SELECT id,account_id,app_id,(` + displayName + `) AS name,name AS bundle_name,shown_version,minimum_os,released_at,size,created_at,version_id,source,source_store,bundle,blob_sha256,
    (` + prodId + `) AS product_id,
    (` + groupKey + `) AS group_key,
    (? OR account_id=?) AS can_manage
   FROM ready_packages ` + readyWhere + `
  ),
  ranked_ready AS (
-  SELECT id,account_id,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,source,source_store,bundle,product_id,
+  SELECT id,account_id,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,source,source_store,bundle,blob_sha256,product_id,
    MAX(created_at) OVER (PARTITION BY group_key) AS created_at,
    MAX(can_manage) OVER (PARTITION BY group_key) AS can_manage,
    COUNT(*) OVER (PARTITION BY group_key) AS version_count,
@@ -52,12 +53,12 @@ func (d *Db) libraryGroupedCte(scope Scope, mine bool, search string) (string, [
  grouped_library AS (
   SELECT id,account_id,app_id,name,bundle_name,shown_version AS version,minimum_os,released_at,size,created_at,
    'done' AS status,size AS received,size AS total,0 AS speed,'' AS error,
-   can_manage,version_count,group_key,source,source_store,bundle,product_id
+   can_manage,version_count,group_key,source,source_store,bundle,blob_sha256,product_id
   FROM ranked_ready WHERE rn=1
   UNION ALL
   SELECT id,account_id,app_id,(` + displayName + `) AS name,name AS bundle_name,'','','',total,created_at,
    status,received,total,speed,error,
-   (? OR account_id=?) AS can_manage,1 AS version_count,'t:'||id AS group_key,source,source_store,bundle,(` + prodId + `) AS product_id
+   (? OR account_id=?) AS can_manage,1 AS version_count,'t:'||id AS group_key,source,source_store,bundle,'' AS blob_sha256,(` + prodId + `) AS product_id
   FROM transfers ` + transferWhere + `
  )`
 	args := slices.Concat(
@@ -97,10 +98,10 @@ func (d *Db) Library(ctx context.Context, scope Scope, q Query) (wire.LibraryPag
 }
 
 type LibraryEntry struct {
-	Id, Owner, GroupKey string
-	AppId               int64
-	Status              wire.DownloadStatus
-	Source              wire.PackageSource
+	Id, Owner, GroupKey, BlobSha256 string
+	AppId                           int64
+	Status                          wire.DownloadStatus
+	Source                          wire.PackageSource
 }
 
 // LibrarySelection resolves a selection to visible entries. Explicit IDs must
@@ -116,7 +117,8 @@ func (d *Db) LibrarySelection(ctx context.Context, scope Scope, input wire.Selec
 	}
 	groupSql, groupArgs := d.groupKeyExpr(scope, "r")
 	query := "SELECT id,app_id,status,account_id,source," +
-		"CASE WHEN status='done' THEN COALESCE((SELECT " + groupSql + " FROM ready_packages r WHERE r.id=library.id),'') ELSE '' END " +
+		"CASE WHEN status='done' THEN COALESCE((SELECT " + groupSql + " FROM ready_packages r WHERE r.id=library.id),'') ELSE '' END," +
+		"blob_sha256 " +
 		"FROM library " + where + " ORDER BY id"
 	allArgs := slices.Concat(groupArgs, args)
 	if bounded {
@@ -125,7 +127,7 @@ func (d *Db) LibrarySelection(ctx context.Context, scope Scope, input wire.Selec
 	}
 	entries, err := collect(ctx, d.conn, func(row scanner) (LibraryEntry, error) {
 		var e LibraryEntry
-		return e, row.Scan(&e.Id, &e.AppId, &e.Status, &e.Owner, &e.Source, &e.GroupKey)
+		return e, row.Scan(&e.Id, &e.AppId, &e.Status, &e.Owner, &e.Source, &e.GroupKey, &e.BlobSha256)
 	}, query, allArgs...)
 	switch {
 	case err != nil:
@@ -151,7 +153,7 @@ func (d *Db) collectGroupedSelection(ctx context.Context, query string, args []a
 	}
 	entries, err := collect(ctx, d.conn, func(row scanner) (GroupedLibraryEntry, error) {
 		var e GroupedLibraryEntry
-		return e, row.Scan(&e.Id, &e.AppId, &e.Status, &e.Owner, &e.Source, &e.GroupKey, &e.CanManage, &e.VersionCount)
+		return e, row.Scan(&e.Id, &e.AppId, &e.Status, &e.Owner, &e.Source, &e.GroupKey, &e.BlobSha256, &e.CanManage, &e.VersionCount)
 	}, query, args...)
 	switch {
 	case err != nil:
@@ -168,7 +170,7 @@ func (d *Db) collectGroupedSelection(ctx context.Context, query string, args []a
 func (d *Db) LibraryGroupedSelection(ctx context.Context, scope Scope, input wire.Selection, bounded bool) ([]GroupedLibraryEntry, error) {
 	if f := input.Filter; f != nil {
 		cte, cteArgs := d.libraryGroupedCte(scope, f.Mine, f.Query)
-		query := cte + " SELECT id,app_id,status,account_id,source,group_key,can_manage,version_count FROM grouped_library ORDER BY id"
+		query := cte + " SELECT id,app_id,status,account_id,source,group_key,blob_sha256,can_manage,version_count FROM grouped_library ORDER BY id"
 		return d.collectGroupedSelection(ctx, query, cteArgs, bounded, -1)
 	}
 
@@ -184,14 +186,14 @@ func (d *Db) LibraryGroupedSelection(ctx context.Context, scope Scope, input wir
   SELECT DISTINCT (` + groupSql + `) AS group_key FROM ready_packages ` + readyWhere + ` AND id IN (SELECT id FROM selected)
  ),
  visible_ready AS (
-  SELECT id,account_id,(` + groupSql + `) AS group_key,(? OR account_id=?) AS can_manage
+  SELECT id,account_id,blob_sha256,(` + groupSql + `) AS group_key,(? OR account_id=?) AS can_manage
   FROM ready_packages ` + readyWhere + ` AND (` + groupSql + `) IN (SELECT group_key FROM selected_groups)
  ),
  group_stats AS (
   SELECT group_key,COUNT(*) AS version_count,MAX(can_manage) AS can_manage
   FROM visible_ready GROUP BY group_key
  )`
-	query := cte + ` SELECT s.id,s.app_id,s.status,s.account_id,s.source,COALESCE(vr.group_key,''),
+	query := cte + ` SELECT s.id,s.app_id,s.status,s.account_id,s.source,COALESCE(vr.group_key,''),COALESCE(vr.blob_sha256,''),
   CASE WHEN s.status='done' THEN COALESCE(gs.can_manage,0) ELSE (? OR s.account_id=?) END,
   CASE WHEN s.status='done' THEN COALESCE(gs.version_count,1) ELSE 1 END
  FROM selected s
@@ -371,22 +373,77 @@ type ExportRecord struct {
 	Source                  wire.PackageSource
 	SourceStore             string
 	Bundle                  string
+	BlobSha256              string
 	AppId                   int64
 }
 
 func (d *Db) ExportRecords(ctx context.Context, ids []string) ([]ExportRecord, error) {
 	return collect(ctx, d.conn, func(row scanner) (ExportRecord, error) {
 		var r ExportRecord
-		return r, row.Scan(&r.Id, &r.AppId, &r.Name, &r.Version, &r.Source, &r.SourceStore, &r.Bundle, &r.Icon)
-	}, "SELECT id,app_id,name,shown_version,source,source_store,bundle,COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=ready_packages.account_id AND a.app_id=ready_packages.app_id),'') FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", jsonArray[string](ids))
+		return r, row.Scan(&r.Id, &r.AppId, &r.Name, &r.Version, &r.Source, &r.SourceStore, &r.Bundle, &r.BlobSha256, &r.Icon)
+	}, "SELECT id,app_id,name,shown_version,source,source_store,bundle,blob_sha256,COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=ready_packages.account_id AND a.app_id=ready_packages.app_id),'') FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", jsonArray[string](ids))
+}
+
+type PackageBlobRef struct {
+	Id, BlobSha256 string
+}
+
+func (d *Db) PackageBlobs(ctx context.Context, ids []string) ([]PackageBlobRef, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return collect(ctx, d.conn, func(row scanner) (PackageBlobRef, error) {
+		var r PackageBlobRef
+		return r, row.Scan(&r.Id, &r.BlobSha256)
+	}, "SELECT id,blob_sha256 FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", jsonArray[string](ids))
+}
+
+type stagedFile struct {
+	orig, staged string
+}
+
+func stageDeleteFile(path, nonce string, moved *[]stagedFile) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fault.StorageFailed
+	}
+	staged := path + "." + nonce + ".delete"
+	if err = os.Rename(path, staged); err != nil {
+		return err
+	}
+	*moved = append(*moved, stagedFile{orig: path, staged: staged})
+	return nil
+}
+
+func finishStagedDeletes(moved []stagedFile, err error) error {
+	if err != nil {
+		for _, m := range moved {
+			err = errors.Join(err, os.Rename(m.staged, m.orig))
+		}
+		return err
+	}
+	for _, m := range moved {
+		if removeErr := os.Remove(m.staged); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, removeErr)
+		}
+	}
+	return err
 }
 
 // DeletePackages removes published files unless a share includes one of them.
+// Content-addressed blobs are deleted only after the last package row referencing them is removed.
 // When stopShares is true, shares owned within shareScope that reference these
 // packages are stopped atomically in the same transaction before file removal.
 func (d *Db) DeletePackages(ctx context.Context, shareScope Scope, ids []string, stopShares bool) error {
-	moved := []string{}
+	var moved []stagedFile
 	idsJson := jsonArray[string](ids)
+	nonce := NewId()
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		if stopShares {
 			if shareScope.Public && !shareScope.Service {
@@ -410,37 +467,31 @@ func (d *Db) DeletePackages(ctx context.Context, shareScope Scope, ids []string,
 				return fault.SharedFiles
 			}
 		}
-		for _, id := range ids {
-			path := d.PackagePath(id)
-			info, err := os.Lstat(path)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if !info.Mode().IsRegular() {
-				return fault.StorageFailed
-			}
-			if err = os.Rename(path, path+".delete"); err != nil {
-				return err
-			}
-			moved = append(moved, id)
+		refs, err := collect(ctx, tx, func(row scanner) (PackageBlobRef, error) {
+			var r PackageBlobRef
+			return r, row.Scan(&r.Id, &r.BlobSha256)
+		}, "SELECT id,blob_sha256 FROM packages WHERE id IN (SELECT value FROM json_each(?)) AND size IS NOT NULL ORDER BY id", idsJson)
+		if err != nil {
+			return err
 		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM packages WHERE id IN (SELECT value FROM json_each(?)) AND size IS NOT NULL", idsJson)
-		return err
+		if _, err := tx.ExecContext(ctx, "DELETE FROM packages WHERE id IN (SELECT value FROM json_each(?)) AND size IS NOT NULL", idsJson); err != nil {
+			return err
+		}
+		seenBlobs := make(map[string]bool, len(refs))
+		for _, ref := range refs {
+			if ref.BlobSha256 != "" {
+				if seenBlobs[ref.BlobSha256] {
+					continue
+				}
+				seenBlobs[ref.BlobSha256] = true
+			}
+			if err := d.stageOrphanBlobTx(ctx, tx, ref.BlobSha256, "", ref.Id, nonce, &moved); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
-	if err != nil {
-		for _, id := range moved {
-			path := d.PackagePath(id)
-			err = errors.Join(err, os.Rename(path+".delete", path))
-		}
-		return err
-	}
-	for _, id := range moved {
-		err = errors.Join(err, os.Remove(d.PackagePath(id)+".delete"))
-	}
-	return err
+	return finishStagedDeletes(moved, err)
 }
 
 func (d *Db) PackageExists(ctx context.Context, id string) (bool, error) {
@@ -458,6 +509,7 @@ type PackageDetailRow struct {
 	Version     string
 	MinimumOs   string
 	ReleasedAt  string
+	BlobSha256  string
 	Size        int64
 	CreatedAt   string
 	Status      wire.DownloadStatus
@@ -476,11 +528,12 @@ func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (P
   COALESCE(r.bundle,''),
   l.version,l.minimum_os,
   COALESCE(r.released_at,''),
+  l.blob_sha256,
   COALESCE(l.size,0),l.created_at,l.status
- FROM (SELECT id,account_id,app_id,source,name,version,minimum_os,size,created_at,status FROM library `+where+`) l
+ FROM (SELECT id,account_id,app_id,source,name,version,minimum_os,size,created_at,status,blob_sha256 FROM library `+where+`) l
  LEFT JOIN ready_packages r ON r.id=l.id`, args...).Scan(
 		&row.Id, &row.Owner, &row.AppId, &row.Source, &row.SourceStore, &row.Name, &row.Bundle,
-		&row.Version, &row.MinimumOs, &row.ReleasedAt, &row.Size, &row.CreatedAt, &row.Status,
+		&row.Version, &row.MinimumOs, &row.ReleasedAt, &row.BlobSha256, &row.Size, &row.CreatedAt, &row.Status,
 	)
 	if err != nil {
 		return PackageDetailRow{}, found(err)
@@ -534,15 +587,117 @@ func (d *Db) StoreLibrarySnapshot(ctx context.Context, scope Scope) ([]StoreLibr
 	}, "SELECT bundle,shown_version,version,cd_hash FROM ready_packages "+where, args...)
 }
 
-func (d *Db) UpdatePackageSize(ctx context.Context, id string, size int64) error {
-	n, err := changed(ctx, d.conn, "UPDATE packages SET size=? WHERE id=? AND size IS NOT NULL", size, id)
-	if err != nil {
-		return err
+func placeBlobFile(tempPath, newPath string, newSize int64) (created, reused bool, err error) {
+	if info, statErr := os.Stat(newPath); statErr == nil && info.Mode().IsRegular() && info.Size() == newSize {
+		return false, true, nil
 	}
-	if n != 1 {
-		return fault.NotFound
+	if err := os.Rename(tempPath, newPath); err != nil {
+		return false, false, err
+	}
+	return true, false, nil
+}
+
+func (d *Db) stageOrphanBlobTx(ctx context.Context, tx *sql.Tx, oldBlobSha256, newSha256, legacyId, nonce string, moved *[]stagedFile) error {
+	switch {
+	case oldBlobSha256 == "":
+		if legacyId == "" {
+			return nil
+		}
+		return stageDeleteFile(d.PackagePath(legacyId), nonce, moved)
+	case oldBlobSha256 != newSha256:
+		stillUsed, err := exists(ctx, tx, "SELECT 1 FROM packages WHERE blob_sha256=? AND blob_sha256!=''", oldBlobSha256)
+		if err != nil {
+			return err
+		}
+		if !stillUsed {
+			return stageDeleteFile(d.BlobPath(oldBlobSha256), nonce, moved)
+		}
 	}
 	return nil
+}
+
+func (d *Db) replaceBlob(ctx context.Context, tempPath, newSha256 string, newSize int64, applyTx func(tx *sql.Tx, newSha256 string) (oldBlobSha256, legacyId string, err error)) error {
+	newSha256 = strings.ToLower(strings.TrimSpace(newSha256))
+	newPath := d.BlobPath(newSha256)
+	nonce := NewId()
+	var moved []stagedFile
+	created, reused := false, false
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		oldBlobSha256, legacyId, err := applyTx(tx, newSha256)
+		if err != nil {
+			return err
+		}
+		created, reused, err = placeBlobFile(tempPath, newPath, newSize)
+		if err != nil {
+			return err
+		}
+		return d.stageOrphanBlobTx(ctx, tx, oldBlobSha256, newSha256, legacyId, nonce, &moved)
+	})
+	if err != nil && created {
+		if removeErr := os.Remove(newPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, removeErr)
+		}
+	}
+	err = finishStagedDeletes(moved, err)
+	if err == nil && reused {
+		_ = os.Remove(tempPath)
+	}
+	return err
+}
+
+// ReplacePackageBlob switches package id to tempPath/newSha256 atomically using copy-on-write,
+// optionally snapshotting origSinfs for active shares in the same transaction and staging the old file for removal when unreferenced.
+func (d *Db) ReplacePackageBlob(ctx context.Context, id, tempPath, newSha256 string, newSize int64, cdHash string, cacheTrusted *bool, origSinfs map[string][]byte) error {
+	return d.replaceBlob(ctx, tempPath, newSha256, newSize, func(tx *sql.Tx, newSha256 string) (string, string, error) {
+		var oldBlobSha256 string
+		if err := tx.QueryRowContext(ctx, "SELECT blob_sha256 FROM packages WHERE id=? AND size IS NOT NULL", id).Scan(&oldBlobSha256); err != nil {
+			return "", "", found(err)
+		}
+		if len(origSinfs) > 0 {
+			missingShares, err := collect(ctx, tx, value[string],
+				"SELECT sp.share_id FROM share_packages sp WHERE sp.package_id=? AND NOT EXISTS (SELECT 1 FROM share_package_sinfs s WHERE s.share_id=sp.share_id AND s.package_id=sp.package_id) ORDER BY sp.share_id", id)
+			if err != nil {
+				return "", "", err
+			}
+			for _, shareId := range missingShares {
+				if err := saveShareSinfsTx(ctx, tx, shareId, id, origSinfs); err != nil {
+					return "", "", err
+				}
+			}
+		}
+		setTrusted := cacheTrusted != nil
+		trustedVal := 0
+		if setTrusted {
+			trustedVal = boolInt(*cacheTrusted)
+		}
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE packages SET blob_sha256=?,size=?,cd_hash=CASE WHEN ?!='' THEN ? ELSE cd_hash END,cache_trusted=CASE WHEN ? THEN ? ELSE cache_trusted END WHERE id=? AND size IS NOT NULL",
+			newSha256, newSize, cdHash, cdHash, setTrusted, trustedVal, id); err != nil {
+			return "", "", err
+		}
+		return oldBlobSha256, id, nil
+	})
+}
+
+// ReplaceNormalizedBlob switches either every package referencing oldBlobSha256 or a legacy package id
+// to the normalized blob at tempPath/newSha256 atomically using copy-on-write.
+func (d *Db) ReplaceNormalizedBlob(ctx context.Context, oldBlobSha256, legacyId, tempPath, newSha256 string, newSize int64) error {
+	return d.replaceBlob(ctx, tempPath, newSha256, newSize, func(tx *sql.Tx, newSha256 string) (string, string, error) {
+		if oldBlobSha256 != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE packages SET blob_sha256=?,size=? WHERE blob_sha256=? AND blob_sha256!='' AND size IS NOT NULL", newSha256, newSize, oldBlobSha256); err != nil {
+				return "", "", err
+			}
+			return oldBlobSha256, "", nil
+		}
+		n, err := changed(ctx, tx, "UPDATE packages SET blob_sha256=?,size=? WHERE id=? AND size IS NOT NULL", newSha256, newSize, legacyId)
+		if err != nil {
+			return "", "", err
+		}
+		if n != 1 {
+			return "", "", fault.NotFound
+		}
+		return "", legacyId, nil
+	})
 }
 
 // found turns a missing row into the API's not_found code.

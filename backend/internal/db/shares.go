@@ -231,12 +231,13 @@ type HostedFile struct {
 	Source                    wire.PackageSource
 	SourceStore               string
 	Icon                      string
+	BlobSha256                string
 	Size                      int64
 }
 
 func scanHostedFile(row scanner) (HostedFile, error) {
 	var f HostedFile
-	return f, row.Scan(&f.Id, &f.Bundle, &f.Version, &f.Name, &f.DisplayName, &f.Source, &f.SourceStore, &f.Icon, &f.Size)
+	return f, row.Scan(&f.Id, &f.Bundle, &f.Version, &f.Name, &f.DisplayName, &f.Source, &f.SourceStore, &f.Icon, &f.BlobSha256, &f.Size)
 }
 
 func (d *Db) hostedFileQuery(where string) (string, []any) {
@@ -245,7 +246,7 @@ func (d *Db) hostedFileQuery(where string) (string, []any) {
   CASE WHEN p.source!='' THEN p.source WHEN p.app_id>0 THEN 'appstore' ELSE 'import' END,
   p.source_store,
   COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_id=p.account_id AND a.app_id=p.app_id),''),
-  p.size
+  p.blob_sha256,p.size
  FROM ready_packages p
  JOIN share_packages sp ON sp.package_id=p.id
  WHERE ` + where
@@ -263,11 +264,11 @@ func (d *Db) HostedPackage(ctx context.Context, shareId, fileId string) (HostedF
 	return item, found(err)
 }
 
-// HostedSize returns the size of a package while the share includes it.
-func (d *Db) HostedSize(ctx context.Context, shareId, fileId string) (int64, error) {
-	size, err := value[int64](d.conn.QueryRowContext(ctx, "SELECT p.size FROM ready_packages p JOIN share_packages sp ON sp.package_id=p.id WHERE sp.share_id=? AND sp.package_id=?", shareId, fileId))
+// HostedPackageBlob returns the blob hash of a package while the share includes it.
+func (d *Db) HostedPackageBlob(ctx context.Context, shareId, fileId string) (string, error) {
+	blobSha256, err := value[string](d.conn.QueryRowContext(ctx, "SELECT p.blob_sha256 FROM ready_packages p JOIN share_packages sp ON sp.package_id=p.id WHERE sp.share_id=? AND sp.package_id=?", shareId, fileId))
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fault.NotFound
+		return "", fault.NotFound
 	}
-	return size, err
+	return blobSha256, err
 }

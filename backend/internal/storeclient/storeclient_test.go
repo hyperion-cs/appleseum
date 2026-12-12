@@ -658,7 +658,7 @@ func TestBackgroundSyncUpdatesProjectionAndResolveFallback(t *testing.T) {
 		DisplayVersion: "1.0",
 		Version:        "1.0",
 		MinimumOs:      "15.0",
-	}, job, 3); err != nil {
+	}, job, 3, "", false); err != nil {
 		t.Fatal(err)
 	}
 

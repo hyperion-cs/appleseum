@@ -491,7 +491,7 @@ func TestImportBrowserIdCannotOverwriteSavedPackages(t *testing.T) {
 	if page.Total != 1 || page.Items[0].Name != "Browser Upload" {
 		t.Fatal("upload ID replaced another package", page)
 	}
-	stored, err := os.ReadFile(filepath.Join(dir, "packages", id+".ipa"))
+	stored, err := os.ReadFile(packageDiskPath(t, dir, id))
 	if err != nil || !bytes.Equal(stored, raw) {
 		t.Fatal("saved IPA was overwritten", err)
 	}

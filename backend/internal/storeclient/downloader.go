@@ -1,6 +1,7 @@
 package storeclient
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -103,6 +104,11 @@ func (s *Service) downloadNext() bool {
 	}
 	defer release()
 
+	publishScope := db.Scope{Owner: job.Owner, Public: s.public, SharedLibrary: s.sharedLibrary}
+	if handled, ok := s.tryCacheHit(ctx, publishScope, job, finish); handled {
+		return ok
+	}
+
 	unreserve, err := s.lib.ReserveDownload(job.Total)
 	if err != nil {
 		if fault.Is(err, fault.StorageFull) {
@@ -115,7 +121,7 @@ func (s *Service) downloadNext() bool {
 	defer unreserve()
 
 	progress := s.lib.Progress(job.Id)
-	size, err := s.downloadIpaFile(ctx, partial, job.Url, job.Sha256, job.Total, progress)
+	size, gotSha, err := s.downloadIpaFile(ctx, partial, job.Url, job.Sha256, job.Total, progress)
 	if err != nil {
 		s.lib.StorageFailure(err)
 		s.report("store_ipa_download", err)
@@ -163,25 +169,23 @@ func (s *Service) downloadNext() bool {
 		}
 		return finish(wire.Failed, code)
 	}
-	if changed {
-		stat, statErr := os.Stat(partial)
-		if statErr != nil {
-			s.lib.StorageFailure(statErr)
-			s.report("store_ipa_stat", statErr)
-			return finish(wire.Failed, fault.Of(statErr))
+	if changed || gotSha == "" {
+		var hashErr error
+		gotSha, size, hashErr = library.HashFile(partial)
+		if hashErr != nil {
+			s.lib.StorageFailure(hashErr)
+			s.report("store_ipa_hash", hashErr)
+			return finish(wire.Failed, fault.Of(hashErr))
 		}
-		size = stat.Size()
 	}
 
-	if job.IconPath != "" {
-		if iconRaw, readErr := os.ReadFile(job.IconPath); readErr == nil {
-			s.lib.Icons.FromBytes(ctx, job.Owner, job.AppId, iconRaw, "")
-		} else {
-			s.lib.Icons.FromIpa(ctx, job.Owner, job.AppId, partial)
-		}
-	} else {
-		s.lib.Icons.FromIpa(ctx, job.Owner, job.AppId, partial)
+	inspected, cacheTrusted, inspErr := s.lib.InspectTrustedPortable(partial)
+	if inspErr == nil {
+		meta = inspected.Metadata
+		job.CdHash = cmp.Or(job.CdHash, inspected.CodeSign.CdHash)
 	}
+
+	s.saveStoreIcon(ctx, job, partial)
 
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return finish(wire.Failed, fault.DownloadTimeout)
@@ -190,8 +194,7 @@ func (s *Service) downloadNext() bool {
 		return finish(wire.Canceled, "")
 	}
 
-	publishScope := db.Scope{Owner: job.Owner, Public: s.public, SharedLibrary: s.sharedLibrary}
-	switch err = s.db.PublishStoreDownload(context.WithoutCancel(ctx), publishScope, partial, meta, job, size); {
+	switch err = s.db.PublishStoreDownload(context.WithoutCancel(ctx), publishScope, partial, meta, job, size, gotSha, cacheTrusted); {
 	case err == nil:
 		return true
 	case fault.Is(err, fault.Canceled):
@@ -202,35 +205,102 @@ func (s *Service) downloadNext() bool {
 	return finish(wire.Failed, fault.Of(err))
 }
 
-func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expectedSha256 string, expectedTotal int64, progress func(applekit.DownloadProgress)) (int64, error) {
+func (s *Service) saveStoreIcon(ctx context.Context, job db.StoreJob, ipaPath string) {
+	if job.IconPath != "" {
+		if iconRaw, readErr := os.ReadFile(job.IconPath); readErr == nil {
+			s.lib.Icons.FromBytes(ctx, job.Owner, job.AppId, iconRaw, "")
+			return
+		}
+	}
+	s.lib.Icons.FromIpa(ctx, job.Owner, job.AppId, ipaPath)
+}
+
+func blobFileMatches(path string, size int64) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == size
+}
+
+func (s *Service) tryCacheHit(ctx context.Context, scope db.Scope, job db.StoreJob, finish func(wire.DownloadStatus, fault.Code) bool) (bool, bool) {
+	var hit db.CachedBlob
+	var cacheTrusted bool
+	var blobPath string
+
+	unlock := s.lib.LockFilesRead()
+	if job.Sha256 != "" {
+		if candidate, ok, err := s.db.LookupBlobBySha256(ctx, job.Sha256); err == nil && ok && (job.Total == 0 || candidate.Size == job.Total) {
+			p := s.db.BlobPath(candidate.BlobSha256)
+			if blobFileMatches(p, candidate.Size) {
+				if candidate.Trusted {
+					hit, cacheTrusted, blobPath = candidate, true, p
+				} else if inspected, trusted, inspErr := s.lib.InspectTrustedPortable(p); inspErr == nil && !inspected.NeedsZipNormalization {
+					hit, cacheTrusted, blobPath = candidate, trusted, p
+				}
+			}
+		}
+	}
+	if blobPath == "" && job.Bundle != "" && job.CdHash != "" {
+		if candidate, ok, err := s.db.LookupTrustedBlobByCdHash(ctx, job.Bundle, job.CdHash); err == nil && ok {
+			p := s.db.BlobPath(candidate.BlobSha256)
+			if blobFileMatches(p, candidate.Size) {
+				hit, cacheTrusted, blobPath = candidate, true, p
+			}
+		}
+	}
+	unlock()
+
+	if blobPath == "" {
+		return false, false
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return true, finish(wire.Failed, fault.DownloadTimeout)
+	}
+	if ctx.Err() != nil {
+		return true, finish(wire.Canceled, "")
+	}
+	switch err := s.db.PublishStoreCacheHit(context.WithoutCancel(ctx), scope, job, hit, cacheTrusted); {
+	case err == nil:
+		s.saveStoreIcon(ctx, job, blobPath)
+		return true, true
+	case fault.Is(err, fault.Canceled):
+		return true, finish(wire.Canceled, "")
+	case fault.Is(err, fault.MissingPackage):
+		return false, false
+	default:
+		s.lib.StorageFailure(err)
+		s.report("store_download_publish", err)
+		return true, finish(wire.Failed, fault.Of(err))
+	}
+}
+
+func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expectedSha256 string, expectedTotal int64, progress func(applekit.DownloadProgress)) (int64, string, error) {
 	reqCtx, cancelReq := context.WithCancel(ctx)
 	defer cancelReq()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawUrl, nil)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req.Header.Set("User-Agent", storeUserAgent)
 
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("storeclient: download %s returned %d", rawUrl, resp.StatusCode)
+		return 0, "", fmt.Errorf("storeclient: download %s returned %d", rawUrl, resp.StatusCode)
 	}
 	total := expectedTotal
 	if resp.ContentLength > 0 {
 		total = resp.ContentLength
 	}
 	if total > library.MaxTransferBytes {
-		return 0, fault.FileTooLarge
+		return 0, "", fault.FileTooLarge
 	}
 
 	file, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer file.Close()
 
@@ -250,23 +320,23 @@ func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expected
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		idleTimer.Reset(downloadIdleTimeout)
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			received += int64(n)
 			if received > library.MaxTransferBytes {
-				return 0, fault.FileTooLarge
+				return 0, "", fault.FileTooLarge
 			}
 			if _, wErr := file.Write(buf[:n]); wErr != nil {
-				return 0, wErr
+				return 0, "", wErr
 			}
 			_, _ = hasher.Write(buf[:n])
 			now := time.Now()
 			if now.Sub(lastSpace) >= spaceCheckInterval {
 				if err := s.lib.CheckStorage(); err != nil {
-					return 0, err
+					return 0, "", err
 				}
 				lastSpace = now
 			}
@@ -280,19 +350,19 @@ func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expected
 		}
 		if readErr != nil {
 			if idleTimedOut.Load() {
-				return 0, fault.DownloadTimeout
+				return 0, "", fault.DownloadTimeout
 			}
-			return 0, readErr
+			return 0, "", readErr
 		}
 	}
 
 	if err := file.Close(); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	gotSha := hex.EncodeToString(hasher.Sum(nil))
 	if expectedSha256 != "" && !strings.EqualFold(gotSha, expectedSha256) {
-		return 0, fmt.Errorf("storeclient: ipa sha256 mismatch: got %s want %s", gotSha, expectedSha256)
+		return 0, "", fmt.Errorf("storeclient: ipa sha256 mismatch: got %s want %s", gotSha, expectedSha256)
 	}
 	progress(applekit.DownloadProgress{Received: received, Total: received, Stage: "downloading"})
-	return received, nil
+	return received, gotSha, nil
 }

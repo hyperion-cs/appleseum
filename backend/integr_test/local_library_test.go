@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -31,7 +30,7 @@ func TestLocalLibraryWithoutAppleSession(t *testing.T) {
 	h.waitDone(t, 1)
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	item := library.Items[0]
-	original, err := os.ReadFile(filepath.Join(dir, "packages", item.Id+".ipa"))
+	original, err := os.ReadFile(packageDiskPath(t, dir, item.Id))
 	if err != nil {
 		t.Fatal(err)
 	}

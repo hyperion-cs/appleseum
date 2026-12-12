@@ -70,7 +70,7 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 		if entry.Status != wire.Done {
 			return wire.Share{}, fault.ActionUnavailable
 		}
-		path := s.PackagePath(entry.Id)
+		path := s.PackageFilePath(entry.Id, entry.BlobSha256)
 		if _, err := os.Stat(path); err != nil {
 			return wire.Share{}, fault.MissingPackage
 		}
@@ -144,7 +144,7 @@ func Manifest(ctx context.Context, s *db.Db, shareId string) ([]hosting.App, []d
 			return nil, nil, nil, err
 		}
 		if len(sinfs) > 0 {
-			overlay, err := ipa.OpenSinfOverlay(s.PackagePath(file.Id), sinfs)
+			overlay, err := ipa.OpenSinfOverlay(s.PackageFilePath(file.Id, file.BlobSha256), sinfs)
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -165,12 +165,13 @@ func ManifestPath(shareId string) string { return "/manifests/" + shareId + ".pl
 
 // File returns the path and any overlay SINF entries for a file in an active share.
 func File(ctx context.Context, s *db.Db, shareId, fileId string) (string, map[string][]byte, error) {
-	if _, err := s.HostedSize(ctx, shareId, fileId); err != nil {
+	blobSha256, err := s.HostedPackageBlob(ctx, shareId, fileId)
+	if err != nil {
 		return "", nil, err
 	}
 	sinfs, err := s.SharePackageSinfs(ctx, shareId, fileId)
 	if err != nil {
 		return "", nil, err
 	}
-	return s.PackagePath(fileId), sinfs, nil
+	return s.PackageFilePath(fileId, blobSha256), sinfs, nil
 }

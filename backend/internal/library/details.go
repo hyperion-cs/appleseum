@@ -59,7 +59,7 @@ func (s *Service) attachPackageVersions(ctx context.Context, scope db.Scope, min
 }
 
 func (s *Service) inspectPackageDetails(row db.PackageDetailRow, auth DetailsAuth) (wire.PackageDetails, error) {
-	path := s.db.PackagePath(row.Id)
+	path := s.db.PackageFilePath(row.Id, row.BlobSha256)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return wire.PackageDetails{}, fault.MissingPackage

@@ -82,7 +82,7 @@ func TestStoreDownloadLifecycleAndSourceDetails(t *testing.T) {
 		DisplayVersion: "22.10.2",
 		Version:        "22.10.2",
 		MinimumOs:      "12.0",
-	}, job, 9); err != nil {
+	}, job, 9, "", false); err != nil {
 		t.Fatalf("PublishStoreDownload: %v", err)
 	}
 	detail, err := s.PackageDetailRecord(ctx, scope, id)
@@ -144,7 +144,7 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 			DisplayVersion: version,
 			Version:        version,
 			MinimumOs:      "15.0",
-		}, job, 8); err != nil {
+		}, job, 8, "", false); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -172,7 +172,7 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 		DisplayVersion: "1.0",
 		Version:        "1.0",
 		MinimumOs:      "15.0",
-	}, 6, "1"); err != nil {
+	}, 6, "1", "", "", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,10 +371,10 @@ func TestPublishStoreDownloadRespectsPublicIsolation(t *testing.T) {
 
 	scopeA := Scope{Owner: "acc-a", Public: true}
 	scopeB := Scope{Owner: "acc-b", Public: true}
-	if err := s.PublishStoreDownload(ctx, scopeA, partialA, meta, jobA, 9); err != nil {
+	if err := s.PublishStoreDownload(ctx, scopeA, partialA, meta, jobA, 9, "", false); err != nil {
 		t.Fatalf("PublishStoreDownload(acc-a): %v", err)
 	}
-	if err := s.PublishStoreDownload(ctx, scopeB, partialB, meta, jobB, 9); err != nil {
+	if err := s.PublishStoreDownload(ctx, scopeB, partialB, meta, jobB, 9, "", false); err != nil {
 		t.Fatalf("PublishStoreDownload(acc-b) in isolated public mode failed: %v", err)
 	}
 	for _, pair := range []struct {
@@ -407,7 +407,7 @@ func TestPublishStoreDownloadRespectsPublicIsolation(t *testing.T) {
 	if err := os.WriteFile(dupPartial, []byte("ipa-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PublishStoreDownload(ctx, scopeB, dupPartial, meta, dupJob, 9); !errors.Is(err, fault.Canceled) {
+	if err := s.PublishStoreDownload(ctx, scopeB, dupPartial, meta, dupJob, 9, "", false); !errors.Is(err, fault.Canceled) {
 		t.Fatalf("same-account duplicate PublishStoreDownload = %v, want fault.Canceled", err)
 	}
 
@@ -431,7 +431,7 @@ func TestPublishStoreDownloadRespectsPublicIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	sharedScope := Scope{Owner: "acc-c", Public: true, SharedLibrary: true}
-	if err := s.PublishStoreDownload(ctx, sharedScope, sharedPartial, meta, sharedJob, 9); !errors.Is(err, fault.Canceled) {
+	if err := s.PublishStoreDownload(ctx, sharedScope, sharedPartial, meta, sharedJob, 9, "", false); !errors.Is(err, fault.Canceled) {
 		t.Fatalf("shared-library cross-account PublishStoreDownload = %v, want fault.Canceled", err)
 	}
 }

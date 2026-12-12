@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	schemaVersion = 4
+	schemaVersion = 5
 	// The driver runs these on every connection it opens. database/sql replaces
 	// a connection after some failures, such as a canceled query, and a PRAGMA
 	// run once at startup would not reach the new one: SQLite would then stop
@@ -69,7 +69,7 @@ func (d *Db) prepare(ctx context.Context) error {
 		return err
 	}
 	if version > 0 {
-		if err := d.recoverPackages(ctx); err != nil {
+		if err := d.recoverPackagesDir(ctx, false); err != nil {
 			return err
 		}
 	}
@@ -79,10 +79,8 @@ func (d *Db) prepare(ctx context.Context) error {
 	if err := os.Chmod(filepath.Join(d.dir, "metadata.db"), 0o600); err != nil {
 		return err
 	}
-	if version == 0 {
-		if err := d.recoverPackages(ctx); err != nil {
-			return err
-		}
+	if err := d.recoverPackagesDir(ctx, true); err != nil {
+		return err
 	}
 	if _, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error=? WHERE status IN "+statusList(wire.Downloading, wire.Preparing), wire.Failed, fault.Interrupted); err != nil {
 		return err

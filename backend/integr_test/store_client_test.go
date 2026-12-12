@@ -341,7 +341,7 @@ func TestStoreDownloadNormalizesLegacyZip(t *testing.T) {
 		t.Fatal("store download did not complete")
 	}
 
-	pkgPath := filepath.Join(localDir, "packages", doneItem.Id+".ipa")
+	pkgPath := packageDiskPath(t, localDir, doneItem.Id)
 	needsNorm, err := ipa.NeedsZipNormalization(pkgPath)
 	if err != nil || needsNorm {
 		t.Fatalf("published store package NeedsZipNormalization = (%v, %v), want (false, nil)", needsNorm, err)
@@ -439,7 +439,7 @@ func TestStoreDownloadPublicIsolatedAccountsAllowSameApp(t *testing.T) {
 			t.Fatalf("expected distinct package IDs for isolated accounts, both %q", aliceItem.Id)
 		}
 		for _, id := range []string{aliceItem.Id, bobItem.Id} {
-			if _, err := os.Stat(filepath.Join(dir, "packages", id+".ipa")); err != nil {
+			if _, err := os.Stat(packageDiskPath(t, dir, id)); err != nil {
 				t.Fatalf("missing published package %s: %v", id, err)
 			}
 		}

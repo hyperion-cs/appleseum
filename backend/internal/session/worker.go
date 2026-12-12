@@ -13,6 +13,7 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/account"
+	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
@@ -167,11 +168,8 @@ func (w *Workspace) download() bool {
 	if err == nil {
 		alreadySaved, dupErr := s.ClaimResolvedVersion(ctx, scope, job.Id, job.AppId, resolvedVersionId, info.Version, info.Build)
 		if dupErr != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return finish(wire.Failed, fault.DownloadTimeout)
-			}
-			if ctx.Err() != nil {
-				return finish(wire.Canceled, "")
+			if handled, ok := finishCtxErr(ctx, finish); handled {
+				return ok
 			}
 			lib.StorageFailure(dupErr)
 			w.r.cfg.Report("download_queue", dupErr)
@@ -179,6 +177,11 @@ func (w *Workspace) download() bool {
 		}
 		if alreadySaved {
 			return finish(wire.Canceled, "")
+		}
+		if job.AppId > 0 && resolvedVersionId != "" {
+			if handled, ok := w.tryAppStoreCacheHit(ctx, scope, job.Id, job.AppId, resolvedVersionId, identity.Owner, finish); handled {
+				return ok
+			}
 		}
 	}
 	capacityWait := false
@@ -210,6 +213,8 @@ func (w *Workspace) download() bool {
 		w.r.cfg.Report("ipa_download", err)
 	}
 	var metadata ipa.Metadata
+	var cdHash, blobSha256 string
+	var cacheTrusted bool
 	var size int64
 	if err == nil {
 		if metadata, err = ipa.Inspect(partial); err != nil {
@@ -218,11 +223,19 @@ func (w *Workspace) download() bool {
 			if fault.Of(err) == fault.StorageFull {
 				code = fault.StorageFull
 			}
-		} else if stat, e := os.Stat(partial); e != nil {
-			err = e
-			code = fault.Of(e)
 		} else {
-			size = stat.Size()
+			var inspErr error
+			var inspected ipa.Details
+			inspected, cacheTrusted, inspErr = lib.InspectTrustedPortable(partial)
+			if inspErr == nil {
+				cdHash = inspected.CodeSign.CdHash
+			}
+			var hashErr error
+			blobSha256, size, hashErr = library.HashFile(partial)
+			if hashErr != nil {
+				err = hashErr
+				code = fault.Of(hashErr)
+			}
 		}
 	}
 	w.mu.Lock()
@@ -242,49 +255,131 @@ func (w *Workspace) download() bool {
 		return finish(wire.Failed, code)
 	}
 	lib.Icons.FromIpa(ctx, identity.Owner, job.AppId, partial)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return finish(wire.Failed, fault.DownloadTimeout)
-	}
-	if ctx.Err() != nil {
-		return finish(wire.Canceled, "")
+	if handled, ok := finishCtxErr(ctx, finish); handled {
+		return ok
 	}
 	finalVersionId := cmp.Or(metadata.VersionId, resolvedVersionId)
-	switch err = s.PublishDownload(context.WithoutCancel(ctx), scope, job.Id, partial, metadata, size, finalVersionId); {
-	case err == nil:
-		return true
-	case fault.Is(err, fault.Canceled):
-		return finish(wire.Canceled, "")
+	if cacheTrusted && metadata.Bundle != "" && cdHash != "" {
+		if existing, ok, lookupErr := s.LookupTrustedBlobByCdHash(ctx, metadata.Bundle, cdHash); lookupErr == nil && ok && existing.BlobSha256 != blobSha256 {
+			err = s.PublishDownloadCacheHit(context.WithoutCancel(ctx), scope, job.Id, existing, finalVersionId)
+			if err == nil {
+				lib.RemoveTemporary(partial)
+			}
+			if handled, ok := w.finishPublish(err, true, finish); handled {
+				return ok
+			}
+		}
 	}
-	lib.StorageFailure(err)
-	w.r.cfg.Report("download_publish", err)
-	return finish(wire.Failed, fault.Of(err))
+	_, ok := w.finishPublish(s.PublishDownload(context.WithoutCancel(ctx), scope, job.Id, partial, metadata, size, finalVersionId, cdHash, blobSha256, cacheTrusted), false, finish)
+	return ok
+}
+
+func finishCtxErr(ctx context.Context, finish func(wire.DownloadStatus, fault.Code) bool) (bool, bool) {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return true, finish(wire.Failed, fault.DownloadTimeout)
+	case ctx.Err() != nil:
+		return true, finish(wire.Canceled, "")
+	default:
+		return false, false
+	}
+}
+
+func (w *Workspace) finishPublish(err error, allowMissing bool, finish func(wire.DownloadStatus, fault.Code) bool) (bool, bool) {
+	switch {
+	case err == nil:
+		return true, true
+	case fault.Is(err, fault.Canceled):
+		return true, finish(wire.Canceled, "")
+	case allowMissing && fault.Is(err, fault.MissingPackage):
+		return false, false
+	default:
+		w.r.library.StorageFailure(err)
+		w.r.cfg.Report("download_publish", err)
+		return true, finish(wire.Failed, fault.Of(err))
+	}
+}
+
+func (w *Workspace) openDrmSecret(ctx context.Context, owner string, report bool) (account.DrmKeySecret, bool) {
+	if w.WaitDrm(ctx) != nil {
+		return account.DrmKeySecret{}, false
+	}
+	rec, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
+	if err != nil {
+		if report && !fault.Is(err, fault.NotFound) {
+			w.r.cfg.Report("download_sinf_lookup", err)
+		}
+		return account.DrmKeySecret{}, false
+	}
+	if rec.Status != wire.DrmReady || len(rec.Secrets) == 0 {
+		return account.DrmKeySecret{}, false
+	}
+	sessionKey := w.sessionKey()
+	defer clear(sessionKey)
+	if len(sessionKey) != account.KeySize {
+		return account.DrmKeySecret{}, false
+	}
+	secret, err := account.OpenDrmKey(sessionKey, w.Id, owner, rec.Secrets)
+	if err != nil {
+		if report && !errors.Is(err, account.ErrKey) {
+			w.r.cfg.Report("download_sinf_open", err)
+		}
+		return account.DrmKeySecret{}, false
+	}
+	return secret, true
+}
+
+func (w *Workspace) tryAppStoreCacheHit(ctx context.Context, scope db.Scope, jobId string, appId int64, versionId, owner string, finish func(wire.DownloadStatus, fault.Code) bool) (bool, bool) {
+	s, lib := w.r.db, w.r.library
+	hit, ok, err := s.LookupTrustedBlobByAppVersion(ctx, appId, versionId)
+	if err != nil || !ok {
+		return false, false
+	}
+	blobPath := s.BlobPath(hit.BlobSha256)
+	unlock := lib.LockFilesRead()
+	info, statErr := os.Stat(blobPath)
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() != hit.Size {
+		unlock()
+		return false, false
+	}
+	encrypted := false
+	if manifest, readErr := ipa.ReadPortableManifest(blobPath); readErr == nil {
+		manifest.Clear()
+		encrypted = true
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		unlock()
+		return false, false
+	}
+	unlock()
+
+	if encrypted {
+		secret, ok := w.openDrmSecret(ctx, owner, false)
+		if !ok {
+			return false, false
+		}
+		secret.Clear()
+	}
+	if handled, ok := finishCtxErr(ctx, finish); handled {
+		return true, ok
+	}
+	err = s.PublishDownloadCacheHit(context.WithoutCancel(ctx), scope, jobId, hit, versionId)
+	if err == nil {
+		unlock = lib.LockFilesRead()
+		if info, statErr := os.Stat(blobPath); statErr == nil && info.Mode().IsRegular() && info.Size() == hit.Size {
+			lib.Icons.FromIpa(ctx, owner, appId, blobPath)
+		}
+		unlock()
+	}
+	return w.finishPublish(err, true, finish)
 }
 
 func (w *Workspace) prepareDownloadSinfs(owner string) func(context.Context, string, []applekit.SinfEntry) ([]byte, error) {
 	return func(ctx context.Context, srcZipPath string, sinfs []applekit.SinfEntry) ([]byte, error) {
-		if len(sinfs) == 0 || w.WaitDrm(ctx) != nil {
+		if len(sinfs) == 0 {
 			return nil, nil
 		}
-		rec, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
-		if err != nil {
-			if !fault.Is(err, fault.NotFound) {
-				w.r.cfg.Report("download_sinf_lookup", err)
-			}
-			return nil, nil
-		}
-		if rec.Status != wire.DrmReady || len(rec.Secrets) == 0 {
-			return nil, nil
-		}
-		sessionKey := w.sessionKey()
-		defer clear(sessionKey)
-		if len(sessionKey) != account.KeySize {
-			return nil, nil
-		}
-		secret, err := account.OpenDrmKey(sessionKey, w.Id, owner, rec.Secrets)
-		if err != nil {
-			if !errors.Is(err, account.ErrKey) {
-				w.r.cfg.Report("download_sinf_open", err)
-			}
+		secret, ok := w.openDrmSecret(ctx, owner, true)
+		if !ok {
 			return nil, nil
 		}
 		fpKeys, clearKeys := fairPlayKeys(secret.Keys)

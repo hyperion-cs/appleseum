@@ -32,7 +32,7 @@ func (s *Service) Preflight(ctx context.Context, scope db.Scope, input wire.Sele
 
 	items := make([]wire.SharePreflightItem, 0, len(entries))
 	for _, entry := range entries {
-		path := s.db.PackagePath(entry.Id)
+		path := s.db.PackageFilePath(entry.Id, entry.BlobSha256)
 		info, statErr := os.Stat(path)
 		if statErr != nil || !info.Mode().IsRegular() {
 			return wire.SharePreflight{}, fault.MissingPackage

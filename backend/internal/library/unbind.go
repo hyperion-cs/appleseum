@@ -39,7 +39,7 @@ func (s *Service) Unbind(ctx context.Context, scope db.Scope, mine bool, id stri
 	}
 	defer s.files.Unlock()
 
-	path := s.db.PackagePath(row.Id)
+	path := s.db.PackageFilePath(row.Id, row.BlobSha256)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return wire.PackageDetails{}, fault.MissingPackage
@@ -49,19 +49,14 @@ func (s *Service) Unbind(ctx context.Context, scope db.Scope, mine bool, id stri
 		return wire.PackageDetails{}, fault.InvalidIpa
 	}
 	if len(inspected.Sinfs) == 0 && inspected.MetadataPrivacy == ipa.MetadataAccount {
-		activeShares, err := s.db.ActiveSharesForPackage(ctx, row.Id)
-		if err != nil {
-			return wire.PackageDetails{}, err
-		}
-		changed, err := ipa.RepackIpa(ctx, path, path, ipa.RepackOptions{
+		updated, err := s.repackCow(ctx, row, path, ipa.RepackOptions{
 			CleanMetadata: true,
-			AllowInPlace:  len(activeShares) == 0,
 			NormalizeZip:  true,
-		})
+		}, nil)
 		if err != nil {
 			return wire.PackageDetails{}, err
 		}
-		details, err := s.finishUnbind(ctx, row, path, changed, auth)
+		details, err := s.inspectPackageDetails(updated, auth)
 		if err != nil {
 			return wire.PackageDetails{}, err
 		}
@@ -72,15 +67,15 @@ func (s *Service) Unbind(ctx context.Context, scope db.Scope, mine bool, id stri
 	}
 	if len(inspected.Sinfs) == 0 {
 		if inspected.PortableManifest == ipa.PortableValid {
-			changed := false
+			updated := row
 			if inspected.NeedsZipNormalization {
 				var err error
-				changed, err = ipa.RepackIpa(ctx, path, path, ipa.RepackOptions{NormalizeZip: true})
+				updated, err = s.repackCow(ctx, row, path, ipa.RepackOptions{NormalizeZip: true}, nil)
 				if err != nil {
 					return wire.PackageDetails{}, err
 				}
 			}
-			details, err := s.finishUnbind(ctx, row, path, changed, auth)
+			details, err := s.inspectPackageDetails(updated, auth)
 			if err != nil {
 				return wire.PackageDetails{}, err
 			}
@@ -106,15 +101,16 @@ func (s *Service) Unbind(ctx context.Context, scope db.Scope, mine bool, id stri
 	}
 	defer clear(manifestBytes)
 
-	activeShares, err := s.db.ActiveSharesForPackage(ctx, row.Id)
+	updated, err := s.repackCow(ctx, row, path, ipa.RepackOptions{
+		RemoveSinfs:      true,
+		CleanMetadata:    true,
+		PortableManifest: manifestBytes,
+		NormalizeZip:     true,
+	}, origSinfs)
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
-	changed, err := s.repackWithShareSnapshots(ctx, row.Id, path, activeShares, manifestBytes, origSinfs)
-	if err != nil {
-		return wire.PackageDetails{}, err
-	}
-	details, err := s.finishUnbind(ctx, row, path, changed, auth)
+	details, err := s.inspectPackageDetails(updated, auth)
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
@@ -179,19 +175,10 @@ func extractUnbindRecipes(path string, inspected ipa.Details, auth DetailsAuth) 
 	return manifestBytes, origSinfs, nil
 }
 
-func (s *Service) repackWithShareSnapshots(ctx context.Context, packageId, path string, activeShares []string, manifestBytes []byte, origSinfs map[string][]byte) (bool, error) {
-	if len(activeShares) == 0 {
-		return ipa.RepackIpa(ctx, path, path, ipa.RepackOptions{
-			RemoveSinfs:      true,
-			CleanMetadata:    true,
-			PortableManifest: manifestBytes,
-			AllowInPlace:     true,
-			NormalizeZip:     true,
-		})
-	}
-	tmpFile, err := os.CreateTemp(filepath.Dir(path), packageId+".unbind-*.tmp")
+func (s *Service) repackCow(ctx context.Context, row db.PackageDetailRow, path string, opts ipa.RepackOptions, origSinfs map[string][]byte) (db.PackageDetailRow, error) {
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), row.Id+".unbind-*.tmp")
 	if err != nil {
-		return false, err
+		return row, err
 	}
 	tmpPath := tmpFile.Name()
 	_ = tmpFile.Close()
@@ -201,54 +188,27 @@ func (s *Service) repackWithShareSnapshots(ctx context.Context, packageId, path 
 		}
 	}()
 
-	changed, err := ipa.RepackIpa(ctx, path, tmpPath, ipa.RepackOptions{
-		RemoveSinfs:      true,
-		CleanMetadata:    true,
-		PortableManifest: manifestBytes,
-		NormalizeZip:     true,
-	})
+	changed, err := ipa.RepackIpa(ctx, path, tmpPath, opts)
 	if err != nil {
-		return false, err
+		return row, err
 	}
-	var writtenShares []string
-	rollbackSinfs := func() {
-		cleanupCtx := context.WithoutCancel(ctx)
-		for _, shareId := range writtenShares {
-			_ = s.db.DeleteSharePackageSinfs(cleanupCtx, shareId, packageId)
-		}
+	if !changed && row.BlobSha256 != "" {
+		return row, nil
 	}
-	for _, shareId := range activeShares {
-		has, err := s.db.HasSharePackageSinfs(ctx, shareId, packageId)
-		if err != nil {
-			rollbackSinfs()
-			return false, err
-		}
-		if !has {
-			if err := s.db.SaveSharePackageSinfs(ctx, shareId, packageId, origSinfs); err != nil {
-				rollbackSinfs()
-				return false, err
-			}
-			writtenShares = append(writtenShares, shareId)
-		}
+	newSha256, newSize, err := HashFile(tmpPath)
+	if err != nil {
+		return row, err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		rollbackSinfs()
-		return false, err
+	newInspected, trusted, inspErr := s.InspectTrustedPortable(tmpPath)
+	if inspErr != nil {
+		return row, fault.InvalidIpa
+	}
+	cacheTrusted := trusted && row.Source != wire.PackageSourceImport
+	if err := s.db.ReplacePackageBlob(ctx, row.Id, tmpPath, newSha256, newSize, newInspected.CodeSign.CdHash, &cacheTrusted, origSinfs); err != nil {
+		return row, err
 	}
 	tmpPath = ""
-	return changed, nil
-}
-
-func (s *Service) finishUnbind(ctx context.Context, row db.PackageDetailRow, path string, changed bool, auth DetailsAuth) (wire.PackageDetails, error) {
-	if changed {
-		stat, err := os.Stat(path)
-		if err != nil {
-			return wire.PackageDetails{}, err
-		}
-		if err := s.db.UpdatePackageSize(ctx, row.Id, stat.Size()); err != nil {
-			return wire.PackageDetails{}, err
-		}
-		row.Size = stat.Size()
-	}
-	return s.inspectPackageDetails(row, auth)
+	row.BlobSha256 = newSha256
+	row.Size = newSize
+	return row, nil
 }

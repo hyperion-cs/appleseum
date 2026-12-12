@@ -603,8 +603,8 @@ func TestLegacyUnnormalizedIpaAutoNormalizesOnShareAndExport(t *testing.T) {
 
 	openId := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "legacy-open.ipa", importFixture(t, "com.example.open", "Open App")), 201)
 
-	portablePath := filepath.Join(dataDir, "packages", portableId+".ipa")
-	openPath := filepath.Join(dataDir, "packages", openId+".ipa")
+	portablePath := packageDiskPath(t, dataDir, portableId)
+	openPath := packageDiskPath(t, dataDir, openId)
 	rewriteAsLegacyUnnormalizedZip(t, portablePath)
 	rewriteAsLegacyUnnormalizedZip(t, openPath)
 
@@ -614,6 +614,7 @@ func TestLegacyUnnormalizedIpaAutoNormalizesOnShareAndExport(t *testing.T) {
 		TargetDsid: "800001",
 	}, 201, &share)
 
+	portablePath = packageDiskPath(t, dataDir, portableId)
 	needsNorm, err := ipa.NeedsZipNormalization(portablePath)
 	if err != nil || needsNorm {
 		t.Fatalf("after share, on-disk portable IPA NeedsZipNormalization = (%v, %v), want (false, nil)", needsNorm, err)
@@ -630,6 +631,7 @@ func TestLegacyUnnormalizedIpaAutoNormalizesOnShareAndExport(t *testing.T) {
 		Ids:  []string{portableId},
 		Mode: wire.ExportPortable,
 	}, 201, &expPortable)
+	portablePath = packageDiskPath(t, dataDir, portableId)
 	needsNorm, err = ipa.NeedsZipNormalization(portablePath)
 	if err != nil || needsNorm {
 		t.Fatalf("after portable export, on-disk portable IPA NeedsZipNormalization = (%v, %v), want (false, nil)", needsNorm, err)
@@ -646,6 +648,7 @@ func TestLegacyUnnormalizedIpaAutoNormalizesOnShareAndExport(t *testing.T) {
 		Ids:  []string{openId},
 		Mode: wire.ExportPortable,
 	}, 201, &expOpen)
+	openPath = packageDiskPath(t, dataDir, openId)
 	needsNorm, err = ipa.NeedsZipNormalization(openPath)
 	if err != nil || needsNorm {
 		t.Fatalf("after open export, on-disk open IPA NeedsZipNormalization = (%v, %v), want (false, nil)", needsNorm, err)

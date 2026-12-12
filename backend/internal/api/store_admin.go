@@ -374,7 +374,7 @@ func (a *Server) resolveLibraryIpaPath(r *http.Request, scope db.Scope, id strin
 	if row.Status != wire.Done {
 		return "", fault.ActionUnavailable
 	}
-	path := a.db.PackagePath(id)
+	path := a.db.PackageFilePath(id, row.BlobSha256)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return "", fault.MissingPackage

@@ -329,7 +329,7 @@ func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit)
 		return mime.FormatMediaType("attachment", map[string]string{"filename": name})
 	}
 	if len(files) == 1 {
-		content, modTime, _, err := openServedIpa(a.db.PackagePath(files[0].Id), files[0].Sinfs)
+		content, modTime, _, err := openServedIpa(files[0].Path, files[0].Sinfs)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return fault.MissingPackage
@@ -350,7 +350,7 @@ func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit)
 	archive := zip.NewWriter(w)
 	for _, item := range files {
 		// The response has started, so a failure can only end it early.
-		if err := addToArchive(archive, a.db.PackagePath(item.Id), item); err != nil || r.Context().Err() != nil {
+		if err := addToArchive(archive, item.Path, item); err != nil || r.Context().Err() != nil {
 			a.debug.ExportError(w, r, "file_export", err)
 			return nil
 		}

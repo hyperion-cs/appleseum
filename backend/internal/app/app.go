@@ -56,9 +56,10 @@ type Config struct {
 	Apple                account.Apple
 	Artwork              func(context.Context, string) ([]byte, error)
 	ManifestLookup       func(context.Context, string) ([]net.IPAddr, error)
-	StoreAdminGithubUrl  string
-	StoreAdminHttpClient *http.Client
-	StoreAdminInspect    storeadmin.InspectIpaFunc
+	StoreAdminGithubUrl    string
+	StoreAdminHttpClient   *http.Client
+	StoreAdminInspect      storeadmin.InspectIpaFunc
+	LibraryInspectPortable library.PortableInspector
 	StoreSources         []storeclient.StoreConfig
 	StoreHttpClient      *http.Client
 	StoreSyncInterval    time.Duration
@@ -136,6 +137,7 @@ func New(cfg Config) (app *App, err error) {
 		artwork = appleartwork.NewClient(nil).Fetch
 	}
 	lib := library.New(a.db, artwork, a.debug.SystemError, cfg.Public)
+	lib.InspectPortable = cfg.LibraryInspectPortable
 	limiter := new(api.Limiter)
 	a.registry, err = session.New(a.trace(ctx), session.Config{
 		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, Debug: cfg.Debug, Ish: cfg.Ish,
