@@ -231,6 +231,23 @@ func (s *Service) Close() {
 	s.wg.Wait()
 }
 
+// Busy reports whether any store index is syncing or store downloads are queued.
+func (s *Service) Busy(ctx context.Context) bool {
+	for _, entry := range s.stores {
+		entry.mu.RLock()
+		syncing := entry.syncing
+		entry.mu.RUnlock()
+		if syncing {
+			return true
+		}
+	}
+	if s.db == nil {
+		return false
+	}
+	queued, err := s.db.HasQueuedStoreDownloads(ctx)
+	return err == nil && queued
+}
+
 // Wake notifies the store download workers that queued tasks are ready.
 func (s *Service) Wake() {
 	for range library.AccountTransfers {

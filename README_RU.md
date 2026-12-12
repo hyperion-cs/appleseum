@@ -65,7 +65,9 @@ Appleseum состоит из [серверной части](https://en.wikiped
 Если доступно, Appleseum покажет в терминале адрес `http://appleseum.local:8080` (через [mDNS](https://en.wikipedia.org/wiki/Multicast_DNS)) и QR-код — сначала отсканируйте его или откройте эту ссылку в Safari. Иначе выберите ссылку с адресом из [подсети](https://en.wikipedia.org/wiki/Subnetwork) вашей беспроводной сети и откройте её в Safari. Список адресов носит подсказочный характер: особенно в контейнерах или при нескольких сетевых интерфейсах в нём могут отсутствовать рабочие адреса или встречаться недоступные с вашего устройства, поэтому при необходимости попробуйте ссылки по очереди. Дальнейшие действия описаны в разделе [о работе с запущенной утилитой](#4-usage).
 
 ### <a name="2.1.2-on-device"></a> [2.1.2.](#2.1.2-on-device) Локально: одно устройство
-Серверная часть работает на том же iPhone/iPad, где нужны приложения. Установите на него [iSH из App Store](https://apps.apple.com/ru/app/ish-shell/id1436902243). Затем внутри него [установите](#3.2-unix) и запустите Appleseum. Откройте в Safari любую ссылку из вывода терминала; напр., первую. Учитывайте [условия работы iSH в фоне](#2.1-ish-notes). Дальнейшие действия описаны в разделе [о работе с запущенной утилитой](#4-usage).
+Серверная часть работает на том же iPhone/iPad, где нужны приложения. Установите [iSH из App Store](https://apps.apple.com/ru/app/ish-shell/id1436902243) и [установите Appleseum](#3.2-unix) внутри него.
+
+Для быстрого запуска нажмите на ссылку "TAP HERE" из вывода установщика, добавьте предлагаемый ярлык в приложение "Команды" и закрепите его на экране "Домой" (зажмите плитку → Поделиться → На экран "Домой"). Запустить утилиту можно и вручную в терминале, открыв в Safari первую ссылку из вывода. Учитывайте [условия работы iSH в фоне](#2.1-ish-notes); дальнейшие действия описаны в [разделе 4](#4-usage).
 
 ### <a name="2.2-public-server"></a> [2.2.](#2.2-public-server) Публичный сервер
 Этот режим подходит для доверенного круга лиц (родных, друзей или коллег) и для личного доступа "из любого места". В целях безопасной работы доступ возможен только по [https](https://en.wikipedia.org/wiki/HTTPS) (нужен валидный [https-сертификат](https://en.wikipedia.org/wiki/Public_key_certificate)).
@@ -124,6 +126,7 @@ Appleseum состоит из [серверной части](https://en.wikiped
 | ---------- | --------- | ------------ | -------- |
 | `APPLESEUM_INSTALL_DIR` | Windows, Unix | Windows: `%LOCALAPPDATA%\Appleseum`<br>macOS, Linux, iSH: `~/.local/bin`<br>Android (Termux): `$PREFIX/bin` | Каталог, куда устанавливается исполняемый файл. |
 | `APPLESEUM_ADD_PATH` | Windows | `1` | Значение `0` отключает добавление каталога установки в `PATH` (установщик для Unix не изменяет `PATH`). |
+| `APPLESEUM_ISH_LAUNCHER` | Unix (iSH) | `1` | Значение `0` отключает настройку быстрого запуска в iSH (при повторной установке — останавливает и удаляет её). |
 
 Примеры:
 - **Windows (PowerShell):**
@@ -153,7 +156,12 @@ irm https://raw.githubusercontent.com/hyperion-cs/appleseum/main/install/windows
 u=https://raw.githubusercontent.com/hyperion-cs/appleseum/main/install/unix.sh; (curl -fsSL $u || wget -qO- $u) | sh
 ```
 
-Команду для дальнейшего запуска подскажет установщик.
+Варианты дальнейшего запуска подскажет установщик.
+<br>
+<details>
+<summary>iSH: дополнительные параметры в режиме быстрого запуска</summary>
+Укажите нужные опции в `~/.config/appleseum/launcher.args` (учитывается `XDG_CONFIG_HOME`; `--http` переопределять нельзя).
+</details>
 
 ### <a name="3.3-docker"></a> [3.3.](#3.3-docker) Docker
 #### <a name="3.3.1-docker-run"></a> [3.3.1.](#3.3.1-docker-run) Запуск через `docker run`
@@ -234,6 +242,7 @@ docker compose -f compose.local.yaml up -d
 | `--shared-library`      | `bool`        | `false`                       | Общая локальная библиотека для всех пользователей; иначе видны только приложения текущего аккаунта. Требует `--public`. Приложения других аккаунтов доступны без права изменения.                                                                                                                                                                                                                              |
 | `--data path` | `string` | Windows: `%LOCALAPPDATA%\Appleseum\data`<br>macOS: `~/Library/Application Support/Appleseum`<br>Linux, Android (Termux), iOS/iPadOS (iSH): `~/.local/share/appleseum` | Папка данных утилиты. Linux, Android (Termux) и iOS/iPadOS (iSH) учитывают абсолютный путь в `XDG_DATA_HOME`. Выбранный абсолютный путь выводится при запуске. |
 | `--settings`            | `bool`        | `false`                       | Включить раздел "Настройки" и соотв. API.                                                                                                                                                                                                                                                                                                        |
+| `--idle-timeout duration` | `duration`  | `0` (отключён)                | Автоматически завершать сервер после указанного времени бездействия (формат [Go duration](https://pkg.go.dev/time#ParseDuration), напр. `5m`, `30m`, `1h`). Значение `0` отключает таймаут. |
 | <code>--debug[=web&#124;raw]</code>    | `string`      | —                             | `--debug` или `--debug=web`: включить раздел "Отладка", журналы http и отображение внутренних ошибок. Веб-журналы сохраняются в `logs/` внутри папки данных. `--debug=raw`: записывать диагностику процесса, сети и базы данных в `logs/debug.log` внутри папки данных без раздела "Отладка". С `--public` несовместим только веб-режим. |
 | `-h, --help`            | —             | —                             | Показать справку и завершить работу.                                                                                                                                                                                                                                                                                                                          |
 

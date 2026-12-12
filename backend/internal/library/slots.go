@@ -120,3 +120,9 @@ func (s *transferSlots) dispatch(public bool) {
 func (s *Service) DownloadSlot(ctx context.Context, owner string) (func(), error) {
 	return s.slots.acquire(ctx, owner, s.public, false, true)
 }
+
+func (s *transferSlots) busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active > 0 || len(s.waiting) > 0
+}

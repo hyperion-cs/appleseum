@@ -157,6 +157,12 @@ func (w *Workspace) Finish() {
 // Context ends when the workspace stops.
 func (w *Workspace) Context() context.Context { return w.ctx }
 
+func (w *Workspace) busy() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.requests > 0 || w.login.busy || w.catalog.status == wire.CatalogLoading || w.drm.running || w.workerLease
+}
+
 // evictIfIdle stops a workspace nobody uses and reports whether it did.
 func (w *Workspace) evictIfIdle(now time.Time) bool {
 	w.mu.Lock()

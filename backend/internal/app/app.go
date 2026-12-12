@@ -89,6 +89,7 @@ type App struct {
 	lock       *flock.Flock
 	db         *db.Db
 	debug      *debuglog.Service
+	lib        *library.Service
 	registry   *session.Registry
 	storeAdmin *storeadmin.Service
 	store      *storeclient.Service
@@ -138,6 +139,7 @@ func New(cfg Config) (app *App, err error) {
 	}
 	lib := library.New(a.db, artwork, a.debug.SystemError, cfg.Public)
 	lib.InspectPortable = cfg.LibraryInspectPortable
+	a.lib = lib
 	limiter := new(api.Limiter)
 	a.registry, err = session.New(a.trace(ctx), session.Config{
 		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, Debug: cfg.Debug, Ish: cfg.Ish,
@@ -243,6 +245,15 @@ func (a *App) DebugListener(server *http.Server, listener net.Listener) net.List
 }
 
 func (a *App) HttpErrorLog() *log.Logger { return a.debug.HttpErrorLog() }
+
+// IdleSince reports whether the server is currently idle and when the last HTTP activity ended.
+func (a *App) IdleSince(ctx context.Context) (time.Time, bool) {
+	inFlight, lastHttp := a.api.Activity()
+	if inFlight > 0 || a.lib.Busy() || a.registry.Busy(ctx) || a.store.Busy(ctx) {
+		return time.Time{}, false
+	}
+	return lastHttp, true
+}
 
 // BeginShutdown refuses new requests and cancels background work; requests
 // already accepted keep their storage until Close.

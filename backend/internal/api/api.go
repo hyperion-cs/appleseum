@@ -69,13 +69,15 @@ type Server struct {
 	progress   sharing.Progress
 
 	// Requests in flight; Wait returns after the last one that was accepted.
-	mu       sync.Mutex
-	stopping bool
-	flights  sync.WaitGroup
+	mu           sync.Mutex
+	stopping     bool
+	active       int
+	lastActivity time.Time
+	flights      sync.WaitGroup
 }
 
 func New(cfg Config, registry *session.Registry, s *db.Db, lib *library.Service, debug *debuglog.Service, limiter *Limiter) *Server {
-	a := &Server{cfg: cfg, registry: registry, db: s, library: lib, debug: debug, storeAdmin: cfg.StoreAdminService, store: cfg.StoreClient, updates: cfg.UpdateChecker, limiter: limiter, mux: http.NewServeMux()}
+	a := &Server{cfg: cfg, registry: registry, db: s, library: lib, debug: debug, storeAdmin: cfg.StoreAdminService, store: cfg.StoreClient, updates: cfg.UpdateChecker, limiter: limiter, mux: http.NewServeMux(), lastActivity: time.Now()}
 	a.routes = a.table()
 	for _, rt := range a.routes {
 		a.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) { a.serve(w, r, rt) })
@@ -135,11 +137,26 @@ func (a *Server) tracked(handler http.Handler) http.Handler {
 			a.fail(w, fault.ServerUnavailable)
 			return
 		}
+		a.active++
+		a.lastActivity = time.Now()
 		a.flights.Add(1)
 		a.mu.Unlock()
-		defer a.flights.Done()
+		defer func() {
+			a.mu.Lock()
+			a.active--
+			a.lastActivity = time.Now()
+			a.mu.Unlock()
+			a.flights.Done()
+		}()
 		handler.ServeHTTP(w, r)
 	})
+}
+
+// Activity returns the number of in-flight HTTP requests and the last request timestamp.
+func (a *Server) Activity() (int, time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.active, a.lastActivity
 }
 
 // visit is one admitted request: its workspace and who makes it.

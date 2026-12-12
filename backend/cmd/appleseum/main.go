@@ -67,6 +67,9 @@ func run() error {
 	if err := prepareIshRuntime(ish); err != nil {
 		return err
 	}
+	if o.launcher != "" {
+		return runLauncher(o.launcher, ish)
+	}
 	failureMessage := startupFailureMessage(ish)
 	startupCtx, finishStartup := startupDeadline(startupTimeout, func() {
 		fmt.Fprintln(os.Stdout, failureMessage)
@@ -145,6 +148,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if ish {
+		location := rawlog.Begin("background open location device")
+		releaseLocation := startIshBackground("/dev/location")
+		location()
+		defer releaseLocation()
+	}
 	result := make(chan error, len(listeners))
 	for _, l := range listeners {
 		go func() { result <- l.server.Serve(l.serving) }()
@@ -171,14 +180,11 @@ func run() error {
 
 	ctx, beginShutdown, finish := shutdownSignals(shutdownTimeout, os.Exit)
 	finishShutdown = finish
-	if ish {
-		location := rawlog.Begin("background open location device")
-		releaseLocation := startIshBackground("/dev/location")
-		location()
-		defer releaseLocation()
-	}
+	idleExpired := watchIdle(ctx, o.idleTimeout, idlePollInterval(o.idleTimeout), service.IdleSince, time.Now)
 	select {
 	case <-ctx.Done():
+	case <-idleExpired:
+		log.Printf("No activity for %s; stopping server.", o.idleTimeout)
 	case err = <-result:
 		beginShutdown()
 		if !errors.Is(err, http.ErrServerClosed) {

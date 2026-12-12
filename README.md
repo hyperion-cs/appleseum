@@ -65,7 +65,9 @@ Any device running Windows, macOS, Linux, iOS/iPadOS (via [iSH](https://github.c
 When available, Appleseum prints `http://appleseum.local:8080` (via [mDNS](https://en.wikipedia.org/wiki/Multicast_DNS)) and a QR code in the terminal; scan the QR code or open that link in Safari first. Otherwise, choose a link with an address in your wireless network's [subnet](https://en.wikipedia.org/wiki/Subnetwork) and open it in Safari. The printed list is only a hint — especially in containers or multi-interface setups, it may omit reachable addresses or include addresses unavailable from your device, so try the listed links one by one if needed. For the next steps, see [how to use Appleseum after launch](#4-usage).
 
 ### <a name="2.1.2-on-device"></a> [2.1.2.](#2.1.2-on-device) Local mode: one device
-The server component runs on the same iPhone/iPad where you need the apps. Install [iSH from the App Store](https://apps.apple.com/us/app/ish-shell/id1436902243) on it. Within iSH, [install](#3.2-unix) and start Appleseum. Then open any link from the terminal output in Safari; e.g., the first one. Keep the [conditions for running iSH in the background](#2.1-ish-notes) in mind. For the next steps, see [how to use Appleseum after launch](#4-usage).
+The server component runs on the same iPhone/iPad where you need the apps. Install [iSH from the App Store](https://apps.apple.com/us/app/ish-shell/id1436902243) and [install Appleseum](#3.2-unix) inside it.
+
+For one-tap launch, tap the "TAP HERE" link in the installer output, add the suggested shortcut in the Shortcuts app and pin it to your Home Screen (press and hold the shortcut → Share → Add to Home Screen). You can also start the utility manually in the terminal and open the first link from its output in Safari. Keep the [conditions for running iSH in the background](#2.1-ish-notes) in mind; for the next steps, see [section 4](#4-usage).
 
 ### <a name="2.2-public-server"></a> [2.2.](#2.2-public-server) Public server
 This mode is for a group of people you trust (family, friends or colleagues) and for your own access "from anywhere". For secure operation, access is available only over [https](https://en.wikipedia.org/wiki/HTTPS) (a valid [https certificate](https://en.wikipedia.org/wiki/Public_key_certificate) is required).
@@ -124,6 +126,7 @@ Alternatively, you can "install" the utility from the command line or use Docker
 | -------- | -------- | ------- | ----------- |
 | `APPLESEUM_INSTALL_DIR` | Windows, Unix | Windows: `%LOCALAPPDATA%\Appleseum`<br>macOS, Linux, iSH: `~/.local/bin`<br>Android (Termux): `$PREFIX/bin` | Target directory for the executable. |
 | `APPLESEUM_ADD_PATH` | Windows | `1` | Set to `0` to skip adding the installation directory to `PATH` (the Unix installer never modifies `PATH`). |
+| `APPLESEUM_ISH_LAUNCHER` | Unix (iSH) | `1` | Set to `0` to disable one-tap launch setup in iSH (on reinstall, stops and removes an existing one). |
 
 Examples:
 - **Windows (PowerShell):**
@@ -153,7 +156,12 @@ Open the terminal and run:
 u=https://raw.githubusercontent.com/hyperion-cs/appleseum/main/install/unix.sh; (curl -fsSL $u || wget -qO- $u) | sh
 ```
 
-The installer will show the command for future launches.
+The installer will show how to launch Appleseum.
+<br>
+<details>
+<summary>iSH: extra options in one-tap launch mode</summary>
+Put the options in `~/.config/appleseum/launcher.args` (respects `XDG_CONFIG_HOME`; `--http` cannot be overridden).
+</details>
 
 ### <a name="3.3-docker"></a> [3.3.](#3.3-docker) Docker
 #### <a name="3.3.1-docker-run"></a> [3.3.1.](#3.3.1-docker-run) Run with `docker run`
@@ -234,6 +242,7 @@ You can now continue:
 | `--shared-library`      | `bool`        | `false`                          | Share the local library among all users; otherwise, show only the current account’s apps. Requires `--public`. Other accounts’ apps remain read-only.                                                                                                                                                                                                                                     |
 | `--data path` | `string` | Windows: `%LOCALAPPDATA%\Appleseum\data`<br>macOS: `~/Library/Application Support/Appleseum`<br>Linux, Android (Termux), iOS/iPadOS (iSH): `~/.local/share/appleseum` | Runtime data directory. Linux, Android (Termux) and iOS/iPadOS (iSH) respect an absolute `XDG_DATA_HOME`. The selected absolute path is printed at startup. |
 | `--settings`            | `bool`        | `false`                          | Enable the settings tab and its API.                                                                                                                                                                                                                                                                                         |
+| `--idle-timeout duration` | `duration`  | `0` (disabled)                   | Automatically stop the server after the specified period of inactivity ([Go duration](https://pkg.go.dev/time#ParseDuration) format, e.g., `5m`, `30m`, `1h`). `0` disables the timeout. |
 | <code>--debug[=web&#124;raw]</code>    | `string`      | —                                | `--debug` or `--debug=web`: enable the debug tab, http logs and internal errors. Web logs are stored in `logs/` inside the data directory. `--debug=raw`: write process, network and database diagnostics to `logs/debug.log` inside the data directory, without the debug tab. Only web mode is incompatible with `--public`. |
 | `-h, --help`            | —             | —                                | Show this help and exit.                                                                                                                                                                                                                                                                                                                 |
 

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"io"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseOptions(t *testing.T) {
@@ -58,6 +61,23 @@ func TestParseOptions(t *testing.T) {
 	o, err = parseOptions([]string{"--store-admin"})
 	if err != nil || !o.storeAdmin {
 		t.Fatalf("store-admin options = %+v, %v", o, err)
+	}
+	o, err = parseOptions([]string{"--idle-timeout", "5m"})
+	if err != nil || o.idleTimeout != 5*time.Minute {
+		t.Fatalf("idle-timeout options = %+v, %v", o, err)
+	}
+	for _, args := range [][]string{{"--idle-timeout", "-1s"}, {"--idle-timeout", "notaduration"}} {
+		if _, err := parseOptions(args); err == nil {
+			t.Fatalf("parseOptions(%q) accepted invalid idle-timeout", args)
+		}
+	}
+	var helpText bytes.Buffer
+	usage(&helpText)
+	if !strings.Contains(helpText.String(), "--idle-timeout") {
+		t.Fatal("usage must document --idle-timeout")
+	}
+	if strings.Contains(helpText.String(), "--launcher") {
+		t.Fatal("usage must not mention internal --launcher flag")
 	}
 	usage(io.Discard)
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/hosting"
 
@@ -18,6 +19,8 @@ type options struct {
 	settings, storeAdmin, public, sharedLibrary, version bool
 	debug                                                debugMode
 	data                                                 string
+	launcher                                             string
+	idleTimeout                                          time.Duration
 	resolver                                             hosting.Resolver
 	// http and https are host:port; https is empty in public mode, where a proxy terminates TLS.
 	http, https string
@@ -36,7 +39,9 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar(&o.data, "data", "", "store runtime data in `PATH`")
 	flags.StringVar(&o.http, "http", product.DefHttpPort, "HTTP listen address")
 	flags.StringVar(&o.https, "https", product.DefManifestPort, "HTTPS listen address")
+	flags.DurationVar(&o.idleTimeout, "idle-timeout", 0, "stop after this duration without activity (0 disables)")
 	flags.TextVar(&o.resolver, "localhost-resolver", hosting.Bonjour, "hostname resolver for same-device installation in iSH")
+	registerLauncherFlag(flags, &o.launcher)
 	flags.Usage = func() { usage(flags.Output()) }
 	if err := flags.Parse(args); err != nil {
 		return o, err
@@ -44,11 +49,24 @@ func parseOptions(args []string) (options, error) {
 	if flags.NArg() != 0 {
 		return o, fmt.Errorf("unexpected argument: %s", flags.Arg(0))
 	}
+	explicitLauncher := false
+	flags.Visit(func(option *flag.Flag) {
+		explicitLauncher = explicitLauncher || option.Name == "launcher"
+	})
+	if explicitLauncher {
+		if err := validateLauncher(o.launcher, flags.NFlag()); err != nil {
+			return o, err
+		}
+		return o, nil
+	}
 	if o.version {
 		if flags.NFlag() > 1 {
 			return o, errors.New("--version cannot be combined with other options")
 		}
 		return o, nil
+	}
+	if o.idleTimeout < 0 {
+		return o, errors.New("--idle-timeout must not be negative")
 	}
 	explicitHttps, explicitData := false, false
 	flags.Visit(func(option *flag.Flag) {
@@ -162,6 +180,11 @@ Options:
 
   --settings
     Enable the settings tab and its API.
+
+  --idle-timeout DURATION
+    Stop the server after DURATION without HTTP requests or background work
+    (Go duration such as 5m or 1h; 0 disables).
+    Default: 0
 
   --debug[=web|raw]
     --debug or --debug=web: enable the debug tab, HTTP logs and internal errors.

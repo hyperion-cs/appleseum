@@ -72,6 +72,14 @@ func (s *Service) Running(id string) bool {
 	return s.running[id] != nil
 }
 
+// Busy reports whether any transfer or import slot is currently active or waiting.
+func (s *Service) Busy() bool {
+	s.mu.Lock()
+	running := len(s.running) > 0
+	s.mu.Unlock()
+	return running || s.slots.busy()
+}
+
 // Cancel stops a transfer. One that is already running learns about it from
 // its context and from its row, whichever it checks first.
 func (s *Service) Cancel(ctx context.Context, scope db.Scope, id string) error {

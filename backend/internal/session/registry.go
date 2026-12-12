@@ -327,6 +327,19 @@ func (r *Registry) BeginShutdown() { r.cancel() }
 // Close stops every workspace and waits for their work to end; later calls do nothing.
 func (r *Registry) Close() { r.closed.Do(r.close) }
 
+// Busy reports whether any workspace has active requests, sign-in/catalog/DRM work, or queued downloads.
+func (r *Registry) Busy(ctx context.Context) bool {
+	for _, w := range r.all() {
+		if w.busy() {
+			return true
+		}
+		if queued, err := r.db.Queued(ctx, w.Id); err == nil && queued {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Registry) close() {
 	r.cancel()
 	all := r.all()

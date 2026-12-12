@@ -25,6 +25,7 @@ var dependencies = map[string][]string{
 	"rawlog":       nil,
 	"artwork":      nil,
 	"netcompat":    {"rawlog"},
+	"ishlauncher":  {"netcompat"},
 	"distribution": nil,
 	"fsutil":       nil,
 	"searchnorm":   nil,
@@ -48,7 +49,7 @@ var dependencies = map[string][]string{
 // Only these packages may use the database or serve HTTP.
 var (
 	sqlUsers  = []string{"db"}
-	httpUsers = []string{"api", "app", "debuglog", "rawlog", "session", "account", "storeadmin", "storeclient", "updatecheck"}
+	httpUsers = []string{"api", "app", "debuglog", "rawlog", "session", "account", "storeadmin", "storeclient", "updatecheck", "ishlauncher"}
 )
 
 var sqlStatement = regexp.MustCompile(`(?i)^\s*(SELECT|INSERT|UPDATE|CREATE|DROP|PRAGMA)\s|^\s*DELETE\s+FROM\s`)
