@@ -19,15 +19,39 @@ func TestParseOptions(t *testing.T) {
 	if !slices.Equal(o.addresses(), []string{"0.0.0.0:8080", "127.0.0.1:8443"}) {
 		t.Fatalf("local listeners = %v", o.addresses())
 	}
-	o, err = parseOptions([]string{"--public", "--shared-library", "--http", "127.0.0.1:9000"})
-	if err != nil || o.https != "" || !slices.Equal(o.addresses(), []string{"127.0.0.1:9000"}) || port(o.https) != "" {
+	o, err = parseOptions([]string{"--public", "--shared-library", "--http", "127.0.0.1:9000", "--url-prefix", "/app/"})
+	if err != nil || o.https != "" || o.urlPrefix != "/app" || !slices.Equal(o.addresses(), []string{"127.0.0.1:9000"}) || port(o.https) != "" {
 		t.Fatalf("public options = %+v, %v", o, err)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"/", ""},
+		{"/app", "/app"},
+		{"/app/", "/app"},
+		{"/a/b-c_1.2~3", "/a/b-c_1.2~3"},
+	} {
+		o, err = parseOptions([]string{"--public", "--url-prefix", tc.raw})
+		if err != nil || o.urlPrefix != tc.want {
+			t.Fatalf("parseOptions(--url-prefix %q) = %q, %v (want %q)", tc.raw, o.urlPrefix, err, tc.want)
+		}
 	}
 	for _, args := range [][]string{
 		{"--public", "--debug"},
 		{"--public", "--store-admin"},
 		{"--public", "--https", "8443"},
 		{"--shared-library"},
+		{"--url-prefix", "/app"},
+		{"--public", "--url-prefix", ""},
+		{"--public", "--url-prefix", "relative"},
+		{"--public", "--url-prefix", "/a/../b"},
+		{"--public", "--url-prefix", "/a/./b"},
+		{"--public", "--url-prefix", "/a//b"},
+		{"--public", "--url-prefix", "/a//"},
+		{"--public", "--url-prefix", "/a?x=1"},
+		{"--public", "--url-prefix", "/a#frag"},
+		{"--public", "--url-prefix", "/a b"},
 		{"--http", "localhost:80"},
 		{"--https", "70000"},
 		{"extra"},

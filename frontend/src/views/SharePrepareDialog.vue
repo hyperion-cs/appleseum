@@ -30,7 +30,6 @@ const props = defineProps<{
   selection: Selection
   initialPreflight: SharePreflight
   currentAccount?: Account | null
-  serviceMode?: boolean
 }>()
 const emit = defineEmits<{ started: [share: Share]; updated: []; close: [] }>()
 
@@ -63,11 +62,11 @@ async function runAction(kind: 'unbind' | 'share' | 'acquire', fn: () => Promise
 }
 
 const candidates = computed(() => buildShareTargets(preflight.value, props.currentAccount))
-const keyOptions = computed(() => shareTargetSelectOptions(candidates.value, props.serviceMode))
+const keyOptions = computed(() => shareTargetSelectOptions(candidates.value))
 
 function onSelectTarget(value: string) {
   if (value === otherAccountOption) {
-    if (!props.serviceMode) openAcquire('')
+    openAcquire('')
     return
   }
   targetValue.value = value
@@ -171,7 +170,6 @@ async function reloadPreflight() {
 }
 
 function openAcquire(hint = '') {
-  if (props.serviceMode) return
   acquireHint.value = hint
   showAcquireKey.value = true
 }
@@ -249,7 +247,7 @@ function confirmShare() {
 
       <div v-if="portableNeedsKey" class="prepare-card prepare-danger">
         <p>{{ selectedTarget ? t.sharePortableNeedKeyForSelected : t.sharePortableNeedKey }}</p>
-        <div v-if="!serviceMode" class="prepare-inline-actions">
+        <div class="prepare-inline-actions">
           <button
             type="button"
             class="primary"
@@ -308,7 +306,7 @@ function confirmShare() {
     </div>
 
     <OneTimeDrmDialog
-      v-if="!serviceMode && showAcquireKey"
+      v-if="showAcquireKey"
       :account-hint="acquireHint || undefined"
       @acquired="onKeyAcquired"
       @close="showAcquireKey = false"

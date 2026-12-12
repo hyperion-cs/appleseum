@@ -38,6 +38,7 @@ const (
 
 type Config struct {
 	Public, Admin, StoreAdmin bool
+	UrlPrefix                 string
 	// StoreAdminService manages store repositories when StoreAdmin is true.
 	StoreAdminService *storeadmin.Service
 	// StoreClient fetches public store catalogs and downloads store IPAs.
@@ -91,6 +92,20 @@ func New(cfg Config, registry *session.Registry, s *db.Db, lib *library.Service,
 
 func (a *Server) report(operation string, err error) { a.cfg.Report(operation, err) }
 
+func (a *Server) prefixed(path string) string {
+	if a.cfg.UrlPrefix == "" || path == "" || !strings.HasPrefix(path, "/") {
+		return path
+	}
+	if path == a.cfg.UrlPrefix || strings.HasPrefix(path, a.cfg.UrlPrefix+"/") {
+		return path
+	}
+	return a.cfg.UrlPrefix + path
+}
+
+func (a *Server) iconUrl(name string) string {
+	return a.prefixed(library.IconUrl(name))
+}
+
 // Handler serves the interface, the API and, in public mode, shared files.
 func (a *Server) Handler() http.Handler {
 	front := a.debug.Trace("API", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +121,7 @@ func (a *Server) Handler() http.Handler {
 		a.mux.ServeHTTP(w, r)
 	}))
 	packages := a.delivery()
-	return a.tracked(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	dispatch := func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/packages/") || a.cfg.Public && strings.HasPrefix(r.URL.Path, "/manifests/") {
 			// A large IPA transfer may outlive the API's write timeout.
 			http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -114,6 +129,41 @@ func (a *Server) Handler() http.Handler {
 			return
 		}
 		front.ServeHTTP(w, r)
+	}
+	if a.cfg.UrlPrefix == "" {
+		return a.tracked(http.HandlerFunc(dispatch))
+	}
+	prefix := a.cfg.UrlPrefix
+	return a.tracked(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == prefix {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.NotFound(w, r)
+				return
+			}
+			target := prefix + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+			return
+		}
+		rest, ok := strings.CutPrefix(r.URL.Path, prefix+"/")
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + rest
+		if r.URL.RawPath != "" {
+			rawRest, rawOk := strings.CutPrefix(r.URL.RawPath, prefix+"/")
+			if !rawOk {
+				http.NotFound(w, r)
+				return
+			}
+			r2.URL.RawPath = "/" + rawRest
+		}
+		defer func() { r.Pattern = r2.Pattern }()
+		dispatch(w, r2)
 	}))
 }
 
@@ -210,7 +260,7 @@ func (a *Server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 
 func (a *Server) admit(w http.ResponseWriter, r *http.Request) (*session.Workspace, error) {
 	token := ""
-	if cookie, err := r.Cookie(SessionCookie); a.cfg.Public && err == nil {
+	if cookie, err := r.Cookie(SessionCookieName(a.cfg.UrlPrefix)); a.cfg.Public && err == nil {
 		token = cookie.Value
 	}
 	space, kept, fresh, err := a.registry.Admit(r.Context(), token)
@@ -218,7 +268,7 @@ func (a *Server) admit(w http.ResponseWriter, r *http.Request) (*session.Workspa
 		return nil, err
 	}
 	if a.cfg.Public {
-		SetSessionCookie(w, kept, time.Now(), session.Lifetime)
+		SetSessionCookieForPrefix(w, a.cfg.UrlPrefix, kept, time.Now(), session.Lifetime)
 		if fresh {
 			// The browser's saved session key belongs to the session that ended.
 			w.Header().Set(sessionResetHeader, "1")

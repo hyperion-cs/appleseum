@@ -164,9 +164,9 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 		lang := manifestRequestLang(r)
 		for i, file := range files {
 			apps[i].Metadata.Name = a.manifestTitle(r.Context(), file, lang)
-			apps[i].Path = tracedPath(apps[i].Path, trace)
+			apps[i].Path = a.prefixed(tracedPath(apps[i].Path, trace))
 			if a.resolveHostedIconPath(r.Context(), file) != "" {
-				apps[i].IconPath = sharing.IconPath(id, file.Id)
+				apps[i].IconPath = a.prefixed(sharing.IconPath(id, file.Id))
 			}
 		}
 	}

@@ -610,12 +610,15 @@ func TestPublicLibraryVisibility(t *testing.T) {
 			}
 			root.login("root@appleseum", app.ServicePassword())
 			root.request("GET", "/api/library?limit=128", nil, 200, &page)
-			if page.Total != 3-expected {
-				t.Fatal("root cannot see the whole library", page)
+			if page.Total != 2 {
+				t.Fatal("root did not deduplicate identical library blobs", page)
 			}
 			for _, entry := range page.Items {
 				if !entry.CanManage {
 					t.Fatal("root lost management rights", entry)
+				}
+				if entry.VersionCount != 1 {
+					t.Fatal("duplicate blob inflated version count", entry)
 				}
 			}
 		})
@@ -708,5 +711,172 @@ func TestPublicLibraryMineFilter(t *testing.T) {
 	root.request("GET", "/api/library?mine=true", nil, 200, &page)
 	if page.Total != 3 {
 		t.Fatal("service account lost access to the whole library", page)
+	}
+}
+
+func TestPublicLibraryDeduplicatesBlobsAcrossAccountsAndSharedLibrary(t *testing.T) {
+	uploadIpa := func(b *browser, ts *httptest.Server, name string, raw []byte) string {
+		r := importRequest(t, ts.URL, b.csrf, name, raw)
+		r.Host = publicHost
+		r.Header.Set("Origin", "https://"+publicHost)
+		return doImport(t, b.client, r, 201)
+	}
+
+	t.Run("root deduplicates and deletes all matching references", func(t *testing.T) {
+		app, ts, dir := publicAppWithSharedApps(t, false)
+		one, two, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
+		one.login("one@example.test", "fixture")
+		two.login("two@example.test", "fixture")
+		root.login("root@appleseum", app.ServicePassword())
+
+		raw, _ := buildStoreFixtureIpa(t, "com.example.dedup", "Dedup App", "1.0", "1")
+		idA := uploadIpa(one, ts, "a.ipa", raw)
+		time.Sleep(15 * time.Millisecond)
+		idB := uploadIpa(two, ts, "b.ipa", raw)
+		if files := listPackageIpaFiles(t, dir); len(files) != 1 {
+			t.Fatalf("expected 1 blob on disk, got %v", files)
+		}
+
+		var page wire.LibraryPage
+		root.request("GET", "/api/library", nil, 200, &page)
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].VersionCount != 1 {
+			t.Fatalf("expected 1 deduplicated library entry for root, got %+v", page)
+		}
+		rootId := page.Items[0].Id
+
+		var sel wire.LibrarySelectionResult
+		root.request("POST", "/api/library/selection", wire.Selection{Filter: &wire.Filter{}}, 200, &sel)
+		if len(sel.Ids) != 1 || len(sel.ReadyIds) != 1 || len(sel.MultiVersionIds) != 0 {
+			t.Fatalf("expected deduplicated selection for root, got %+v", sel)
+		}
+
+		var details wire.PackageDetails
+		root.request("GET", "/api/library/details/"+rootId, nil, 200, &details)
+		if len(details.Versions) != 1 {
+			t.Fatalf("expected 1 deduplicated version in details, got %+v", details.Versions)
+		}
+
+		var vers wire.LibraryVersionsResult
+		root.request("POST", "/api/library/versions", wire.LibraryVersionsRequest{Ids: []string{rootId}}, 200, &vers)
+		if len(vers.Groups) != 1 || len(vers.Groups[0].Versions) != 1 {
+			t.Fatalf("expected 1 deduplicated version group, got %+v", vers)
+		}
+
+		// Sharing the other user's row blocks root deletion unless stopShares is set.
+		otherId := idB
+		if rootId == idB {
+			otherId = idA
+		}
+		twoOrOne := two
+		if otherId == idA {
+			twoOrOne = one
+		}
+		twoOrOne.request("POST", "/api/shares", wire.Selection{Ids: []string{otherId}}, 201, nil)
+
+		rawErr := root.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{Ids: []string{rootId}}, 409, nil)
+		if !bytes.Contains(rawErr, []byte("shared_files")) {
+			t.Fatalf("expected shared_files when non-representative copy is shared: %s", rawErr)
+		}
+		root.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{Ids: []string{rootId}, StopShares: true}, 204, nil)
+
+		for _, b := range []*browser{one, two, root} {
+			b.request("GET", "/api/library", nil, 200, &page)
+			if page.Total != 0 {
+				t.Fatalf("expected empty library after root delete, got %+v", page)
+			}
+		}
+		if files := listPackageIpaFiles(t, dir); len(files) != 0 {
+			t.Fatalf("expected blob removed from disk after root delete, got %v", files)
+		}
+		if root.state().ShareCount != 0 {
+			t.Fatal("expected active share stopped on root delete")
+		}
+	})
+
+	t.Run("shared library prefers own row and deletes only own copy", func(t *testing.T) {
+		_, ts, dir := publicAppWithSharedApps(t, true)
+		one, two := newBrowser(t, ts), newBrowser(t, ts)
+		one.login("one@example.test", "fixture")
+		two.login("two@example.test", "fixture")
+
+		raw, _ := buildStoreFixtureIpa(t, "com.example.shared", "Shared Dedup", "1.0", "1")
+		idA := uploadIpa(one, ts, "a.ipa", raw)
+		time.Sleep(15 * time.Millisecond)
+		idB := uploadIpa(two, ts, "b.ipa", raw)
+
+		var page wire.LibraryPage
+		one.request("GET", "/api/library?mine=false", nil, 200, &page)
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Id != idA || page.Items[0].VersionCount != 1 || !page.Items[0].CanManage {
+			t.Fatalf("expected one's own manageable copy deduplicated to 1 row: %+v", page)
+		}
+
+		one.request("POST", "/api/library/delete", wire.Selection{Ids: []string{idA}}, 204, nil)
+		two.request("GET", "/api/library", nil, 200, &page)
+		if page.Total != 1 || page.Items[0].Id != idB || !page.Items[0].CanManage {
+			t.Fatalf("deleting one's own copy affected two's copy: %+v", page)
+		}
+		one.request("GET", "/api/library?mine=false", nil, 200, &page)
+		if page.Total != 1 || page.Items[0].Id != idB || page.Items[0].CanManage {
+			t.Fatalf("expected remaining shared copy to be read-only for one: %+v", page)
+		}
+		if files := listPackageIpaFiles(t, dir); len(files) != 1 {
+			t.Fatalf("expected shared blob kept on disk while two still owns it, got %v", files)
+		}
+	})
+
+	t.Run("distinct blobs remain separate versions", func(t *testing.T) {
+		app, ts, _ := publicAppWithSharedApps(t, false)
+		one, two, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
+		one.login("one@example.test", "fixture")
+		two.login("two@example.test", "fixture")
+		root.login("root@appleseum", app.ServicePassword())
+
+		v1Raw, _ := buildStoreFixtureIpa(t, "com.example.distinct", "Distinct Blobs", "1.0", "1")
+		v2Raw, _ := buildStoreFixtureIpa(t, "com.example.distinct", "Distinct Blobs", "2.0", "2")
+		uploadIpa(one, ts, "v1.ipa", v1Raw)
+		uploadIpa(two, ts, "v2.ipa", v2Raw)
+
+		var page wire.LibraryPage
+		root.request("GET", "/api/library", nil, 200, &page)
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].VersionCount != 2 {
+			t.Fatalf("expected 2 versions for distinct blobs, got %+v", page)
+		}
+		var vers wire.LibraryVersionsResult
+		root.request("POST", "/api/library/versions", wire.LibraryVersionsRequest{Ids: []string{page.Items[0].Id}}, 200, &vers)
+		if len(vers.Groups) != 1 || len(vers.Groups[0].Versions) != 2 {
+			t.Fatalf("expected 2 version rows for distinct blobs, got %+v", vers)
+		}
+	})
+}
+
+func TestPublicServiceAccountCannotCreateSharesButCanExportAndManageShares(t *testing.T) {
+	app, ts, _ := publicApp(t)
+	user, root := newBrowser(t, ts), newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	openRaw, _ := buildStoreFixtureIpa(t, "com.example.open", "Open App", "1.0", "1")
+	r := importRequest(t, ts.URL, user.csrf, "open.ipa", openRaw)
+	r.Host = publicHost
+	r.Header.Set("Origin", "https://"+publicHost)
+	pkgId := doImport(t, user.client, r, 201)
+
+	var share wire.Share
+	user.request("POST", "/api/shares", wire.Selection{Ids: []string{pkgId}}, 201, &share)
+
+	root.login("root@appleseum", app.ServicePassword())
+	root.request("POST", "/api/shares", wire.Selection{Ids: []string{pkgId}}, 404, nil)
+	root.request("POST", "/api/shares/preflight", wire.Selection{Ids: []string{pkgId}}, 200, nil)
+
+	var exported wire.FileExport
+	root.request("POST", "/api/library/export", wire.Selection{Ids: []string{pkgId}}, 201, &exported)
+	root.request("GET", exported.Url, nil, 200, nil)
+
+	var shares wire.SharePage
+	root.request("GET", "/api/shares", nil, 200, &shares)
+	if shares.Total != 1 || shares.Items[0].Id != share.Id {
+		t.Fatalf("expected root to list user share, got %+v", shares)
+	}
+	root.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	if root.state().ShareCount != 0 {
+		t.Fatal("expected root to stop foreign share")
 	}
 }

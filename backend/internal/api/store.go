@@ -27,7 +27,13 @@ func (a *Server) storeCatalog(r *http.Request, v visit) (wire.StoreCatalogPage, 
 	if err != nil {
 		return wire.StoreCatalogPage{}, err
 	}
-	return a.store.Catalog(r.Context(), v.actor.Scope(), storeId, query)
+	page, err := a.store.Catalog(r.Context(), v.actor.Scope(), storeId, query)
+	if err == nil && a.cfg.UrlPrefix != "" {
+		for i := range page.Items {
+			page.Items[i].Icon = a.prefixed(page.Items[i].Icon)
+		}
+	}
+	return page, err
 }
 
 func (a *Server) storeSelection(r *http.Request, _ visit, input wire.Selection) (wire.SelectionResult, error) {
@@ -56,7 +62,16 @@ func (a *Server) storeVersions(r *http.Request, v visit, input wire.StoreVersion
 	if a.store == nil {
 		return wire.StoreVersionsResult{}, fault.NotFound
 	}
-	return a.store.Versions(r.Context(), v.actor.Scope(), input)
+	res, err := a.store.Versions(r.Context(), v.actor.Scope(), input)
+	if err == nil && a.cfg.UrlPrefix != "" {
+		for i := range res.Apps {
+			res.Apps[i].Icon = a.prefixed(res.Apps[i].Icon)
+			for j := range res.Apps[i].Versions {
+				res.Apps[i].Versions[j].Icon = a.prefixed(res.Apps[i].Versions[j].Icon)
+			}
+		}
+	}
+	return res, err
 }
 
 func (a *Server) storeDownloads(r *http.Request, v visit, input wire.StoreDownloadRequest) (none, error) {

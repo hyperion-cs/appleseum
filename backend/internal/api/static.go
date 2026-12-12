@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -9,6 +10,10 @@ import (
 	"strings"
 
 	"appleseum/backend/internal/fault"
+)
+
+const (
+	baseMetaEmpty = `<meta name="appleseum-base" content=""`
 )
 
 // static serves the built interface: hashed assets forever, pages revalidated,
@@ -40,6 +45,21 @@ func (a *Server) static() http.Handler {
 			return
 		}
 		header := w.Header()
+		if a.cfg.UrlPrefix != "" && isHtmlPage(path) {
+			raw, err := fs.ReadFile(a.cfg.Web, path)
+			if err != nil {
+				a.fail(w, err)
+				return
+			}
+			rewritten := rewriteHtmlBasePath(raw, a.cfg.UrlPrefix)
+			header.Set("Cache-Control", "no-cache")
+			header.Set("Content-Type", "text/html; charset=utf-8")
+			header.Set("Content-Length", strconv.Itoa(len(rewritten)))
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(rewritten)
+			}
+			return
+		}
 		if strings.HasPrefix(path, "assets/") {
 			header.Set("Cache-Control", "public, max-age="+yearSeconds+", immutable")
 		} else {
@@ -72,6 +92,32 @@ func (a *Server) static() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+func isHtmlPage(path string) bool {
+	ext := stdpath.Ext(path)
+	return path == "index.html" || ext == "" || ext == ".html"
+}
+
+func rewriteHtmlBasePath(raw []byte, basePath string) []byte {
+	if basePath == "" || len(raw) == 0 {
+		return raw
+	}
+	if !bytes.Contains(raw, []byte(baseMetaEmpty)) &&
+		!bytes.Contains(raw, []byte(`src="./`)) &&
+		!bytes.Contains(raw, []byte(`href="./`)) &&
+		!bytes.Contains(raw, []byte(`src="/`)) &&
+		!bytes.Contains(raw, []byte(`href="/`)) {
+		return raw
+	}
+	replacer := strings.NewReplacer(
+		baseMetaEmpty, `<meta name="appleseum-base" content="`+basePath+`"`,
+		`src="./`, `src="`+basePath+`/`,
+		`href="./`, `href="`+basePath+`/`,
+		`src="/`, `src="`+basePath+`/`,
+		`href="/`, `href="`+basePath+`/`,
+	)
+	return []byte(replacer.Replace(string(raw)))
 }
 
 // encodingQuality is the q-value of an encoding in Accept-Encoding. A named
@@ -120,6 +166,6 @@ func (a *Server) redirectUnknownPage(w http.ResponseWriter, r *http.Request, pat
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-cache")
-	http.Redirect(w, r, "/", http.StatusFound)
+	http.Redirect(w, r, a.prefixed("/"), http.StatusFound)
 	return true
 }

@@ -116,6 +116,7 @@ func run() error {
 			remoteHost = selectRemoteHost(o, addresses, remoteIps)
 		}
 	}
+	rawlog.SetUrlPrefix(o.urlPrefix)
 	initialize := rawlog.Begin("startup server.New")
 	service, err := app.New(app.Config{
 		Admin:         o.settings,
@@ -124,6 +125,7 @@ func run() error {
 		Ish:           ish,
 		Public:        o.public,
 		SharedLibrary: o.sharedLibrary,
+		UrlPrefix:     o.urlPrefix,
 		DataDir:       dir,
 		Web:           frontend.Assets(),
 		Hosts:         addresses.hosts,
@@ -159,7 +161,7 @@ func run() error {
 		go func() { result <- l.server.Serve(l.serving) }()
 	}
 	probeReady := rawlog.Begin("startup readiness probe")
-	if err := waitForStartup(startupCtx, o.http, listeners[0].raw.Addr(), result); err != nil {
+	if err := waitForStartup(startupCtx, o.http, listeners[0].raw.Addr(), o.urlPrefix, result); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errors.New(failureMessage)
 		}
@@ -262,10 +264,15 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, rootPassword s
 	httpListener := listeners[0].raw
 	httpAddresses := netcompat.BoundAddresses(httpListener)
 	if o.public {
-		fmt.Fprintf(w, "%s\nData directory: %s\nHTTP: %s\n%s\n",
+		prefixLine := ""
+		if o.urlPrefix != "" {
+			prefixLine = fmt.Sprintf("URL prefix: %s\n", o.urlPrefix)
+		}
+		fmt.Fprintf(w, "%s\nData directory: %s\nHTTP: %s\n%s%s\n",
 			styleText(caps.color, ansiBoldGreen, fmt.Sprintf("%s %s started (public mode)", product.DisplayName, product.ReleaseVersion())),
 			dataDir,
 			httpAddresses,
+			prefixLine,
 			styleText(caps.color, ansiYellow, "Requires a reverse proxy with a valid HTTPS certificate."))
 	} else {
 		fmt.Fprintf(w, "%s\nData directory: %s\nHTTP: %s\nManifest HTTPS: %s (self-signed)\n",
@@ -275,7 +282,7 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, rootPassword s
 			netcompat.BoundAddresses(listeners[1].raw))
 	}
 	if o.settings {
-		fmt.Fprintln(w, "Settings enabled: /settings")
+		fmt.Fprintf(w, "Settings enabled: %s/settings\n", o.urlPrefix)
 	}
 	if o.debug == debugWeb {
 		fmt.Fprintln(w, "Debug mode enabled: /debug")

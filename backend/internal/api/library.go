@@ -32,7 +32,7 @@ func (a *Server) catalog(r *http.Request, v visit) (wire.CatalogPage, error) {
 	}
 	page, err := a.db.Catalog(r.Context(), v.actor.Scope(), query)
 	for i := range page.Items {
-		page.Items[i].Icon = library.IconUrl(page.Items[i].Icon)
+		page.Items[i].Icon = a.iconUrl(page.Items[i].Icon)
 	}
 	return page, err
 }
@@ -57,7 +57,7 @@ func (a *Server) libraryPage(r *http.Request, v visit) (wire.LibraryPage, error)
 	for i := range page.Items {
 		item := &page.Items[i]
 		item.Tags = []wire.StoreTag{}
-		item.Icon = library.IconUrl(item.Icon)
+		item.Icon = a.iconUrl(item.Icon)
 		item.CanRetry = library.CanRetry(db.LibraryEntry{
 			Status: item.Status,
 			Source: item.Source,
@@ -84,7 +84,13 @@ func (a *Server) resolveStoreBundle(ctx context.Context, source wire.PackageSour
 	if a.store == nil || source != wire.PackageSourceStore || bundle == "" {
 		return storeclient.BundleMetadata{}, false
 	}
-	return a.store.ResolveBundle(ctx, sourceStore, bundle)
+	meta, ok := a.store.ResolveBundle(ctx, sourceStore, bundle)
+	if !ok {
+		return meta, false
+	}
+	meta.ProductIcon = a.prefixed(meta.ProductIcon)
+	meta.BundleIcon = a.prefixed(meta.BundleIcon)
+	return meta, true
 }
 
 func applyStoreProductIdentity(productId, name, icon *string, currentIcon string, meta storeclient.BundleMetadata) {
@@ -120,7 +126,7 @@ func (a *Server) enrichPackageDetails(ctx context.Context, details *wire.Package
 	}
 	for i := range details.Versions {
 		v := &details.Versions[i]
-		v.Icon = library.IconUrl(v.Icon)
+		v.Icon = a.iconUrl(v.Icon)
 		if v.Icon == "" {
 			if meta, ok := a.resolveStoreBundle(ctx, v.Source, v.SourceStore, v.Bundle); ok && meta.BundleIcon != "" {
 				v.Icon = meta.BundleIcon
@@ -177,14 +183,14 @@ func (a *Server) libraryVersions(r *http.Request, v visit, input wire.LibraryVer
 	}
 	for i := range groups {
 		g := &groups[i]
-		g.Icon = library.IconUrl(g.Icon)
+		g.Icon = a.iconUrl(g.Icon)
 		if g.ProductId != "" {
 			g.Icon = ""
 		}
 		productResolved := false
 		for j := range g.Versions {
 			ver := &g.Versions[j]
-			ver.Icon = library.IconUrl(ver.Icon)
+			ver.Icon = a.iconUrl(ver.Icon)
 			if meta, ok := a.resolveStoreBundle(r.Context(), ver.Source, ver.SourceStore, ver.Bundle); ok {
 				if ver.Icon == "" && meta.BundleIcon != "" {
 					ver.Icon = meta.BundleIcon
@@ -314,7 +320,7 @@ func (a *Server) prepareExport(r *http.Request, v visit, input wire.ExportReques
 		a.store.EnsureProjections(r.Context())
 	}
 	id, err := a.library.Prepare(r.Context(), &v.space.Exports, v.actor.Scope(), input, a.resolveDrmTarget(r, v, input.TargetDsid))
-	return wire.FileExport{Url: "/api/library/exports/" + id}, err
+	return wire.FileExport{Url: a.prefixed("/api/library/exports/" + id)}, err
 }
 
 // downloadExport sends one IPA (directly or via zero-copy overlay), or several as an uncompressed archive.

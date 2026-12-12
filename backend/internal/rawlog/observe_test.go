@@ -160,3 +160,21 @@ func TestHandlerLogsRoutePatternAndStatusWithoutValues(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteStripsUrlPrefixWithoutLeakingPrefix(t *testing.T) {
+	SetUrlPrefix("/QNCCxnoSGmzp")
+	defer SetUrlPrefix("")
+
+	if got := route(httptest.NewRequest(http.MethodGet, "/QNCCxnoSGmzp/api/health", nil)); got != "/api/health" {
+		t.Fatalf("route with urlPrefix = %q, want /api/health", got)
+	}
+	if got := route(httptest.NewRequest(http.MethodPost, "/QNCCxnoSGmzp/api/custom/path", nil)); got != "/api/<other>" {
+		t.Fatalf("other route with urlPrefix = %q, want /api/<other>", got)
+	}
+	if got := route(httptest.NewRequest(http.MethodGet, "/QNCCxnoSGmzp/", nil)); got != "<frontend-or-file>" {
+		t.Fatalf("root route with urlPrefix = %q, want <frontend-or-file>", got)
+	}
+	if got := route(httptest.NewRequest(http.MethodGet, "/QNCCxnoSGmzp", nil)); got != "<frontend-or-file>" {
+		t.Fatalf("exact urlPrefix route = %q, want <frontend-or-file>", got)
+	}
+}

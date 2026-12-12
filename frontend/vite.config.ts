@@ -5,6 +5,7 @@ import { productDisplayName, productTagline, defHttpPort } from './src/api/types
 const defDevBackendPort = 18_080
 
 export default defineConfig({
+  base: './',
   plugins: [
     vue(),
     {

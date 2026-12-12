@@ -512,3 +512,33 @@ func captureAnnouncement(o options, ish bool, dataDir string, addresses hostInve
 	writeAnnouncement(&out, o, ish, dataDir, "", addresses, listeners, consoleCapabilities{hyperlinks: hyperlinks, showQr: showQr, maxQrWidth: maxQrWidth})
 	return out.String()
 }
+
+func TestAnnouncePublicUrlPrefix(t *testing.T) {
+	httpListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpListener.Close()
+	listeners := []listener{{raw: httpListener}}
+
+	for _, prefix := range []string{"", "/app"} {
+		t.Run("prefix="+prefix, func(t *testing.T) {
+			dataDir := t.TempDir()
+			var out bytes.Buffer
+			writeAnnouncement(&out, options{public: true, settings: prefix != "", urlPrefix: prefix}, false, dataDir, "test-root-password", hostInventory{}, listeners, consoleCapabilities{})
+			text := out.String()
+			if prefix == "" {
+				if strings.Contains(text, "URL prefix:") {
+					t.Fatalf("unexpected URL prefix line:\n%s", text)
+				}
+			} else {
+				if !strings.Contains(text, "URL prefix: /app\n") {
+					t.Fatalf("missing URL prefix line:\n%s", text)
+				}
+				if !strings.Contains(text, "Settings enabled: /app/settings\n") {
+					t.Fatalf("missing prefixed settings line:\n%s", text)
+				}
+			}
+		})
+	}
+}

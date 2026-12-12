@@ -4,6 +4,7 @@ import type { UpdateStatus } from '../api/types.ts'
 import { updateGuideUrl } from '../composables/updateCheck.ts'
 import { purchaseDate } from '../i18n/format.ts'
 import { language, t } from '../i18n/index.ts'
+import { withBase } from '../platform/basePath.ts'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
 
@@ -17,7 +18,7 @@ const guideUrl = computed(() => updateGuideUrl(language.value))
   <Modal :title="t.updateAvailableTitle" @close="emit('close')">
     <div class="update-notice">
       <div class="update-body">
-        <img class="update-logo" src="/logo.svg" alt="" width="44" height="44" />
+        <img class="update-logo" :src="withBase('/logo.svg')" alt="" width="44" height="44" />
         <div class="update-text">
           <p>{{ t.updateAvailableText(update.latestVersion, update.currentVersion) }}</p>
           <p v-if="update.publishedAt" class="muted">

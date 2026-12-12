@@ -96,13 +96,30 @@ func TestStartupProbeUsesLocalListenerWithoutProxy(t *testing.T) {
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			if err := waitForStartup(ctx, tc.address, listener.Addr(), make(chan error)); err != nil {
+			if err := waitForStartup(ctx, tc.address, listener.Addr(), "", make(chan error)); err != nil {
 				t.Fatal(err)
 			}
 			if requests.Load() != 1 {
 				t.Fatal("local health request did not arrive")
 			}
 		})
+	}
+}
+
+func TestStartupProbeWithUrlPrefix(t *testing.T) {
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := waitForStartup(ctx, server.Listener.Addr().String(), server.Listener.Addr(), "/QNCCxnoSGmzp", make(chan error)); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/QNCCxnoSGmzp/api/health" {
+		t.Fatalf("probe path = %q, want /QNCCxnoSGmzp/api/health", gotPath)
 	}
 }
 
@@ -113,7 +130,7 @@ func TestStartupProbeTimesOut(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := waitForStartup(ctx, server.Listener.Addr().String(), server.Listener.Addr(), make(chan error)); !errors.Is(err, context.DeadlineExceeded) {
+	if err := waitForStartup(ctx, server.Listener.Addr().String(), server.Listener.Addr(), "", make(chan error)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("unexpected timeout: %v", err)
 	}
 }
@@ -128,7 +145,7 @@ func TestStartupProbePreservesServerFailure(t *testing.T) {
 	failure := errors.New("listener failed")
 	serverErrors := make(chan error, 1)
 	serverErrors <- failure
-	if err := waitForStartup(ctx, server.Listener.Addr().String(), server.Listener.Addr(), serverErrors); err != failure {
+	if err := waitForStartup(ctx, server.Listener.Addr().String(), server.Listener.Addr(), "", serverErrors); err != failure {
 		t.Fatalf("server failure was replaced: %v", err)
 	}
 }

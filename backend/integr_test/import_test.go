@@ -197,11 +197,19 @@ func TestImportPublicOwnershipAndSharedLibrary(t *testing.T) {
 			}
 			serviceId := upload(admin, admin.csrf, 201)
 			owner.request("GET", "/api/library?mine=false", nil, 200, &page)
+			if page.Total != 1 || page.Items[0].VersionCount != 1 {
+				t.Fatalf("expected identical service upload to deduplicate: %+v", page)
+			}
+			distinctReq := importRequest(t, ts.URL, admin.csrf, "distinct.ipa", importFixture(t, "test.public.import", "Imported App", true))
+			distinctReq.Host = publicHost
+			distinctReq.Header.Set("Origin", "https://"+publicHost)
+			distinctId := doImport(t, admin.client, distinctReq, 201)
+			owner.request("GET", "/api/library?mine=false", nil, 200, &page)
 			if page.Total != 1 {
 				t.Fatalf("service upload visibility: got %d, want 1", page.Total)
 			}
 			if shared && page.Items[0].VersionCount != 2 {
-				t.Fatalf("expected shared upload to group versions: %+v", page.Items[0])
+				t.Fatalf("expected shared distinct upload to group versions: %+v", page.Items[0])
 			}
 			if !shared && page.Items[0].VersionCount != 1 {
 				t.Fatalf("private mode should not see service upload: %+v", page.Items[0])
@@ -213,7 +221,7 @@ func TestImportPublicOwnershipAndSharedLibrary(t *testing.T) {
 			if page.Total != 1 || (shared && page.Items[0].VersionCount != 2) {
 				t.Fatal("import lost after re-login", page)
 			}
-			admin.request("POST", "/api/library/delete", wire.Selection{Ids: []string{id, serviceId}}, 204, nil)
+			admin.request("POST", "/api/library/delete", wire.Selection{Ids: []string{id, serviceId, distinctId}}, 204, nil)
 		})
 	}
 }

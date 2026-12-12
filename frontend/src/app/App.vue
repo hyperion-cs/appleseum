@@ -11,6 +11,7 @@ import {
 import { theme } from '../composables/usePreferences.ts'
 import { useUpdateCheck } from '../composables/updateCheck.ts'
 import { language, languages, nextLanguage, t } from '../i18n/index.ts'
+import { withBase } from '../platform/basePath.ts'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
 import MessageDialog from '../components/MessageDialog.vue'
@@ -168,7 +169,7 @@ onScopeDispose(
         :to="{ name: !session.authenticated && libraryAvailable ? 'library' : 'catalog' }"
         :aria-label="productDisplayName"
       >
-        <img class="brand-mark" src="/logo.svg" alt="" width="34" height="34" />
+        <img class="brand-mark" :src="withBase('/logo.svg')" alt="" width="34" height="34" />
         {{ productDisplayName }}
       </RouterLink>
       <nav v-if="hasSections" class="tabs" data-scrollbar :aria-label="t.sections">

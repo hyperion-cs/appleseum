@@ -39,7 +39,7 @@ func startupDeadline(timeout time.Duration, expire func()) (context.Context, fun
 	}
 }
 
-func waitForStartup(ctx context.Context, configured string, bound net.Addr, serverErrors <-chan error) error {
+func waitForStartup(ctx context.Context, configured string, bound net.Addr, urlPrefix string, serverErrors <-chan error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	host, _, err := net.SplitHostPort(configured)
@@ -62,7 +62,7 @@ func waitForStartup(ctx context.Context, configured string, bound net.Addr, serv
 	// Contact only our bound listener, without environment proxy settings.
 	transport := &http.Transport{DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/api/health", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+urlPrefix+"/api/health", nil)
 	if err != nil {
 		return err
 	}

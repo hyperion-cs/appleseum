@@ -116,6 +116,12 @@ func (s *Service) Delete(ctx context.Context, scope, shareScope db.Scope, input 
 			transfers = append(transfers, entry.Id)
 		}
 	}
+	if !all && len(ready) > 0 {
+		ready, err = s.db.ExpandReadyBlobDuplicates(ctx, scope, ready)
+		if err != nil {
+			return err
+		}
+	}
 	// An export streaming one of these files must not lose it midway.
 	if !s.files.TryLock() {
 		return fault.FilesInUse

@@ -144,10 +144,9 @@ test('buildShareTargets returns empty candidates and other-account option for ke
   const candidates = buildShareTargets(preflight, null)
   assert.equal(candidates.length, 0)
   assert.equal(defaultShareTargetValue(candidates, preflight.keys), '')
-  assert.deepEqual(shareTargetSelectOptions(candidates, false), [
+  assert.deepEqual(shareTargetSelectOptions(candidates), [
     { value: otherAccountOption, label: 'Another account' },
   ])
-  assert.deepEqual(shareTargetSelectOptions(candidates, true), [])
 })
 
 test('buildShareTargets prefers keyring entry and appends foreign sinf without duplicates', () => {

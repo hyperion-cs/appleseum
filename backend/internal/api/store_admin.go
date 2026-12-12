@@ -13,7 +13,6 @@ import (
 
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
-	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/storeadmin"
 	"appleseum/backend/internal/wire"
@@ -87,7 +86,7 @@ func (a *Server) storeAdminLibrary(r *http.Request, v visit) (wire.LibraryPage, 
 		return wire.LibraryPage{}, err
 	}
 	for i := range items {
-		items[i].Icon = library.IconUrl(items[i].Icon)
+		items[i].Icon = a.iconUrl(items[i].Icon)
 	}
 	return wire.LibraryPage{
 		Total: int64(len(items)),

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"appleseum/backend/internal/fault"
-	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/storeclient"
@@ -16,11 +15,12 @@ import (
 
 // describe completes a share for the interface: its installation link, remote QR target, and icon address.
 func (a *Server) describe(r *http.Request, share *wire.Share) {
-	share.Url = a.cfg.Install.InstallUrl(hostingRequest(r), sharing.ManifestPath(share.Id))
-	if qrUrl, ok := a.cfg.Install.RemoteInstallUrl(hostingRequest(r), sharing.ManifestPath(share.Id)); ok {
+	manifestPath := a.prefixed(sharing.ManifestPath(share.Id))
+	share.Url = a.cfg.Install.InstallUrl(hostingRequest(r), manifestPath)
+	if qrUrl, ok := a.cfg.Install.RemoteInstallUrl(hostingRequest(r), manifestPath); ok {
 		share.QrUrl = qrUrl
 	}
-	share.Icon = library.IconUrl(share.Icon)
+	share.Icon = a.iconUrl(share.Icon)
 }
 
 func (a *Server) enrichShares(ctx context.Context, shares ...*wire.Share) error {
@@ -40,7 +40,7 @@ func (a *Server) enrichShares(ctx context.Context, shares ...*wire.Share) error 
 		rows := pkgMap[s.Id]
 		items := make([]wire.ShareItem, 0, len(rows))
 		for _, row := range rows {
-			bundleIcon := library.IconUrl(row.Icon)
+			bundleIcon := a.iconUrl(row.Icon)
 			item := wire.ShareItem{
 				Id:         row.Id,
 				Name:       row.Name,
@@ -120,6 +120,9 @@ func (a *Server) preflightShare(r *http.Request, v visit, input wire.Selection) 
 			}
 		}
 	}
+	for i := range res.Items {
+		res.Items[i].Icon = a.prefixed(res.Items[i].Icon)
+	}
 	var openCount, portableCount, boundCount, missingCount, sigWarnCount int
 	for _, item := range res.Items {
 		switch item.FairPlay {
@@ -142,6 +145,9 @@ func (a *Server) preflightShare(r *http.Request, v visit, input wire.Selection) 
 }
 
 func (a *Server) startShare(r *http.Request, v visit, input wire.ShareRequest) (wire.Share, error) {
+	if v.actor.Service {
+		return wire.Share{}, fault.NotFound
+	}
 	if err := a.verifyManifestHost(r, v); err != nil {
 		return wire.Share{}, err
 	}

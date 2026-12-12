@@ -11,6 +11,7 @@ import (
 
 	"github.com/hyperion-cs/appleseum/applekit/hosting"
 
+	"appleseum/backend/internal/app"
 	"appleseum/backend/internal/product"
 )
 
@@ -18,8 +19,7 @@ import (
 type options struct {
 	settings, storeAdmin, public, sharedLibrary, version bool
 	debug                                                debugMode
-	data                                                 string
-	launcher                                             string
+	data, urlPrefix, launcher                            string
 	idleTimeout                                          time.Duration
 	resolver                                             hosting.Resolver
 	// http and https are host:port; https is empty in public mode, where a proxy terminates TLS.
@@ -35,6 +35,7 @@ func parseOptions(args []string) (options, error) {
 	flags.Var(&o.debug, "debug", "debug mode: web (default when enabled) or raw")
 	flags.BoolVar(&o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
 	flags.BoolVar(&o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
+	flags.StringVar(&o.urlPrefix, "url-prefix", "", "URL path prefix behind a reverse proxy in public mode")
 	flags.BoolVar(&o.version, "version", false, "show version and exit")
 	flags.StringVar(&o.data, "data", "", "store runtime data in `PATH`")
 	flags.StringVar(&o.http, "http", product.DefHttpPort, "HTTP listen address")
@@ -68,20 +69,32 @@ func parseOptions(args []string) (options, error) {
 	if o.idleTimeout < 0 {
 		return o, errors.New("--idle-timeout must not be negative")
 	}
-	explicitHttps, explicitData := false, false
+	explicitHttps, explicitData, explicitUrlPrefix := false, false, false
 	flags.Visit(func(option *flag.Flag) {
 		explicitHttps = explicitHttps || option.Name == "https"
 		explicitData = explicitData || option.Name == "data"
+		explicitUrlPrefix = explicitUrlPrefix || option.Name == "url-prefix"
 	})
 	switch {
 	case explicitData && o.data == "":
 		return o, errors.New("--data must not be empty")
+	case explicitUrlPrefix && o.urlPrefix == "":
+		return o, errors.New("--url-prefix must not be empty")
+	case explicitUrlPrefix && !o.public:
+		return o, errors.New("--url-prefix requires --public")
 	case o.public && o.storeAdmin:
 		return o, errors.New("--store-admin cannot be combined with --public")
 	case o.public && (o.debug == debugWeb || explicitHttps):
 		return o, errors.New("--public cannot be combined with --debug=web or --https")
 	case o.sharedLibrary && !o.public:
 		return o, errors.New("--shared-library requires --public")
+	}
+	if explicitUrlPrefix {
+		normalized, err := app.NormalizeUrlPrefix(o.urlPrefix)
+		if err != nil {
+			return o, fmt.Errorf("--url-prefix: %w", err)
+		}
+		o.urlPrefix = normalized
 	}
 	if o.public {
 		o.https = ""
@@ -169,6 +182,10 @@ Options:
   --shared-library
     Share the local library among all users; otherwise, show only the current account’s apps.
     Requires --public. Other accounts’ apps remain read-only.
+
+  --url-prefix PREFIX
+    URL path prefix when serving behind a reverse proxy (for example, /appleseum).
+    Requires --public. The reverse proxy must forward requests with the prefix intact.
 
   --data PATH
     Runtime data directory.

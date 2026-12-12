@@ -104,19 +104,15 @@ func (d *Db) storeDisplayNameExpr(alias string) (string, []any) {
 	return expr, args
 }
 
-func (d *Db) groupKeyExpr(scope Scope, alias string) (string, []any) {
+func (d *Db) groupKeyExpr(alias string) (string, []any) {
 	prodExpr, args := d.storeProductIdExpr(alias)
-	return d.groupKeyFromProductExpr(scope, alias, prodExpr), args
+	return d.groupKeyFromProductExpr(alias, prodExpr), args
 }
 
-func (d *Db) groupKeyFromProductExpr(scope Scope, alias, prodExpr string) string {
+func (d *Db) groupKeyFromProductExpr(alias, prodExpr string) string {
 	p := prefixAlias(alias)
 	prodRef := "NULLIF((" + prodExpr + "),'')"
-	base := "COALESCE('sp:'||" + prodRef + ", CASE WHEN " + p + "bundle!='' THEN 'b:'||" + p + "bundle WHEN " + p + "app_id>0 THEN 'a:'||" + p + "app_id ELSE 'p:'||" + p + "id END)"
-	if scope.Public && !scope.SharedLibrary {
-		return p + "account_id||':'||(" + base + ")"
-	}
-	return base
+	return "COALESCE('sp:'||" + prodRef + ", CASE WHEN " + p + "bundle!='' THEN 'b:'||" + p + "bundle WHEN " + p + "app_id>0 THEN 'a:'||" + p + "app_id ELSE 'p:'||" + p + "id END)"
 }
 
 func appendBundleMatchForm(conds []string, args []any, words []string, compact string) ([]string, []any) {

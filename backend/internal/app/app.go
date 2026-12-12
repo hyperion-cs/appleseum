@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -43,6 +44,7 @@ type Config struct {
 	Ish           bool
 	Public        bool
 	SharedLibrary bool
+	UrlPrefix     string
 	// Web is the built interface; nil serves the API only.
 	Web          fs.FS
 	Hosts        []string
@@ -69,6 +71,11 @@ type Config struct {
 	UpdateHttpClient     *http.Client
 }
 
+// NormalizeUrlPrefix validates and normalizes a reverse-proxy URL path prefix.
+func NormalizeUrlPrefix(raw string) (string, error) {
+	return api.NormalizeUrlPrefix(raw)
+}
+
 // Validate rejects combinations of modes that cannot work together.
 func (c Config) Validate() error {
 	switch {
@@ -80,6 +87,13 @@ func (c Config) Validate() error {
 		return errors.New("--store-admin cannot be combined with --public")
 	case c.SharedLibrary && !c.Public:
 		return errors.New("--shared-library requires --public")
+	case c.UrlPrefix != "" && !c.Public:
+		return errors.New("--url-prefix requires --public")
+	}
+	if c.UrlPrefix != "" {
+		if _, err := NormalizeUrlPrefix(c.UrlPrefix); err != nil {
+			return fmt.Errorf("--url-prefix: %w", err)
+		}
 	}
 	return nil
 }
@@ -104,6 +118,9 @@ type App struct {
 func New(cfg Config) (app *App, err error) {
 	if err = cfg.Validate(); err != nil {
 		return nil, err
+	}
+	if cfg.UrlPrefix != "" {
+		cfg.UrlPrefix, _ = NormalizeUrlPrefix(cfg.UrlPrefix)
 	}
 	a := &App{cfg: cfg}
 	// Whatever was opened before a failure is closed again.
@@ -205,7 +222,7 @@ func New(cfg Config) (app *App, err error) {
 		HttpClient:     cfg.UpdateHttpClient,
 	})
 	a.api = api.New(api.Config{
-		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError,
+		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError,
 		Install: hosting.Config{
 			Ish: cfg.Ish, Public: cfg.Public, LocalHosts: cfg.Hosts,
 			Resolver: cfg.Resolver, BonjourName: cfg.BonjourName, RemoteHost: cfg.RemoteHost,
