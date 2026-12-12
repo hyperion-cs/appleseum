@@ -41,7 +41,7 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar(&o.http, "http", product.DefHttpPort, "HTTP listen address")
 	flags.StringVar(&o.https, "https", product.DefManifestPort, "HTTPS listen address")
 	flags.DurationVar(&o.idleTimeout, "idle-timeout", 0, "stop after this duration without activity (0 disables)")
-	flags.TextVar(&o.resolver, "localhost-resolver", hosting.Bonjour, "hostname resolver for same-device installation in iSH")
+	flags.TextVar(&o.resolver, "localhost-resolver", hosting.Auto, "hostname resolver for same-device installation in iSH")
 	registerLauncherFlag(flags, &o.launcher)
 	flags.Usage = func() { usage(flags.Output()) }
 	if err := flags.Parse(args); err != nil {
@@ -166,9 +166,10 @@ Options:
     Cannot be specified with --public.
     Default: %[6]s; disabled with --public
 
-  --localhost-resolver bonjour|nip
+  --localhost-resolver auto|bonjour|nip
     Hostname resolver for same-device installation in iSH.
-    bonjour: use the device's local Bonjour service (default).
+    auto: try the device's local Bonjour service, then fall back to nip (default).
+    bonjour: use only the device's local Bonjour service.
     nip: resolve the local IP via nip.io.
     Warning: nip uses third-party DNS outside this device and Apple;
     no HTTP requests are sent to nip.io.

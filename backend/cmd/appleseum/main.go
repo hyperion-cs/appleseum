@@ -293,6 +293,9 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, rootPassword s
 			styleText(caps.color, ansiBold, rootPassword))
 		return
 	}
+	if addresses.bonjourFallback {
+		fmt.Fprintln(w, styleText(caps.color, ansiYellow, "Bonjour unavailable; using nip.io for same-device installation."))
+	}
 	if addresses.bonjourErr != nil {
 		fmt.Fprintln(w, styleText(caps.color, ansiBoldRed, "Same-device installation unavailable."))
 		fmt.Fprintln(w, styleText(caps.color, ansiBoldRed, "Restart with --localhost-resolver=nip to enable it."))

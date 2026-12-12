@@ -14,12 +14,14 @@ import (
 )
 
 const (
+	Auto    Resolver = "auto"
 	Bonjour Resolver = "bonjour"
 	Nip     Resolver = "nip"
 )
 
 // Resolver selects the hostname used for same-device installation.
-// Its zero value selects Bonjour.
+// Auto uses BonjourName when available and falls back to Nip when empty;
+// its zero value selects Bonjour.
 type Resolver string
 
 func (r Resolver) MarshalText() ([]byte, error) { return []byte(r), nil }
@@ -27,11 +29,11 @@ func (r Resolver) MarshalText() ([]byte, error) { return []byte(r), nil }
 // UnmarshalText accepts only the known resolvers, so configuration can be read directly into one.
 func (r *Resolver) UnmarshalText(text []byte) error {
 	switch value := Resolver(text); value {
-	case Bonjour, Nip:
+	case Auto, Bonjour, Nip:
 		*r = value
 		return nil
 	}
-	return fmt.Errorf("resolver must be %s or %s", Bonjour, Nip)
+	return fmt.Errorf("resolver must be %s, %s or %s", Auto, Bonjour, Nip)
 }
 
 // Config describes caller-owned HTTP endpoints without depending on its server.
@@ -74,10 +76,17 @@ func (h Config) Hosts() []string {
 	return hosts
 }
 
+func (h Config) effectiveResolver() Resolver {
+	if h.Resolver == Nip || (h.Resolver == Auto && h.BonjourName == "") {
+		return Nip
+	}
+	return Bonjour
+}
+
 // sameDeviceHost is the name iOS uses to reach this server on the same device
 // through the local address: the Bonjour name, or that address's nip.io alias.
 func (h Config) sameDeviceHost(local net.IP) string {
-	if h.Resolver == Nip {
+	if h.effectiveResolver() == Nip {
 		return nipHost(local)
 	}
 	return h.BonjourName
@@ -159,7 +168,7 @@ func (h Config) url(r Request, manifest bool, path string) string {
 
 // nipAddress is the local address that host, a nip.io alias, stands for.
 func (h Config) nipAddress(host string) net.IP {
-	if h.Resolver != Nip {
+	if h.effectiveResolver() != Nip {
 		return nil
 	}
 	host = strings.TrimSuffix(host, ".")

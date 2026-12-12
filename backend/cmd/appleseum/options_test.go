@@ -13,7 +13,7 @@ import (
 
 func TestParseOptions(t *testing.T) {
 	o, err := parseOptions([]string{"--http", "8080", "--https", "127.0.0.1:8443", "--settings"})
-	if err != nil || o.http != "0.0.0.0:8080" || o.https != "127.0.0.1:8443" || !o.settings || o.resolver != "bonjour" {
+	if err != nil || o.http != "0.0.0.0:8080" || o.https != "127.0.0.1:8443" || !o.settings || o.resolver != "auto" {
 		t.Fatalf("local options = %+v, %v", o, err)
 	}
 	if !slices.Equal(o.addresses(), []string{"0.0.0.0:8080", "127.0.0.1:8443"}) {
@@ -78,9 +78,11 @@ func TestParseOptions(t *testing.T) {
 			t.Fatalf("parseOptions(%q) accepted --version with other flags", args)
 		}
 	}
-	o, err = parseOptions([]string{"--localhost-resolver=nip"})
-	if err != nil || o.resolver != "nip" {
-		t.Fatalf("nip options = %+v, %v", o, err)
+	for _, resolver := range []string{"auto", "bonjour", "nip"} {
+		o, err = parseOptions([]string{"--localhost-resolver=" + resolver})
+		if err != nil || string(o.resolver) != resolver {
+			t.Fatalf("--localhost-resolver=%s options = %+v, %v", resolver, o, err)
+		}
 	}
 	o, err = parseOptions([]string{"--store-admin"})
 	if err != nil || !o.storeAdmin {
@@ -99,6 +101,9 @@ func TestParseOptions(t *testing.T) {
 	usage(&helpText)
 	if !strings.Contains(helpText.String(), "--idle-timeout") {
 		t.Fatal("usage must document --idle-timeout")
+	}
+	if !strings.Contains(helpText.String(), "--localhost-resolver auto|bonjour|nip") {
+		t.Fatal("usage must document --localhost-resolver auto|bonjour|nip")
 	}
 	if strings.Contains(helpText.String(), "--launcher") {
 		t.Fatal("usage must not mention internal --launcher flag")

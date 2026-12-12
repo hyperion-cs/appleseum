@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hyperion-cs/appleseum/applekit/hosting"
+
 	"appleseum/backend/internal/product"
 )
 
@@ -442,6 +444,24 @@ func TestAnnounceColors(t *testing.T) {
 		}
 	})
 
+	t.Run("iSH auto fallback warning is yellow", func(t *testing.T) {
+		const wantMsg = "Bonjour unavailable; using nip.io for same-device installation."
+		addresses := hostInventory{
+			console:         []net.IP{net.ParseIP("127.0.0.1")},
+			bonjourFallback: true,
+		}
+		plain := captureAnnouncement(options{}, true, "/tmp/data", addresses, listeners, false, false, 0)
+		if !strings.Contains(plain, wantMsg) || strings.Contains(plain, "Same-device installation unavailable.") || strings.Contains(plain, "\x1b[") {
+			t.Fatalf("unexpected plain fallback output:\n%q", plain)
+		}
+
+		var out bytes.Buffer
+		writeAnnouncement(&out, options{}, true, "/tmp/data", "", addresses, listeners, consoleCapabilities{color: true})
+		if !strings.Contains(out.String(), styleText(true, ansiYellow, wantMsg)) {
+			t.Fatalf("missing yellow iSH fallback warning:\n%s", out.String())
+		}
+	})
+
 	t.Run("iSH unavailable warning is bold red", func(t *testing.T) {
 		addresses := hostInventory{
 			console:    []net.IP{net.ParseIP("127.0.0.1")},
@@ -538,6 +558,32 @@ func TestAnnouncePublicUrlPrefix(t *testing.T) {
 				if !strings.Contains(text, "Settings enabled: /app/settings\n") {
 					t.Fatalf("missing prefixed settings line:\n%s", text)
 				}
+			}
+		})
+	}
+}
+
+func TestApplyBonjourDiscovery(t *testing.T) {
+	discoverErr := errors.New("no Bonjour name resolving to loopback")
+	for _, tc := range []struct {
+		name         string
+		resolver     hosting.Resolver
+		bonjour      string
+		err          error
+		wantBonjour  string
+		wantFallback bool
+		wantErr      bool
+	}{
+		{name: "auto succeeds", resolver: hosting.Auto, bonjour: "phone.local", wantBonjour: "phone.local"},
+		{name: "auto falls back", resolver: hosting.Auto, err: discoverErr, wantFallback: true},
+		{name: "explicit bonjour fails", resolver: hosting.Bonjour, err: discoverErr, wantErr: true},
+		{name: "zero resolver fails", err: discoverErr, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got hostInventory
+			applyBonjourDiscovery(tc.resolver, tc.bonjour, tc.err, &got)
+			if got.bonjour != tc.wantBonjour || got.bonjourFallback != tc.wantFallback || (got.bonjourErr != nil) != tc.wantErr {
+				t.Fatalf("got %+v, want bonjour=%q fallback=%t err=%t", got, tc.wantBonjour, tc.wantFallback, tc.wantErr)
 			}
 		})
 	}
