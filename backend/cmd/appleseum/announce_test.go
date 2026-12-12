@@ -394,8 +394,121 @@ func TestMdnsConfigForOptions(t *testing.T) {
 	}
 }
 
+func TestAnnounceColors(t *testing.T) {
+	var plainBuf bytes.Buffer
+	if supportsAnsiColor(&plainBuf) {
+		t.Fatal("non-TTY writer should not advertise ANSI color support")
+	}
+
+	httpListener, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpListener.Close()
+	httpPort := port(httpListener.Addr().String())
+	listeners := []listener{{raw: httpListener}, {raw: httpListener}}
+
+	t.Run("local mDNS highlights appleseum.local only", func(t *testing.T) {
+		addresses := hostInventory{
+			mdnsHost:       "appleseum.local",
+			console:        []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("192.0.2.114")},
+			interfaceNames: map[string]string{"127.0.0.1": "lo0", "192.0.2.114": "en0"},
+		}
+		var out bytes.Buffer
+		writeAnnouncement(&out, options{}, false, "/tmp/data", "", addresses, listeners, consoleCapabilities{hyperlinks: true, showQr: true, color: true})
+		output := out.String()
+
+		mdnsUrl := "http://appleseum.local:" + httpPort
+		lanUrl := "http://192.0.2.114:" + httpPort
+		wantStarted := styleText(true, ansiBoldGreen, product.DisplayName+" "+product.ReleaseVersion()+" started")
+		wantMdnsLink := formatStyledConsoleLink(mdnsUrl, true, true, true)
+		wantLanLine := "  - " + formatConsoleLink(lanUrl, true) + "     " + styleText(true, ansiDim, "(en0)") + "\n"
+		wantQrLine := "Scan with your phone to open " + wantMdnsLink + "\n" + styleText(true, ansiDim, "If it fails, try another address above.") + "\n"
+
+		for _, want := range []string{
+			wantStarted,
+			styleText(true, ansiBold, "Available at:"),
+			"  - " + wantMdnsLink + "\n",
+			wantLanLine,
+			styleText(true, ansiDim, "The list is a hint and may omit reachable addresses or include unavailable ones."),
+			wantQrLine,
+		} {
+			if !strings.Contains(output, want) {
+				t.Fatalf("missing %q in colored output:\n%s", want, output)
+			}
+		}
+		if strings.Contains(output, styleText(true, ansiBoldUnderGreen, lanUrl)) {
+			t.Fatalf("non-mDNS link must stay default color:\n%s", output)
+		}
+	})
+
+	t.Run("iSH unavailable warning is bold red", func(t *testing.T) {
+		addresses := hostInventory{
+			console:    []net.IP{net.ParseIP("127.0.0.1")},
+			bonjourErr: errors.New("no Bonjour name resolving to loopback"),
+		}
+		var out bytes.Buffer
+		writeAnnouncement(&out, options{}, true, "/tmp/data", "", addresses, listeners, consoleCapabilities{hyperlinks: true, color: true})
+		output := out.String()
+
+		for _, want := range []string{
+			styleText(true, ansiBoldRed, "Same-device installation unavailable."),
+			styleText(true, ansiBoldRed, "Restart with --localhost-resolver=nip to enable it."),
+		} {
+			if !strings.Contains(output, want) {
+				t.Fatalf("missing red iSH warning %q:\n%s", want, output)
+			}
+		}
+		loopbackUrl := "http://127.0.0.1:" + httpPort
+		if strings.Contains(output, ansiBoldUnderGreen+loopbackUrl) {
+			t.Fatalf("iSH loopback URL must stay default color:\n%s", output)
+		}
+	})
+
+	t.Run("mDNS conflict warning is yellow", func(t *testing.T) {
+		addresses := hostInventory{
+			mdnsWarning: "mDNS name appleseum.local is already in use on this network; using IP addresses instead.",
+			console:     []net.IP{net.ParseIP("127.0.0.1")},
+		}
+		var out bytes.Buffer
+		writeAnnouncement(&out, options{}, false, "/tmp/data", "", addresses, listeners, consoleCapabilities{color: true})
+		if !strings.Contains(out.String(), styleText(true, ansiYellow, addresses.mdnsWarning)) {
+			t.Fatalf("missing yellow mDNS conflict warning:\n%s", out.String())
+		}
+	})
+
+	t.Run("public mode colors", func(t *testing.T) {
+		var out bytes.Buffer
+		writeAnnouncement(&out, options{public: true}, false, "/tmp/data", "secret123", hostInventory{}, listeners, consoleCapabilities{color: true})
+		output := out.String()
+		for _, want := range []string{
+			styleText(true, ansiBoldGreen, product.DisplayName+" "+product.ReleaseVersion()+" started (public mode)"),
+			styleText(true, ansiYellow, "Requires a reverse proxy with a valid HTTPS certificate."),
+			styleText(true, ansiBold, "Temporary root account:"),
+			"  Password: " + styleText(true, ansiBold, "secret123"),
+		} {
+			if !strings.Contains(output, want) {
+				t.Fatalf("missing %q in public output:\n%s", want, output)
+			}
+		}
+	})
+
+	t.Run("color disabled emits no ANSI escapes", func(t *testing.T) {
+		addresses := hostInventory{
+			mdnsHost:    "appleseum.local",
+			mdnsWarning: "warning text",
+			bonjourErr:  errors.New("err"),
+			console:     []net.IP{net.ParseIP("127.0.0.1")},
+		}
+		output := captureAnnouncement(options{}, true, "/tmp/data", addresses, listeners, false, false, 0)
+		if strings.Contains(output, "\x1b[") {
+			t.Fatalf("plain output unexpectedly contained ANSI escapes:\n%q", output)
+		}
+	})
+}
+
 func captureAnnouncement(o options, ish bool, dataDir string, addresses hostInventory, listeners []listener, hyperlinks, showQr bool, maxQrWidth int) string {
 	var out bytes.Buffer
-	writeAnnouncement(&out, o, ish, dataDir, nil, addresses, listeners, hyperlinks, showQr, maxQrWidth)
+	writeAnnouncement(&out, o, ish, dataDir, "", addresses, listeners, consoleCapabilities{hyperlinks: hyperlinks, showQr: showQr, maxQrWidth: maxQrWidth})
 	return out.String()
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"os"
 	"strings"
 )
@@ -58,11 +57,11 @@ func runtimeEnvironmentForIsh(environment []string) ([]string, bool) {
 }
 
 func startIshBackground(locationPath string) func() {
-	log.Print("iSH may request location access for background mode and local network access for connections; allow both if prompted.")
+	logWarning("iSH may request location access for background mode and local network access for connections; allow both if prompted.")
 	// Keep iSH's location device open for background execution; coordinates are not read.
 	file, err := os.Open(locationPath)
 	if err != nil {
-		log.Print("Could not enable iSH background mode; the server is still running.")
+		logWarning("Could not enable iSH background mode; the server is still running.")
 		return func() {}
 	}
 	return func() { file.Close() }

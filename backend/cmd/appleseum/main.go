@@ -32,10 +32,10 @@ func main() {
 		rawlog.Log("server exited error=%s", rawlog.Error(err))
 	}
 	if closeErr := rawlog.Close(); closeErr != nil {
-		fmt.Fprintf(os.Stdout, "Could not close raw debug log: %v\n", closeErr)
+		fmt.Fprintln(os.Stdout, styleText(supportsAnsiColor(os.Stdout), ansiYellow, fmt.Sprintf("Could not close raw debug log: %v", closeErr)))
 	}
 	if err != nil {
-		log.Print(err)
+		logError(err.Error())
 		os.Exit(1)
 	}
 }
@@ -72,7 +72,7 @@ func run() error {
 	}
 	failureMessage := startupFailureMessage(ish)
 	startupCtx, finishStartup := startupDeadline(startupTimeout, func() {
-		fmt.Fprintln(os.Stdout, failureMessage)
+		fmt.Fprintln(os.Stdout, styleText(supportsAnsiColor(os.Stdout), ansiBoldRed, failureMessage))
 		os.Exit(1)
 	})
 	defer finishStartup()
@@ -251,20 +251,28 @@ func listen(o options, service *app.App, hosts []string) ([]listener, error) {
 }
 
 func announce(o options, ish bool, dataDir string, service *app.App, addresses hostInventory, listeners []listener) {
-	writeAnnouncement(os.Stdout, o, ish, dataDir, service, addresses, listeners, supportsHyperlinks(os.Stdout), supportsAnsiQr(os.Stdout), terminalWidth(os.Stdout))
+	rootPassword := ""
+	if o.public && service != nil {
+		rootPassword = service.ServicePassword()
+	}
+	writeAnnouncement(os.Stdout, o, ish, dataDir, rootPassword, addresses, listeners, detectConsoleCapabilities(os.Stdout))
 }
 
-func writeAnnouncement(w io.Writer, o options, ish bool, dataDir string, service *app.App, addresses hostInventory, listeners []listener, hyperlinks, showQr bool, maxQrWidth int) {
+func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, rootPassword string, addresses hostInventory, listeners []listener, caps consoleCapabilities) {
 	httpListener := listeners[0].raw
 	httpAddresses := netcompat.BoundAddresses(httpListener)
 	if o.public {
-		fmt.Fprintf(w, "%s %s started (public mode)\nData directory: %s\nHTTP: %s\n"+
-			"Requires a reverse proxy with a valid HTTPS certificate.\n",
-			product.DisplayName, product.ReleaseVersion(), dataDir, httpAddresses)
+		fmt.Fprintf(w, "%s\nData directory: %s\nHTTP: %s\n%s\n",
+			styleText(caps.color, ansiBoldGreen, fmt.Sprintf("%s %s started (public mode)", product.DisplayName, product.ReleaseVersion())),
+			dataDir,
+			httpAddresses,
+			styleText(caps.color, ansiYellow, "Requires a reverse proxy with a valid HTTPS certificate."))
 	} else {
-		fmt.Fprintf(w, "%s %s started\nData directory: %s\nHTTP: %s\n"+
-			"Manifest HTTPS: %s (self-signed)\n",
-			product.DisplayName, product.ReleaseVersion(), dataDir, httpAddresses, netcompat.BoundAddresses(listeners[1].raw))
+		fmt.Fprintf(w, "%s\nData directory: %s\nHTTP: %s\nManifest HTTPS: %s (self-signed)\n",
+			styleText(caps.color, ansiBoldGreen, fmt.Sprintf("%s %s started", product.DisplayName, product.ReleaseVersion())),
+			dataDir,
+			httpAddresses,
+			netcompat.BoundAddresses(listeners[1].raw))
 	}
 	if o.settings {
 		fmt.Fprintln(w, "Settings enabled: /settings")
@@ -273,15 +281,17 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir string, service
 		fmt.Fprintln(w, "Debug mode enabled: /debug")
 	}
 	if o.public {
-		fmt.Fprintf(w, "\nTemporary root account:\n  Login: root@appleseum\n  Password: %s\n", service.ServicePassword())
+		fmt.Fprintf(w, "\n%s\n  Login: root@appleseum\n  Password: %s\n",
+			styleText(caps.color, ansiBold, "Temporary root account:"),
+			styleText(caps.color, ansiBold, rootPassword))
 		return
 	}
 	if addresses.bonjourErr != nil {
-		fmt.Fprintln(w, "Same-device installation unavailable.")
-		fmt.Fprintln(w, "Restart with --localhost-resolver=nip to enable it.")
+		fmt.Fprintln(w, styleText(caps.color, ansiBoldRed, "Same-device installation unavailable."))
+		fmt.Fprintln(w, styleText(caps.color, ansiBoldRed, "Restart with --localhost-resolver=nip to enable it."))
 	}
 	if addresses.mdnsWarning != "" {
-		fmt.Fprintln(w, addresses.mdnsWarning)
+		fmt.Fprintln(w, styleText(caps.color, ansiYellow, addresses.mdnsWarning))
 	}
 	console := addresses.console
 	host, httpPort, _ := net.SplitHostPort(httpListener.Addr().String())
@@ -290,10 +300,14 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir string, service
 	}
 	type consoleLink struct {
 		url, interfaceName string
+		highlight          bool
 	}
 	var links []consoleLink
 	if addresses.mdnsHost != "" {
-		links = append(links, consoleLink{url: "http://" + net.JoinHostPort(addresses.mdnsHost, httpPort)})
+		links = append(links, consoleLink{
+			url:       "http://" + net.JoinHostPort(addresses.mdnsHost, httpPort),
+			highlight: true,
+		})
 	}
 	if addresses.bonjour != "" {
 		links = append(links, consoleLink{url: "http://" + net.JoinHostPort(addresses.bonjour, httpPort)})
@@ -309,24 +323,27 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir string, service
 	for _, link := range links {
 		width = max(width, len(link.url))
 	}
-	fmt.Fprintln(w, "\nAvailable at:")
+	fmt.Fprintf(w, "\n%s\n", styleText(caps.color, ansiBold, "Available at:"))
 	for _, link := range links {
-		display := formatConsoleLink(link.url, hyperlinks)
+		display := formatStyledConsoleLink(link.url, caps.hyperlinks, link.highlight, caps.color)
 		if link.interfaceName == "" {
 			fmt.Fprintf(w, "  - %s\n", display)
 			continue
 		}
-		fmt.Fprintf(w, "  - %s%s (%s)\n", display, strings.Repeat(" ", width-len(link.url)), link.interfaceName)
+		fmt.Fprintf(w, "  - %s%s %s\n", display, strings.Repeat(" ", width-len(link.url)), styleText(caps.color, ansiDim, "("+link.interfaceName+")"))
 	}
-	fmt.Fprintln(w, "The list is a hint and may omit reachable addresses or include unavailable ones.")
-	if showQr {
+	fmt.Fprintln(w, styleText(caps.color, ansiDim, "The list is a hint and may omit reachable addresses or include unavailable ones."))
+	if caps.showQr {
 		if qrUrl := selectQrUrl(o, addresses, httpPort, console); qrUrl != "" {
-			if qr, qrWidth, err := renderConsoleQr(qrUrl); err == nil && (maxQrWidth <= 0 || qrWidth <= maxQrWidth) {
-				qrLink := formatConsoleLink(qrUrl, hyperlinks)
+			if qr, qrWidth, err := renderConsoleQr(qrUrl); err == nil && (caps.maxQrWidth <= 0 || qrWidth <= caps.maxQrWidth) {
+				qrHighlight := addresses.mdnsHost != "" && qrUrl == "http://"+net.JoinHostPort(addresses.mdnsHost, httpPort)
+				qrLink := formatStyledConsoleLink(qrUrl, caps.hyperlinks, qrHighlight, caps.color)
 				if ish {
-					fmt.Fprintf(w, "\nOn another device, scan the QR for %s\nOn this device, tap a link above.\n%s\n", qrLink, qr)
+					fmt.Fprintf(w, "\nOn another device, scan the QR for %s\n%s\n%s\n",
+						qrLink, styleText(caps.color, ansiDim, "On this device, tap a link above."), qr)
 				} else {
-					fmt.Fprintf(w, "\nScan with your phone to open %s\nIf it fails, try another address above.\n%s\n", qrLink, qr)
+					fmt.Fprintf(w, "\nScan with your phone to open %s\n%s\n%s\n",
+						qrLink, styleText(caps.color, ansiDim, "If it fails, try another address above."), qr)
 				}
 			}
 		}
