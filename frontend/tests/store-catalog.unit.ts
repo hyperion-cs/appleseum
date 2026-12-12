@@ -279,11 +279,11 @@ test('store catalog ignores persisted server table sort and persists/prunes loca
   t.after(() => scope.stop())
   const store = scope.run(() => useStoreCatalog({ state, error: ref(''), active: ref(true) }))!
 
-  assert.equal(store.sort.value, 'name')
+  assert.equal(store.sort.value, 'popularity')
   assert.equal(store.direction.value, 'asc')
 
   const firstCat = nextPending(requests, '/api/store/catalog')
-  assert.ok(firstCat.path.includes('sort=name&direction=asc'))
+  assert.ok(firstCat.path.includes('sort=popularity&direction=asc'))
   assert.ok(firstCat.path.includes('countries=ru%2Cnone%2Czz'))
   const firstStores = nextPending(requests, '/api/store/stores')
   firstStores.finish({ stores: [storeInfo()], defStore: defStoreId })
@@ -475,15 +475,27 @@ test('store catalog defaults to relevance sort during search, allows manual over
     defStore: defStoreId,
   })
   await setImmediate()
-  assert.equal(store.sort.value, 'name')
+  assert.equal(store.sort.value, 'popularity')
 
-  // Entering search activates hidden relevance sort.
+  // Entering search activates hidden relevance sort, and clearing restores popularity.
   store.query.value = 'vk'
   t.mock.timers.tick(300)
   const searchReq = nextPending(requests, '/api/store/catalog')
   assert.ok(searchReq.path.includes('sort=relevance'))
   assert.ok(searchReq.path.includes('direction=asc'))
   searchReq.finish(catalogPage('app.vk'))
+  await setImmediate()
+
+  store.query.value = ''
+  t.mock.timers.tick(300)
+  const restoredReq = nextPending(requests, '/api/store/catalog')
+  assert.ok(restoredReq.path.includes('sort=popularity'))
+  restoredReq.finish(catalogPage('app.one'))
+  await setImmediate()
+
+  store.query.value = 'vk'
+  t.mock.timers.tick(300)
+  nextPending(requests, '/api/store/catalog').finish(catalogPage('app.vk'))
   await setImmediate()
 
   // Manual column sort overrides relevance while searching.

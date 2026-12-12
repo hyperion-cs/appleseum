@@ -62,6 +62,8 @@ export const ru = {
   detailsCountry: 'Страна',
   detailsCategories: 'Категории',
   detailsTags: 'Теги',
+  detailsDownloads: 'Загрузок',
+  detailsDownloadsValue: (formatted: string) => `${formatted}\u00a0шт.`,
   detailsIndexVersions: 'Доступные версии',
 }
 
@@ -128,5 +130,7 @@ export const en: typeof ru = {
   detailsCountry: 'Country',
   detailsCategories: 'Categories',
   detailsTags: 'Tags',
+  detailsDownloads: 'Downloads',
+  detailsDownloadsValue: (formatted: string) => formatted,
   detailsIndexVersions: 'Available versions',
 }

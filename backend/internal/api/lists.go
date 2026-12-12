@@ -54,6 +54,8 @@ func listQuery(q url.Values, table wire.Table) (db.Query, error) {
 	if query.Sort == "" {
 		if sort, newestFirst := defSorts[table]; newestFirst {
 			query.Sort, query.Desc = sort, direction != "asc"
+		} else if table == wire.StoreTable {
+			query.Sort = "popularity"
 		} else {
 			query.Sort = "name"
 		}

@@ -72,7 +72,7 @@ const selectionEndpoint: Record<Resource, string> = {
 
 const defViews: Record<Resource, View> = {
   catalog: { sort: 'purchasedAt', direction: 'desc', delisted: true },
-  store: { sort: 'name', direction: 'asc' },
+  store: { sort: 'popularity', direction: 'asc' },
   library: { sort: 'createdAt', direction: 'desc', mine: true },
 }
 

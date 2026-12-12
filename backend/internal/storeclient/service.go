@@ -57,6 +57,7 @@ type StoreConfig struct {
 	Description   string
 	Homepage      string
 	IndexUrl      string
+	StatsUrl      string
 	Draft         bool
 	LocalSnapshot func(ctx context.Context) (LocalSnapshot, error)
 }
@@ -74,9 +75,11 @@ type Config struct {
 }
 
 type storeMetaCache struct {
-	ReleaseId   string `json:"releaseId"`
-	SyncedAt    string `json:"syncedAt"`
-	IconsSha256 string `json:"iconsSha256"`
+	ReleaseId     string `json:"releaseId"`
+	SyncedAt      string `json:"syncedAt"`
+	IconsSha256   string `json:"iconsSha256"`
+	StatsSyncedAt string `json:"statsSyncedAt,omitempty"`
+	StatsEtag     string `json:"statsEtag,omitempty"`
 }
 
 type storeEntry struct {
@@ -88,6 +91,8 @@ type storeEntry struct {
 	catalog         *catalogCache
 	meta            storeMetaCache
 	syncedAt        time.Time
+	bundleStats     map[string]uint64
+	statsSyncedAt   time.Time
 	lastBgAttempt   time.Time
 	syncing         bool
 	bgSyncScheduled bool
@@ -265,21 +270,41 @@ func buildHttpClient(base *http.Client) *http.Client {
 
 func (e *storeEntry) loadFromDisk(report func(string, error)) {
 	var meta storeMetaCache
-	var syncedAt time.Time
+	var syncedAt, statsSyncedAt time.Time
 	metaRaw, err := os.ReadFile(filepath.Join(e.dir, metaCacheFilename))
 	if err == nil {
 		if jsonErr := json.Unmarshal(metaRaw, &meta); jsonErr != nil {
 			report("store_cache_meta", jsonErr)
-		} else if meta.SyncedAt != "" {
-			if parsed, parseErr := time.Parse(time.RFC3339, meta.SyncedAt); parseErr != nil {
-				report("store_cache_meta_time", parseErr)
-			} else {
-				syncedAt = parsed
+		} else {
+			if meta.SyncedAt != "" {
+				if parsed, parseErr := time.Parse(time.RFC3339, meta.SyncedAt); parseErr != nil {
+					report("store_cache_meta_time", parseErr)
+				} else {
+					syncedAt = parsed
+				}
+			}
+			if meta.StatsSyncedAt != "" {
+				if parsed, parseErr := time.Parse(time.RFC3339, meta.StatsSyncedAt); parseErr != nil {
+					report("store_cache_stats_time", parseErr)
+				} else {
+					statsSyncedAt = parsed
+				}
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		report("store_cache_meta_read", err)
 	}
+	bundleStats := loadStatsFromDisk(e.dir, report)
+	if bundleStats == nil {
+		statsSyncedAt = time.Time{}
+		meta.StatsSyncedAt = ""
+		meta.StatsEtag = ""
+	}
+	e.mu.Lock()
+	e.bundleStats = bundleStats
+	e.statsSyncedAt = statsSyncedAt
+	e.mu.Unlock()
+
 	indexRaw, err := os.ReadFile(filepath.Join(e.dir, indexCacheFilename))
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -300,7 +325,10 @@ func (e *storeEntry) loadFromDisk(report func(string, error)) {
 }
 
 func (e *storeEntry) setIndex(idx *storeindex.Index, meta storeMetaCache, syncedAt time.Time, lastErr fault.Code) *catalogCache {
-	cat := buildCatalogCache(idx)
+	e.mu.RLock()
+	stats := e.bundleStats
+	e.mu.RUnlock()
+	cat := buildCatalogCache(idx, stats)
 	e.mu.Lock()
 	e.index = idx
 	e.catalog = cat
@@ -361,7 +389,7 @@ func (s *Service) localSnapshot(ctx context.Context, e *storeEntry) (*storeindex
 	}
 	if cat == nil {
 		idx = snap.Index
-		cat = buildCatalogCache(snap.Index)
+		cat = buildCatalogCache(snap.Index, nil)
 		needsProj = true
 	}
 	projErr := error(nil)
@@ -471,12 +499,12 @@ func (s *Service) resolveCatalog(ctx context.Context, storeId string) (*storeEnt
 				}()
 				bgCtx, cancel := context.WithTimeout(s.ctx, syncMetaTimeout*2)
 				defer cancel()
-				_ = s.syncEntry(bgCtx, entry, false)
+				_ = s.syncEntry(bgCtx, entry, false, false)
 			})
 		}
 		return entry, idx, cat, iconsDir, nil
 	}
-	if err := s.syncEntry(ctx, entry, false); err != nil {
+	if err := s.syncEntry(ctx, entry, false, false); err != nil {
 		return nil, nil, nil, "", err
 	}
 	entry.mu.RLock()
@@ -506,14 +534,14 @@ func (s *Service) Refresh(ctx context.Context, storeId string) (wire.StoreSource
 		}
 		return info, nil
 	}
-	if err := s.syncEntry(ctx, entry, true); err != nil {
+	if err := s.syncEntry(ctx, entry, true, true); err != nil {
 		return wire.StoreSourceInfo{}, err
 	}
 	return s.snapshotInfo(ctx, entry), nil
 }
 
 func (s *Service) syncLoop(interval time.Duration) {
-	syncAll := func() {
+	syncAll := func(forceStats bool) {
 		for _, id := range s.order {
 			if s.ctx.Err() != nil {
 				return
@@ -523,11 +551,11 @@ func (s *Service) syncLoop(interval time.Duration) {
 				continue
 			}
 			bgCtx, cancel := context.WithTimeout(s.ctx, syncMetaTimeout*2)
-			_ = s.syncEntry(bgCtx, entry, false)
+			_ = s.syncEntry(bgCtx, entry, false, forceStats)
 			cancel()
 		}
 	}
-	syncAll()
+	syncAll(true)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -535,12 +563,12 @@ func (s *Service) syncLoop(interval time.Duration) {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			syncAll()
+			syncAll(false)
 		}
 	}
 }
 
-func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force bool) error {
+func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force, forceStats bool) error {
 	if entry.cfg.LocalSnapshot != nil {
 		return nil
 	}
@@ -557,6 +585,10 @@ func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force bool) 
 	prevMeta := entry.meta
 	entry.mu.RUnlock()
 	if !force && fresh {
+		if statsUrl, prevEtag, ok := s.shouldFetchStats(entry, forceStats); ok {
+			res := s.fetchStats(ctx, statsUrl, prevEtag)
+			s.applyStatsOutcome(entry, res, s.now().UTC(), true)
+		}
 		return nil
 	}
 
@@ -569,7 +601,16 @@ func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force bool) 
 		entry.mu.Unlock()
 	}()
 
+	var statsWg sync.WaitGroup
+	var statsRes statsFetchResult
+	if statsUrl, prevEtag, ok := s.shouldFetchStats(entry, force || forceStats); ok {
+		statsWg.Go(func() {
+			statsRes = s.fetchStats(ctx, statsUrl, prevEtag)
+		})
+	}
+
 	idx, rawYaml, err := s.fetchIndex(ctx, entry.cfg.IndexUrl)
+	statsWg.Wait()
 	if err != nil {
 		if errors.Is(err, errHttpNotFound) {
 			_ = os.Remove(filepath.Join(entry.dir, indexCacheFilename))
@@ -587,18 +628,19 @@ func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force bool) 
 				Bundles: []storeindex.Bundle{},
 			}
 			nowUtc := s.now().UTC()
-			nextMeta := storeMetaCache{
-				SyncedAt: nowUtc.Format(time.RFC3339),
-			}
-			if metaBytes, metaErr := json.Marshal(nextMeta); metaErr == nil {
-				if writeErr := fsutil.WriteFileAtomic(filepath.Join(entry.dir, metaCacheFilename), metaBytes); writeErr != nil {
-					s.report("store_sync_write_meta", writeErr)
-				}
-			}
+			s.applyStatsOutcome(entry, statsRes, nowUtc, false)
+			entry.mu.RLock()
+			nextMeta := entry.meta
+			entry.mu.RUnlock()
+			nextMeta.ReleaseId = ""
+			nextMeta.SyncedAt = nowUtc.Format(time.RFC3339)
+			nextMeta.IconsSha256 = ""
+			s.writeMetaBestEffort(entry.dir, nextMeta)
 			cat := entry.setIndex(&emptyIdx, nextMeta, nowUtc, "")
 			_ = s.projectStore(ctx, entry.cfg.Id, cat)
 			return nil
 		}
+		s.applyStatsOutcome(entry, statsRes, s.now().UTC(), true)
 		code := fault.StoreUnavailable
 		if errors.Is(err, storeindex.ErrUnsupportedVersion) {
 			code = fault.StoreUnsupportedVersion
@@ -616,6 +658,7 @@ func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force bool) 
 		if needIcons {
 			iconsUrl := strings.TrimRight(idx.Store.FilesUrl, "/") + "/" + idx.ReleaseId + "/" + storeindex.IconsArchiveFilename
 			if err := s.fetchAndInstallIcons(ctx, entry.dir, iconsUrl, idx.IconsSha256); err != nil {
+				s.applyStatsOutcome(entry, statsRes, s.now().UTC(), true)
 				entry.mu.Lock()
 				entry.lastErr = fault.StoreUnavailable
 				entry.mu.Unlock()
@@ -641,11 +684,13 @@ func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force bool) 
 	}
 
 	nowUtc := s.now().UTC()
-	nextMeta := storeMetaCache{
-		ReleaseId:   idx.ReleaseId,
-		SyncedAt:    nowUtc.Format(time.RFC3339),
-		IconsSha256: iconsSha,
-	}
+	s.applyStatsOutcome(entry, statsRes, nowUtc, false)
+	entry.mu.RLock()
+	nextMeta := entry.meta
+	entry.mu.RUnlock()
+	nextMeta.ReleaseId = idx.ReleaseId
+	nextMeta.SyncedAt = nowUtc.Format(time.RFC3339)
+	nextMeta.IconsSha256 = iconsSha
 	if err := fsutil.WriteFileAtomic(filepath.Join(entry.dir, indexCacheFilename), rawYaml); err != nil {
 		return failCache("store_sync_write_index", err)
 	}
@@ -697,32 +742,48 @@ func (s *Service) fetchAndInstallIcons(ctx context.Context, storeDir, rawUrl, ex
 }
 
 func (s *Service) fetchBytes(ctx context.Context, rawUrl string, limit int64) ([]byte, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, syncMetaTimeout)
+	raw, _, _, err := s.fetchConditional(ctx, rawUrl, "", syncMetaTimeout, limit)
+	return raw, err
+}
+
+func (s *Service) fetchConditional(ctx context.Context, rawUrl, etag string, timeout time.Duration, limit int64) ([]byte, string, bool, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawUrl, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	req.Header.Set("User-Agent", storeUserAgent)
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("storeclient: GET %s returned %d: %w", rawUrl, resp.StatusCode, errHttpNotFound)
+
+	switch resp.StatusCode {
+	case http.StatusNotModified:
+		return nil, etag, true, nil
+	case http.StatusNotFound:
+		return nil, "", false, fmt.Errorf("storeclient: GET %s returned %d: %w", rawUrl, resp.StatusCode, errHttpNotFound)
+	case http.StatusOK:
+	default:
+		return nil, "", false, fmt.Errorf("storeclient: GET %s returned %d", rawUrl, resp.StatusCode)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("storeclient: GET %s returned %d", rawUrl, resp.StatusCode)
+
+	if resp.ContentLength > limit {
+		return nil, "", false, fmt.Errorf("storeclient: response exceeds limit %d", limit)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	if int64(len(raw)) > limit {
-		return nil, fmt.Errorf("storeclient: response exceeds limit %d", limit)
+		return nil, "", false, fmt.Errorf("storeclient: response exceeds limit %d", limit)
 	}
-	return raw, nil
+	return raw, resp.Header.Get("ETag"), false, nil
 }
 
 func iconsPresent(storeDir string, idx storeindex.Index) bool {

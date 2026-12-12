@@ -317,6 +317,7 @@ export interface StoreAppVersions {
   categories: StoreCategory[]
   tags: StoreTag[]
   aliases: string[]
+  downloads: number
   versions: StoreVersionOption[]
 }
 export interface StoreVersionsResult {

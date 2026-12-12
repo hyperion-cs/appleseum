@@ -319,6 +319,13 @@ export function createDemo(now: () => number = Date.now) {
     })
   }
 
+  function demoStoreDownloads(id: string): number {
+    if (id === 'product:demo-product-1') return apps.length ? Math.min(8, apps.length) * 25 : 0
+    const slice = apps.slice(0, 8)
+    const idx = slice.findIndex((app) => `com.demo.app.${app.id}` === id)
+    return idx >= 0 ? (slice.length - idx) * 25 : 0
+  }
+
   function demoStoreFacets(): StoreFacets {
     return {
       countries: ['ru'],
@@ -668,7 +675,9 @@ export function createDemo(now: () => number = Date.now) {
         const items = demoStoreCatalogItems().filter((item) =>
           demoStoreMatches(item, needle, countries, categories, tags),
         )
-        const sortKey = params.get('sort') || 'name'
+        const sortKey = params.get('sort') || 'popularity'
+        const popularitySortKey = (item: StoreCatalogItem) =>
+          `${String(999_999 - demoStoreDownloads(item.id)).padStart(6, '0')}:${item.name.toLowerCase()}`
         if (sortKey === 'relevance' && needle) {
           return json({
             ...page(items, params, (item) => {
@@ -684,12 +693,18 @@ export function createDemo(now: () => number = Date.now) {
                 ],
                 needle,
               )
-              return `${String(rank).padStart(2, '0')}:${item.name.toLowerCase()}`
+              return `${String(rank).padStart(2, '0')}:${popularitySortKey(item)}`
             }),
             facets: demoStoreFacets(),
           })
         }
-        const effectiveSort = sortKey === 'relevance' ? 'name' : sortKey
+        const effectiveSort = sortKey === 'relevance' ? 'popularity' : sortKey
+        if (effectiveSort === 'popularity') {
+          return json({
+            ...page(items, params, popularitySortKey),
+            facets: demoStoreFacets(),
+          })
+        }
         return json({
           ...page(items, params, (item) => item[effectiveSort as keyof StoreCatalogItem]),
           facets: demoStoreFacets(),
@@ -1025,6 +1040,7 @@ export function createDemo(now: () => number = Date.now) {
               categories: entry.categories,
               tags: entry.tags,
               aliases: [],
+              downloads: demoStoreDownloads(entry.id),
               versions: app.versions.map(([ver, minOs], idx) => {
                 const verBundleId = isProduct && idx % 2 === 1 ? `${bundleId}.mimic` : bundleId
                 const verBundleName = isProduct && idx % 2 === 1 ? `${app.name} Lite` : app.name

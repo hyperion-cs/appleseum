@@ -116,6 +116,7 @@ type StoreAppVersions struct {
 	Categories   []StoreCategory      `json:"categories"`
 	Tags         []StoreTag           `json:"tags"`
 	Aliases      []string             `json:"aliases"`
+	Downloads    uint64               `json:"downloads,omitempty"`
 	Versions     []StoreVersionOption `json:"versions"`
 }
 

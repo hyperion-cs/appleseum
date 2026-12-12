@@ -200,11 +200,11 @@ func TestStoreClientV2ProductsFiltersCollationAndDownload(t *testing.T) {
 						Aliases:       []string{"ВКонтакте"},
 						Categories:    []string{"social"},
 						Versions: []storeindex.Version{{
-							Version:  "8.0",
-							Build:    "800",
-							MinOs:    "14.0",
-							CdHash:   strings.Repeat("b", 40),
-							File:     storeindex.AssetFile{Path: "2026-12-09-001/vk.ipa", Size: uint64(len(ipaVk)), Sha256: shaVk},
+							Version: "8.0",
+							Build:   "800",
+							MinOs:   "14.0",
+							CdHash:  strings.Repeat("b", 40),
+							File:    storeindex.AssetFile{Path: "2026-12-09-001/vk.ipa", Size: uint64(len(ipaVk)), Sha256: shaVk},
 						}},
 					},
 				},
@@ -1326,5 +1326,330 @@ func TestCatalogIgnoresLegacyFieldsOnProductAttachedBundles(t *testing.T) {
 		if err != nil || res.Total != 1 || res.Items[0].ProductId != prodWithCountryId {
 			t.Fatalf("expected bundle search %q to find product, got %+v err=%v", q, res, err)
 		}
+	}
+}
+
+func TestResolveStatsUrl(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  StoreConfig
+		want string
+	}{
+		{
+			name: "github source uses stats branch",
+			cfg:  StoreConfig{Id: "hyperion-cs/appleseum-store", IndexUrl: "https://github.com/hyperion-cs/appleseum-store/releases/latest/download/index.v2.zip"},
+			want: "https://raw.githubusercontent.com/hyperion-cs/appleseum-store/stats/stats.yaml",
+		},
+		{
+			name: "custom github source uses its own repo",
+			cfg:  StoreConfig{Id: "other-org/custom-store", IndexUrl: "https://github.com/other-org/custom-store/releases/latest/download/index.v2.zip"},
+			want: "https://raw.githubusercontent.com/other-org/custom-store/stats/stats.yaml",
+		},
+		{
+			name: "explicit StatsUrl overrides default",
+			cfg:  StoreConfig{Id: "hyperion-cs/appleseum-store", IndexUrl: "http://127.0.0.1:8080/index.v2.zip", StatsUrl: "http://127.0.0.1:8080/stats.yaml"},
+			want: "http://127.0.0.1:8080/stats.yaml",
+		},
+		{
+			name: "local snapshot skips stats",
+			cfg:  StoreConfig{Id: "hyperion-cs/appleseum-store", LocalSnapshot: func(context.Context) (LocalSnapshot, error) { return LocalSnapshot{}, nil }},
+			want: "",
+		},
+		{
+			name: "non-github index url without StatsUrl skips stats",
+			cfg:  StoreConfig{Id: "hyperion-cs/appleseum-store", IndexUrl: "http://127.0.0.1:9000/index.v2.zip"},
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		if got := resolveStatsUrl(tc.cfg); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestStorePopularitySortStatsCacheAndResilience(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := db.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	lib := library.New(s, nil, func(string, error) {}, false)
+
+	prodMultiId := "11111111-1111-4111-8111-111111111111"
+	idx := storeindex.Index{
+		Version: storeindex.FormatVersion,
+		Store: storeindex.StoreMeta{
+			Id:       storeindex.DefStoreId,
+			Name:     storeindex.DefStoreName,
+			FilesUrl: "https://example.invalid/files",
+		},
+		ReleaseId: "2026-12-12-001",
+		Products: []storeindex.Product{{
+			Id:   prodMultiId,
+			Name: "Alpha Product",
+		}},
+		Bundles: []storeindex.Bundle{
+			{
+				Id:        "com.alpha.main",
+				ProductId: prodMultiId,
+				Name:      "Alpha Main",
+				Versions: []storeindex.Version{
+					{Version: "2.0", Build: "2", MinOs: "15.0", CdHash: strings.Repeat("1", 40), File: storeindex.AssetFile{Path: "2026-12-12-001/a2.ipa", Size: 100, Sha256: strings.Repeat("a", 64)}},
+					{Version: "1.0", Build: "1", MinOs: "15.0", CdHash: strings.Repeat("2", 40), File: storeindex.AssetFile{Path: "2026-12-12-001/a1.ipa", Size: 100, Sha256: strings.Repeat("b", 64)}},
+				},
+			},
+			{
+				Id:        "com.alpha.alt",
+				ProductId: prodMultiId,
+				Name:      "Alpha Alt",
+				Versions: []storeindex.Version{
+					{Version: "1.0", Build: "1", MinOs: "15.0", CdHash: strings.Repeat("3", 40), File: storeindex.AssetFile{Path: "2026-12-12-001/alt.ipa", Size: 100, Sha256: strings.Repeat("c", 64)}},
+				},
+			},
+			{
+				Id:      "com.top.single",
+				Name:    "Beta Top",
+				Aliases: []string{"findme"},
+				Versions: []storeindex.Version{
+					{Version: "1.0", Build: "1", MinOs: "15.0", CdHash: strings.Repeat("4", 40), File: storeindex.AssetFile{Path: "2026-12-12-001/top.ipa", Size: 100, Sha256: strings.Repeat("d", 64)}},
+				},
+			},
+			{
+				Id:      "com.tie.first",
+				Name:    "Gamma Tie",
+				Aliases: []string{"findme"},
+				Versions: []storeindex.Version{
+					{Version: "1.0", Build: "1", MinOs: "15.0", CdHash: strings.Repeat("5", 40), File: storeindex.AssetFile{Path: "2026-12-12-001/g1.ipa", Size: 100, Sha256: strings.Repeat("e", 64)}},
+				},
+			},
+			{
+				Id:      "com.tie.second",
+				Name:    "Delta Tie",
+				Aliases: []string{"findme"},
+				Versions: []storeindex.Version{
+					{Version: "1.0", Build: "1", MinOs: "15.0", CdHash: strings.Repeat("6", 40), File: storeindex.AssetFile{Path: "2026-12-12-001/d1.ipa", Size: 100, Sha256: strings.Repeat("f", 64)}},
+				},
+			},
+		},
+	}
+	indexZip, _, err := storeindex.BuildIndexZip(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var statsMode atomic.Int32
+	var statsHits atomic.Int32
+	var lastIfNoneMatch atomic.Value
+	lastIfNoneMatch.Store("")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest/download/index.v2.zip":
+			_, _ = w.Write(indexZip)
+		case "/stats.yaml":
+			statsHits.Add(1)
+			lastIfNoneMatch.Store(r.Header.Get("If-None-Match"))
+			switch statsMode.Load() {
+			case 0:
+				w.Header().Set("ETag", `"etag-1"`)
+				// Alpha Product has 120 + 80 = 200 (not double-counted across 2 versions of com.alpha.main).
+				_, _ = w.Write([]byte("version: 1\ngeneratedAt: \"2026-12-12T03:17:00Z\"\nbundles:\n  com.top.single:\n    total: 350\n  com.alpha.main:\n    total: 120\n  com.alpha.alt:\n    total: 80\n"))
+			case 1:
+				if r.Header.Get("If-None-Match") == `"etag-1"` {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+			case 2:
+				w.Header().Set("ETag", `"etag-2"`)
+				_, _ = w.Write([]byte("version: 1\ngeneratedAt: \"2026-12-12T04:17:00Z\"\nbundles:\n  com.tie.first:\n    total: 900\n"))
+			case 3:
+				http.NotFound(w, r)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	now := time.Unix(1_797_069_600, 0).UTC()
+	svc, err := New(ctx, Config{
+		DataDir: dir,
+		Stores: []StoreConfig{{
+			Id:       storeindex.DefStoreId,
+			Name:     storeindex.DefStoreName,
+			IndexUrl: srv.URL + "/releases/latest/download/index.v2.zip",
+			StatsUrl: srv.URL + "/stats.yaml",
+		}},
+		HttpClient:   srv.Client(),
+		Now:          func() time.Time { return now },
+		SyncInterval: -1,
+	}, s, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	if info, err := svc.Refresh(ctx, storeindex.DefStoreId); err != nil || info.Error != "" {
+		t.Fatalf("Refresh failed: info=%+v err=%v", info, err)
+	}
+
+	scope := db.Scope{}
+	page, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "", Page: paging.Page{Limit: 10}})
+	if err != nil || page.Total != 4 {
+		t.Fatalf("default popularity catalog failed: %+v err=%v", page, err)
+	}
+	wantOrder := []string{"com.top.single", "product:" + prodMultiId, "com.tie.second", "com.tie.first"}
+	for i, wantId := range wantOrder {
+		if page.Items[i].Id != wantId {
+			t.Fatalf("popularity pos %d: got %s, want %s", i, page.Items[i].Id, wantId)
+		}
+	}
+
+	// Cursor paging forward & backward preserves popularity order across zero-download ties.
+	p1, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "popularity", Page: paging.Page{Limit: 2}})
+	if err != nil || len(p1.Items) != 2 || !p1.Next || p1.Items[0].Id != "com.top.single" || p1.Items[1].Id != "product:"+prodMultiId {
+		t.Fatalf("popularity page 1 failed: %+v err=%v", p1, err)
+	}
+	c1, err := paging.ParseCursor(p1.Items[1].Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "popularity", Page: paging.Page{Limit: 2, After: &c1}})
+	if err != nil || len(p2.Items) != 2 || p2.Items[0].Id != "com.tie.second" || p2.Items[1].Id != "com.tie.first" {
+		t.Fatalf("popularity page 2 failed: %+v err=%v", p2, err)
+	}
+	cBack, err := paging.ParseCursor(p2.Items[0].Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pBack, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "popularity", Page: paging.Page{Limit: 2, After: &cBack, Back: true}})
+	if err != nil || len(pBack.Items) != 2 || pBack.Items[0].Id != "com.top.single" || pBack.Items[1].Id != "product:"+prodMultiId {
+		t.Fatalf("popularity back page failed: %+v err=%v", pBack, err)
+	}
+
+	// Relevance tie-breaker prefers popularity, then alphabetical.
+	relPage, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "relevance", Search: "findme", Page: paging.Page{Limit: 10}})
+	if err != nil || len(relPage.Items) != 3 {
+		t.Fatalf("relevance search failed: %+v err=%v", relPage, err)
+	}
+	wantRel := []string{"com.top.single", "com.tie.second", "com.tie.first"}
+	for i, wantId := range wantRel {
+		if relPage.Items[i].Id != wantId {
+			t.Fatalf("relevance tie pos %d: got %s, want %s", i, relPage.Items[i].Id, wantId)
+		}
+	}
+
+	// Versions returns summed product downloads and omits zero downloads.
+	verRes, err := svc.Versions(ctx, scope, wire.StoreVersionsRequest{Ids: []string{"product:" + prodMultiId, "com.tie.first"}})
+	if err != nil || len(verRes.Apps) != 2 {
+		t.Fatalf("Versions failed: %+v err=%v", verRes, err)
+	}
+	if verRes.Apps[0].Downloads != 200 || verRes.Apps[1].Downloads != 0 {
+		t.Fatalf("unexpected Downloads in Versions: prod=%d zero=%d", verRes.Apps[0].Downloads, verRes.Apps[1].Downloads)
+	}
+
+	// Disk persistence across restart loads cached stats immediately without hitting network.
+	svc2, err := New(ctx, Config{
+		DataDir: dir,
+		Stores: []StoreConfig{{
+			Id:       storeindex.DefStoreId,
+			Name:     storeindex.DefStoreName,
+			IndexUrl: srv.URL + "/releases/latest/download/index.v2.zip",
+			StatsUrl: srv.URL + "/stats.yaml",
+		}},
+		HttpClient:   srv.Client(),
+		Now:          func() time.Time { return now },
+		SyncInterval: -1,
+	}, s, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc2.Close()
+
+	hitsBefore := statsHits.Load()
+	diskPage, err := svc2.Catalog(ctx, scope, "", db.Query{Sort: "popularity", Page: paging.Page{Limit: 10}})
+	if err != nil || diskPage.Items[0].Id != "com.top.single" || statsHits.Load() != hitsBefore {
+		t.Fatalf("expected disk cache popularity without network hit, got %+v hits=%d->%d err=%v", diskPage, hitsBefore, statsHits.Load(), err)
+	}
+
+	// Hourly TTL triggers conditional request with ETag -> 304 Not Modified preserves cache.
+	statsMode.Store(1)
+	now = now.Add(statsSyncTtl + time.Second)
+	entry2, err := svc2.resolveEntry(storeindex.DefStoreId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc2.syncEntry(ctx, entry2, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if lastIfNoneMatch.Load() != `"etag-1"` {
+		t.Fatalf("expected If-None-Match \"etag-1\", got %q", lastIfNoneMatch.Load())
+	}
+
+	// Updated stats after another hour re-ranks catalog.
+	statsMode.Store(2)
+	now = now.Add(statsSyncTtl + time.Second)
+	if err := svc2.syncEntry(ctx, entry2, false, false); err != nil {
+		t.Fatal(err)
+	}
+	updatedPage, err := svc2.Catalog(ctx, scope, "", db.Query{Sort: "popularity", Page: paging.Page{Limit: 10}})
+	if err != nil || updatedPage.Items[0].Id != "com.tie.first" {
+		t.Fatalf("expected com.tie.first first after stats update, got %+v err=%v", updatedPage, err)
+	}
+
+	// Missing stats.yaml on disk clears stale StatsEtag/StatsSyncedAt so reload recovers without 304 lock-out.
+	if err := os.Remove(filepath.Join(dir, "stores", "hyperion-cs__appleseum-store", statsCacheFilename)); err != nil {
+		t.Fatal(err)
+	}
+	svc3, err := New(ctx, Config{
+		DataDir: dir,
+		Stores: []StoreConfig{{
+			Id:       storeindex.DefStoreId,
+			Name:     storeindex.DefStoreName,
+			IndexUrl: srv.URL + "/releases/latest/download/index.v2.zip",
+			StatsUrl: srv.URL + "/stats.yaml",
+		}},
+		HttpClient:   srv.Client(),
+		Now:          func() time.Time { return now },
+		SyncInterval: -1,
+	}, s, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry3, err := svc3.resolveEntry(storeindex.DefStoreId)
+	if err != nil {
+		svc3.Close()
+		t.Fatal(err)
+	}
+	if err := svc3.syncEntry(ctx, entry3, false, false); err != nil {
+		svc3.Close()
+		t.Fatal(err)
+	}
+	if lastIfNoneMatch.Load() != "" {
+		svc3.Close()
+		t.Fatalf("expected empty If-None-Match when stats.yaml missing on disk, got %q", lastIfNoneMatch.Load())
+	}
+	recoveredPage, err := svc3.Catalog(ctx, scope, "", db.Query{Sort: "popularity", Page: paging.Page{Limit: 10}})
+	svc3.Close()
+	if err != nil || recoveredPage.Items[0].Id != "com.tie.first" {
+		t.Fatalf("expected com.tie.first first after missing stats.yaml recovery, got %+v err=%v", recoveredPage, err)
+	}
+
+	// 404 on stats.yaml clears cached stats and falls back cleanly to alphabetical without error.
+	statsMode.Store(3)
+	now = now.Add(statsSyncTtl + time.Second)
+	if err := svc2.syncEntry(ctx, entry2, false, false); err != nil {
+		t.Fatal(err)
+	}
+	fallbackPage, err := svc2.Catalog(ctx, scope, "", db.Query{Sort: "popularity", Page: paging.Page{Limit: 10}})
+	if err != nil || fallbackPage.Items[0].Id != "product:"+prodMultiId {
+		t.Fatalf("expected alphabetical fallback ('Alpha Product' first) after 404, got %+v err=%v", fallbackPage, err)
 	}
 }
