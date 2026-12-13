@@ -6,7 +6,7 @@ main() {
 
   repo=hyperion-cs/appleseum
   releases_url=https://github.com/$repo/releases
-  release_type=${APPLESEUM_RELEASE_TYPE:-prod}
+  tag=${APPLESEUM_TAG:-}
   ish_launcher=${APPLESEUM_ISH_LAUNCHER:-1}
   ish_root=${APPLESEUM_ISH_ROOT:-}
   use_stdout_tty=false
@@ -250,39 +250,15 @@ main() {
     printf 'Add the shortcut and pin it to your Home Screen.\n'
   }
 
-  case "$release_type" in
-    prod|dev) ;;
-    *) fail 'APPLESEUM_RELEASE_TYPE must be prod or dev' ;;
-  esac
+  if [ -n "$tag" ]; then
+    case "$tag" in
+      *[!0-9A-Za-z._-]*|.*|*.|*..*) fail "Invalid APPLESEUM_TAG: $tag" ;;
+    esac
+  fi
   case "$ish_launcher" in
     0|1) ;;
     *) fail 'APPLESEUM_ISH_LAUNCHER must be 0 or 1' ;;
   esac
-
-  find_dev_tag() {
-    command -v jq >/dev/null 2>&1 || fail 'Installing a dev release requires jq'
-    page=1
-    while :; do
-      download "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" "$tmp_dir/page.json" ||
-        fail 'Could not list dev releases'
-      count=$(jq -e 'arrays | length' "$tmp_dir/page.json") || fail 'Invalid GitHub release list'
-      { cat "$tmp_dir/page.json" && printf '\n'; } >> "$tmp_dir/releases.json" ||
-        fail 'Could not save the GitHub release list'
-      [ "$count" -eq 100 ] || break
-      page=$((page + 1))
-    done
-
-    jq -rs --arg target "$target" '
-      def has_asset($name): any(.assets[]?; .name == $name and .state == "uploaded");
-      [ .[][]
-        | select(.draft == false and .prerelease == true and .published_at != null)
-        | select(.tag_name | test("^appleseum-dev-v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"))
-        | ((.tag_name | sub("^appleseum-dev-"; "appleseum-")) + "-\($target).tar.gz") as $archive
-        | select(has_asset("SHA256SUMS") and has_asset($archive))
-      ]
-      | max_by([.published_at, .id]) | .tag_name // empty
-    ' "$tmp_dir/releases.json"
-  }
 
   kernel=$(uname -s)
   case "$kernel" in
@@ -329,21 +305,18 @@ main() {
   trap 'rm -rf -- "$tmp_dir" ${staged:+"$staged"}' 0
   trap 'exit 1' HUP INT TERM
 
-  status 'Checking latest release...'
-  release=$releases_url/latest/download
-  release_archive=
-  if [ "$release_type" = dev ]; then
-    tag=$(find_dev_tag) || exit 1
-    [ -n "$tag" ] || fail "No dev release has an archive for $target"
+  if [ -n "$tag" ]; then
+    status "Checking $tag..."
     release=$releases_url/download/$tag
-    release_archive=appleseum-${tag#appleseum-dev-}-$target.tar.gz
+  else
+    status 'Checking latest release...'
+    release=$releases_url/latest/download
   fi
   download "$release/SHA256SUMS" "$tmp_dir/SHA256SUMS" || fail 'Could not download release checksums'
   archive=
   while read -r sum name; do
     case "$name" in
       appleseum-v*-"$target".tar.gz)
-        [ -z "$release_archive" ] || [ "$name" = "$release_archive" ] || continue
         archive=$name expected=$sum
         break
         ;;
@@ -354,7 +327,7 @@ main() {
     *[!0-9A-Za-z.-]*) fail "Unexpected archive name: $archive" ;;
   esac
 
-  if [ "$release_type" = prod ]; then tag=${archive%-"$target".tar.gz}; fi
+  if [ -z "$tag" ]; then tag=${archive%-"$target".tar.gz}; fi
   if [ "$updating" = true ]; then action=Updating; else action=Installing; fi
   clear_status
   printf '%s %s (%s)\n' "$action" "$tag" "$target"

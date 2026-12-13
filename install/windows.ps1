@@ -3,8 +3,10 @@
     # Windows PowerShell 5.1 downloads many times slower while it draws progress.
     $ProgressPreference = 'SilentlyContinue'
     $Repo = 'hyperion-cs/appleseum'
-    $ReleaseType = if ($env:APPLESEUM_RELEASE_TYPE) { $env:APPLESEUM_RELEASE_TYPE } else { 'prod' }
-    if (@('prod', 'dev') -cnotcontains $ReleaseType) { throw 'APPLESEUM_RELEASE_TYPE must be prod or dev' }
+    $Tag = if ($env:APPLESEUM_TAG) { $env:APPLESEUM_TAG } else { '' }
+    if ($Tag -and ($Tag -notmatch '\A[0-9A-Za-z](?:[0-9A-Za-z._-]*[0-9A-Za-z])?\z' -or $Tag.Contains('..'))) {
+        throw "Invalid APPLESEUM_TAG: $Tag"
+    }
     $AddPath = if ([string]::IsNullOrEmpty($env:APPLESEUM_ADD_PATH)) { '1' } else { $env:APPLESEUM_ADD_PATH }
     if (@('0', '1') -cnotcontains $AddPath) { throw 'APPLESEUM_ADD_PATH must be 0 or 1' }
     if ($env:OS -ne 'Windows_NT') { throw 'This installer requires Windows' }
@@ -24,37 +26,7 @@
     $Target = 'windows-amd64'
     $VersionPattern = 'v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?'
     $ReleasesUrl = "https://github.com/$Repo/releases"
-    $SumsUrl = "$ReleasesUrl/latest/download/SHA256SUMS"
-    $Selected = $null
-    if ($ReleaseType -ceq 'dev') {
-        $ApiUrl = "https://api.github.com/repos/$Repo/releases"
-        $Headers = @{ Accept = 'application/vnd.github+json' }
-        $PageSize = 100
-        for ($Page = 1; ; $Page++) {
-            $Releases = Invoke-RestMethod -UseBasicParsing -Headers $Headers -Uri "${ApiUrl}?per_page=$PageSize&page=$Page"
-            foreach ($Release in $Releases) {
-                if ($Release.draft -or -not $Release.prerelease -or -not $Release.published_at) { continue }
-                $Tag = [regex]::Match([string]$Release.tag_name, "\Aappleseum-dev-($VersionPattern)\z")
-                if (-not $Tag.Success) { continue }
-
-                $Published = [DateTimeOffset]$Release.published_at
-                $Id = [long]$Release.id
-                if ($Selected -and ($Published -lt $Selected.Published -or ($Published -eq $Selected.Published -and $Id -le $Selected.Id))) {
-                    continue
-                }
-
-                $Name = "appleseum-$($Tag.Groups[1].Value)-$Target.zip"
-                $UploadedNames = $Release.assets | Where-Object { $_.state -ceq 'uploaded' } | Select-Object -ExpandProperty name
-                if ($UploadedNames -cnotcontains 'SHA256SUMS' -or $UploadedNames -cnotcontains $Name) { continue }
-
-                $Selected = [pscustomobject]@{ Tag = $Tag.Value; Archive = $Name; Published = $Published; Id = $Id }
-            }
-            if ($Releases.Count -lt $PageSize) { break }
-        }
-
-        if (-not $Selected) { throw "No installable dev release found for $Target" }
-        $SumsUrl = "$ReleasesUrl/download/$($Selected.Tag)/SHA256SUMS"
-    }
+    $SumsUrl = if ($Tag) { "$ReleasesUrl/download/$Tag/SHA256SUMS" } else { "$ReleasesUrl/latest/download/SHA256SUMS" }
 
     $TmpDir = Join-Path ([IO.Path]::GetTempPath()) ('appleseum-install-' + [guid]::NewGuid().ToString('N'))
     $Staged = Join-Path $AppDir ('appleseum-install-' + [guid]::NewGuid().ToString('N') + '.tmp')
@@ -62,13 +34,13 @@
     try {
         $Sums = Join-Path $TmpDir 'SHA256SUMS'
         Invoke-WebRequest -UseBasicParsing -Uri $SumsUrl -OutFile $Sums
-        $ArchivePattern = if ($Selected) { [regex]::Escape($Selected.Archive) } else { "(?<Tag>appleseum-$VersionPattern)-$Target\.zip" }
+        $ArchivePattern = "(?<Tag>appleseum-$VersionPattern)-$Target\.zip"
         $EntryPattern = "(?m)^(?<Hash>[0-9a-f]{64})  (?<Archive>$ArchivePattern)\r?$"
         $Entry = [regex]::Match([IO.File]::ReadAllText($Sums), $EntryPattern)
-        if (-not $Entry.Success) { throw "The $ReleaseType release has no archive checksum for $Target" }
+        if (-not $Entry.Success) { throw "The release has no archive checksum for $Target" }
 
         $Archive = $Entry.Groups['Archive'].Value
-        $ReleaseTag = if ($Selected) { $Selected.Tag } else { $Entry.Groups['Tag'].Value }
+        $ReleaseTag = if ($Tag) { $Tag } else { $Entry.Groups['Tag'].Value }
         $Action = if ($Updating) { 'Updating' } else { 'Installing' }
         Write-Host "$Action $ReleaseTag ($Target)"
 

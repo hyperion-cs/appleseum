@@ -564,3 +564,65 @@ func TestUnixInstallerSkipsIshLauncherForReleasesUpTo120(t *testing.T) {
 		t.Fatalf("v1.2.1 missing profile.d launcher script: %v", err)
 	}
 }
+
+func TestUnixInstallerCustomTag(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix shell installer test")
+	}
+	payload := []byte("#!/bin/sh\necho dev-binary\n")
+	archive := buildTestTarGz(t, "appleseum", payload)
+	binDir, installDir, homeDir := setupFakeIshEnvVersion(t, "v1.2.1", archive, 0)
+
+	// Log requested URLs via wget wrapper in a PATH without jq.
+	urlLog := filepath.Join(t.TempDir(), "urls.log")
+	wgetPath := filepath.Join(binDir, "wget")
+	wgetBytes, err := os.ReadFile(wgetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loggedWget := strings.Replace(
+		string(wgetBytes),
+		"case \"$url\" in",
+		fmt.Sprintf("printf '%%s\\n' \"$url\" >>%q\ncase \"$url\" in", urlLog),
+		1,
+	)
+	if err := os.WriteFile(wgetPath, []byte(loggedWget), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err := runUnixInstallerWithEnv(t, binDir, binDir, installDir, homeDir, []string{
+		"APPLESEUM_TAG=appleseum-dev-v1.2.1",
+	})
+	if err != nil {
+		t.Fatalf("custom tag install failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "Installing appleseum-dev-v1.2.1 (ios-ish)") {
+		t.Fatalf("expected custom tag install banner, got stdout:\n%s", stdout)
+	}
+	installed, err := os.ReadFile(filepath.Join(installDir, "appleseum"))
+	if err != nil || !bytes.Equal(installed, payload) {
+		t.Fatalf("installed binary mismatch: err=%v len=%d", err, len(installed))
+	}
+	urlsBytes, err := os.ReadFile(urlLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	urls := string(urlsBytes)
+	for _, want := range []string{
+		"https://github.com/hyperion-cs/appleseum/releases/download/appleseum-dev-v1.2.1/SHA256SUMS",
+		"https://github.com/hyperion-cs/appleseum/releases/download/appleseum-dev-v1.2.1/appleseum-v1.2.1-ios-ish.tar.gz",
+	} {
+		if !strings.Contains(urls, want) {
+			t.Fatalf("missing requested URL %q in log:\n%s", want, urls)
+		}
+	}
+
+	for _, bad := range []string{"../evil", "foo/bar", "bad tag", ".dot", "a..b", "bad?x=1"} {
+		_, badStderr, badErr := runUnixInstallerWithEnv(t, binDir, binDir, installDir, homeDir, []string{
+			"APPLESEUM_TAG=" + bad,
+		})
+		if badErr == nil || !strings.Contains(badStderr, "Invalid APPLESEUM_TAG:") {
+			t.Fatalf("expected Invalid APPLESEUM_TAG failure for %q, got err=%v stderr:\n%s", bad, badErr, badStderr)
+		}
+	}
+}
