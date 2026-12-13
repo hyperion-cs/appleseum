@@ -58,7 +58,7 @@ export const ru = {
   error: 'Не удалось выполнить действие. Повторите попытку.',
   connectionLost: 'Связь с сервером потеряна. Проверьте, работает ли Appleseum.',
   ishConnectionLost:
-    'Связь с сервером потеряна. Appleseum работает в iSH: iOS/iPadOS могла приостановить или завершить его работу в фоне. Откройте iSH и проверьте, работает ли сервер.',
+    'Связь с сервером потеряна. Appleseum в iSH мог остановиться в фоне. Если добавляли иконку быстрого запуска (на экран «Домой» или в «Команды»), нажмите её снова; иначе запустите его вручную в iSH.',
   updateAvailableTitle: 'Доступно обновление',
   updateAvailableText: (latest: string, current: string) =>
     `Вышла новая версия Appleseum v${latest} (текущая: v${current}).`,
@@ -128,7 +128,7 @@ export const en: typeof ru = {
   error: 'The action could not be completed. Please try again.',
   connectionLost: 'Connection to the server lost. Check that Appleseum is running.',
   ishConnectionLost:
-    'Connection to the server lost. Appleseum runs in iSH: iOS/iPadOS may have suspended or terminated it in the background. Open iSH and check that the server is running.',
+    'Connection to the server lost. Appleseum in iSH may have stopped in the background. If you added the one-tap shortcut (on your Home Screen or in Shortcuts), tap it again; otherwise start it manually in iSH.',
   updateAvailableTitle: 'Update available',
   updateAvailableText: (latest: string, current: string) =>
     `Appleseum v${latest} is now available (current: v${current}).`,
