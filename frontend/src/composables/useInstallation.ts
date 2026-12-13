@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
+import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
 import type { InstallationProgress } from '../api/types.ts'
 import { installationLink, installationTrace } from '../platform/installation.ts'
@@ -12,7 +13,7 @@ const maxPollFailures = 3
 
 // The dialog observes either an explicit tap on Install or passively watches a
 // QR or copied link until the device requests the manifest.
-export function useInstallation(shareId: () => string) {
+export function useInstallation(shareId: () => string, onEnded?: () => void) {
   const alive = useAlive()
   const requested = ref(false)
   const activated = ref(false)
@@ -68,8 +69,13 @@ export function useInstallation(shareId: () => string) {
       if (next.stage === 'waiting' && progress.value && progress.value.stage !== 'waiting')
         expired.value = true
       else progress.value = next
-    } catch {
+    } catch (e) {
       if (!alive() || trace !== attempt) return
+      if (['not_found', 'sign_in_required'].includes(apiErrorCode(e, ''))) {
+        stop()
+        onEnded?.()
+        return
+      }
       failures.value++
     } finally {
       if (alive() && trace === attempt) {

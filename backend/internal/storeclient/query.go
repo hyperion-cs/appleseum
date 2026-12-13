@@ -52,6 +52,7 @@ type catalogEntry struct {
 	searchDoc   searchnorm.Doc
 	versions    []mergedVersion
 	latest      mergedVersion
+	publishedAt string
 	downloads   uint64
 }
 
@@ -507,6 +508,9 @@ func buildCatalogCache(idx *storeindex.Index, bundleStats map[string]uint64) *ca
 				seenBundles[bid] = true
 				ce.downloads += bundleStats[bid]
 			}
+			if mv.ver.PublishedAt > ce.publishedAt {
+				ce.publishedAt = mv.ver.PublishedAt
+			}
 		}
 		cache.entries = append(cache.entries, ce)
 		cache.byId[ce.id] = ce
@@ -837,6 +841,7 @@ func validateStoreSort(q db.Query, hasStats bool) (sortKey string, err error) {
 			sortKey = defSort
 		}
 	case "releasedAt":
+	case "publishedAt":
 	case "size":
 		numeric = true
 	default:
@@ -852,19 +857,39 @@ func validateStoreSort(q db.Query, hasStats bool) (sortKey string, err error) {
 	return sortKey, nil
 }
 
+func popularityKey(entry catalogEntry) string {
+	return fmt.Sprintf("%020d:%s", math.MaxUint64-entry.downloads, entry.nameKey)
+}
+
 func storeSortValue(r storeRow, sortKey string) (text string, num float64) {
 	switch sortKey {
 	case "size":
 		return "", float64(r.entry.latest.ver.File.Size)
 	case "releasedAt":
 		return r.entry.latest.ver.ReleasedAt, 0
+	case "publishedAt":
+		if r.entry.publishedAt == "" {
+			return "", 0
+		}
+		return r.entry.publishedAt + "|" + popularityKey(r.entry), 0
 	case "popularity":
-		return fmt.Sprintf("%020d:%s", math.MaxUint64-r.entry.downloads, r.entry.nameKey), 0
+		return popularityKey(r.entry), 0
 	case "relevance":
-		return fmt.Sprintf("%02d:%020d:%s", r.rank, math.MaxUint64-r.entry.downloads, r.entry.nameKey), 0
+		return fmt.Sprintf("%02d:%s", r.rank, popularityKey(r.entry)), 0
 	default:
 		return r.entry.nameKey, 0
 	}
+}
+
+func compareNullsLast(aText, bText string) (int, bool) {
+	aHas, bHas := aText != "", bText != ""
+	if aHas == bHas {
+		return 0, aHas
+	}
+	if aHas {
+		return -1, false
+	}
+	return 1, false
 }
 
 func compareCatalogRows(a, b storeRow, sortKey string, desc bool) int {
@@ -875,20 +900,23 @@ func compareCatalogRows(a, b storeRow, sortKey string, desc bool) int {
 
 func compareKeyValues(aText string, aNum float64, aId, bText string, bNum float64, bId, sortKey string, desc bool) int {
 	switch sortKey {
-	case "releasedAt":
-		aHas := aText != ""
-		bHas := bText != ""
-		if aHas != bHas {
-			if aHas {
-				return -1
-			}
-			return 1
+	case "releasedAt", "publishedAt":
+		diff, bothPresent := compareNullsLast(aText, bText)
+		if diff != 0 {
+			return diff
 		}
-		if c := cmp.Compare(aText, bText); c != 0 {
-			if desc {
-				return -c
+		if bothPresent {
+			aMain, aTie, _ := strings.Cut(aText, "|")
+			bMain, bTie, _ := strings.Cut(bText, "|")
+			if c := cmp.Compare(aMain, bMain); c != 0 {
+				if desc {
+					return -c
+				}
+				return c
 			}
-			return c
+			if c := cmp.Compare(aTie, bTie); c != 0 {
+				return c
+			}
 		}
 	case "size":
 		if c := cmp.Compare(aNum, bNum); c != 0 {
@@ -955,6 +983,7 @@ func buildCatalogItem(storeId string, r storeRow, sortKey string) wire.StoreCata
 		Build:        ce.latest.ver.Build,
 		MinimumOs:    ce.latest.ver.MinOs,
 		ReleasedAt:   ce.latest.ver.ReleasedAt,
+		PublishedAt:  ce.publishedAt,
 		Size:         int64(ce.latest.ver.File.Size),
 		VersionCount: len(ce.versions),
 		InLibrary:    r.inLibrary,

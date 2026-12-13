@@ -22,3 +22,18 @@ export function compareIsoTimestamps(
 export function compareVersionStrings(a: string | undefined, b: string | undefined): number {
   return (a || '').localeCompare(b || '', undefined, { numeric: true })
 }
+
+export function comparePinnedFirst<T>(
+  a: T,
+  b: T,
+  pinned: ReadonlySet<string>,
+  getId: (item: T) => string,
+  fallback: () => number,
+): number {
+  if (pinned.size > 0) {
+    const aPinned = pinned.has(getId(a)) ? 0 : 1
+    const bPinned = pinned.has(getId(b)) ? 0 : 1
+    if (aPinned !== bPinned) return aPinned - bPinned
+  }
+  return fallback()
+}

@@ -115,6 +115,9 @@ func (a *Server) manifestTitle(ctx context.Context, file db.HostedFile, lang str
 		}
 		return productName + " (displayed as: " + bundleName + ")"
 	}
+	if file.Source != wire.PackageSourceStore {
+		return cmp.Or(productName, strings.TrimSpace(file.DisplayName), bundleName)
+	}
 	return cmp.Or(productName, bundleName)
 }
 
@@ -154,6 +157,9 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	unlock := a.library.LockFilesRead()
 	apps, files, packages, err := sharing.Manifest(r.Context(), a.db, id)
 	unlock()
+	if err == nil {
+		defer a.beginShareDelivery(id)()
+	}
 	// Only a traced GET belongs to an installation attempt; HEAD probes do not.
 	finish, delivered := func(bool) {}, false
 	if err == nil && trace != "" && r.Method == http.MethodGet {
@@ -210,6 +216,7 @@ func (a *Server) sharedFile(w http.ResponseWriter, r *http.Request) {
 		deliveryFailure(w, r, err)
 		return
 	}
+	defer a.beginShareDelivery(share)()
 	content, modTime, size, err := openServedIpa(path, sinfs)
 	if err != nil {
 		rawlog.Log("delivery file open overlay=%t error=%s", len(sinfs) > 0, rawlog.Error(err))
@@ -247,6 +254,7 @@ func (a *Server) sharedIcon(w http.ResponseWriter, r *http.Request, share, file 
 		deliveryFailure(w, r, err)
 		return
 	}
+	defer a.beginShareDelivery(share)()
 	iconPath := a.resolveHostedIconPath(r.Context(), hosted)
 	if iconPath == "" {
 		http.NotFound(w, r)

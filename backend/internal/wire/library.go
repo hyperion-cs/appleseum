@@ -214,17 +214,23 @@ type PackageDetails struct {
 	BundleTags   []StoreTag               `json:"bundleTags,omitempty"`
 	Description  storeindex.LocalizedText `json:"description,omitempty"`
 	Name         string                   `json:"name"`
-	Bundle       string           `json:"bundle"`
-	Developer    string           `json:"developer"`
-	DeveloperUrl string           `json:"developerUrl"`
-	Version      string           `json:"version"`
-	MinimumOs    string           `json:"minimumOs"`
-	ReleasedAt   string           `json:"releasedAt"`
-	Size         int64            `json:"size"`
-	CreatedAt    string           `json:"createdAt"`
-	CanManage    bool             `json:"canManage"`
-	Versions     []LibraryVersion `json:"versions"`
-	CodeSign     CodeSignDetails  `json:"codeSign"`
-	FairPlay     FairPlayStatus   `json:"fairPlay"`
-	Sinfs        []SinfDetails    `json:"sinfs"`
+	CustomName   string                   `json:"customName"`
+	Bundle       string                   `json:"bundle"`
+	Developer    string                   `json:"developer"`
+	DeveloperUrl string                   `json:"developerUrl"`
+	Version      string                   `json:"version"`
+	MinimumOs    string                   `json:"minimumOs"`
+	ReleasedAt   string                   `json:"releasedAt"`
+	Size         int64                    `json:"size"`
+	CreatedAt    string                   `json:"createdAt"`
+	CanManage    bool                     `json:"canManage"`
+	CanRename    bool                     `json:"canRename"`
+	Versions     []LibraryVersion         `json:"versions"`
+	CodeSign     CodeSignDetails          `json:"codeSign"`
+	FairPlay     FairPlayStatus           `json:"fairPlay"`
+	Sinfs        []SinfDetails            `json:"sinfs"`
+}
+
+type RenamePackageRequest struct {
+	Name string `json:"name"`
 }

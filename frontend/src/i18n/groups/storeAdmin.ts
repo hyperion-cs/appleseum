@@ -307,6 +307,8 @@ export const ru = {
   storeCategoryBlockedDetachText:
     'Нельзя отвязать категорию: она является единственной у перечисленных ниже продуктов. Сначала назначьте им другую категорию.',
   storeCategoryBlockedEmpty: 'Блокирующих продуктов не найдено.',
+  storeBundleMissingCategory: 'Без категории',
+  storeBundleMissingCountry: 'Без страны',
 }
 
 export const en: typeof ru = {
@@ -613,4 +615,6 @@ export const en: typeof ru = {
   storeCategoryBlockedDetachText:
     'Cannot detach this category because it is the only category on the products listed below. Assign another category to them first.',
   storeCategoryBlockedEmpty: 'No blocking products found.',
+  storeBundleMissingCategory: 'No category',
+  storeBundleMissingCountry: 'No country',
 }

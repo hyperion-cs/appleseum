@@ -33,7 +33,7 @@ func (d *Db) libraryGroupedCte(scope Scope, mine bool, search string) (string, [
 	transferWhere, transferArgs = d.librarySearchFilter(transferWhere, transferArgs, search)
 
 	groupKey, groupArgs := d.groupKeyExpr("")
-	displayName, nameArgs := d.storeDisplayNameExpr("")
+	displayName, nameArgs := d.packageDisplayNameExpr("")
 	prodId, prodArgs := d.storeProductIdExpr("")
 	cte := `WITH visible_ready AS (
   SELECT id,account_id,app_id,(` + displayName + `) AS name,name AS bundle_name,shown_version,minimum_os,released_at,size,created_at,version_id,source,source_store,bundle,blob_sha256,
@@ -318,7 +318,7 @@ func (d *Db) LibraryVersionGroups(ctx context.Context, scope Scope, mine bool, i
 		}
 	}
 
-	displayNameSql, nameArgs := d.storeDisplayNameExpr("")
+	displayNameSql, nameArgs := d.packageDisplayNameExpr("")
 	prodIdSql, prodArgs := d.storeProductIdExpr("")
 	grouped := make(map[string]*wire.LibraryVersionGroup, len(groupKeys))
 	loadRows := func(onlyMine bool, keys []string) error {
@@ -404,19 +404,28 @@ func (d *Db) LibraryVersionGroups(ctx context.Context, scope Scope, mine bool, i
 }
 
 type ExportRecord struct {
-	Id, Name, Version, Icon string
-	Source                  wire.PackageSource
-	SourceStore             string
-	Bundle                  string
-	BlobSha256              string
-	AppId                   int64
+	Id, Name, ProductName, CustomName, Version, Icon string
+	Source                                           wire.PackageSource
+	SourceStore                                      string
+	Bundle                                           string
+	BlobSha256                                       string
+	AppId                                            int64
 }
 
 func (d *Db) ExportRecords(ctx context.Context, ids []string) ([]ExportRecord, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	sub, subArgs := storeBundleSubquery("ready_packages", "sb", "CASE WHEN sb.product_id!='' AND sb.display_name!='' THEN sb.display_name ELSE '' END", d.fallbackStore())
+	query := "SELECT id,app_id,name,shown_version,source,source_store,bundle,blob_sha256," +
+		"COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=ready_packages.account_id AND a.app_id=ready_packages.app_id),'')," +
+		"CASE WHEN source='store' AND bundle!='' THEN COALESCE(" + sub + ",'') ELSE '' END," +
+		bundleCustomNameExpr("ready_packages") + " " +
+		"FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
 	return collect(ctx, d.conn, func(row scanner) (ExportRecord, error) {
 		var r ExportRecord
-		return r, row.Scan(&r.Id, &r.AppId, &r.Name, &r.Version, &r.Source, &r.SourceStore, &r.Bundle, &r.BlobSha256, &r.Icon)
-	}, "SELECT id,app_id,name,shown_version,source,source_store,bundle,blob_sha256,COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=ready_packages.account_id AND a.app_id=ready_packages.app_id),'') FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", jsonArray[string](ids))
+		return r, row.Scan(&r.Id, &r.AppId, &r.Name, &r.Version, &r.Source, &r.SourceStore, &r.Bundle, &r.BlobSha256, &r.Icon, &r.ProductName, &r.CustomName)
+	}, query, slices.Concat(subArgs, []any{jsonArray[string](ids)})...)
 }
 
 type PackageBlobRef struct {
@@ -567,6 +576,7 @@ type PackageDetailRow struct {
 	Source      wire.PackageSource
 	SourceStore string
 	Name        string
+	CustomName  string
 	Bundle      string
 	Version     string
 	MinimumOs   string
@@ -576,6 +586,7 @@ type PackageDetailRow struct {
 	CreatedAt   string
 	Status      wire.DownloadStatus
 	CanManage   bool
+	CanRename   bool
 }
 
 func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (PackageDetailRow, error) {
@@ -591,16 +602,18 @@ func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (P
   l.version,l.minimum_os,
   COALESCE(r.released_at,''),
   l.blob_sha256,
-  COALESCE(l.size,0),l.created_at,l.status
+  COALESCE(l.size,0),l.created_at,l.status,
+  ` + bundleCustomNameFor("l.source", "r.bundle") + `
  FROM (SELECT id,account_id,app_id,source,name,version,minimum_os,size,created_at,status,blob_sha256 FROM library `+where+`) l
  LEFT JOIN ready_packages r ON r.id=l.id`, args...).Scan(
 		&row.Id, &row.Owner, &row.AppId, &row.Source, &row.SourceStore, &row.Name, &row.Bundle,
-		&row.Version, &row.MinimumOs, &row.ReleasedAt, &row.BlobSha256, &row.Size, &row.CreatedAt, &row.Status,
+		&row.Version, &row.MinimumOs, &row.ReleasedAt, &row.BlobSha256, &row.Size, &row.CreatedAt, &row.Status, &row.CustomName,
 	)
 	if err != nil {
 		return PackageDetailRow{}, found(err)
 	}
 	row.CanManage = scope.Owns(row.Owner)
+	row.CanRename = scope.ManagesAll() && row.Source != wire.PackageSourceStore && row.Bundle != ""
 	return row, nil
 }
 

@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { matchesSearch, type SearchQuery } from '../api/searchNorm.ts'
-import { bundleHasOwnFields, sameStringSet, sortTagsByWeight } from '../api/storeDomain.ts'
+import {
+  bundleHasOwnFields,
+  bundleMissingFields,
+  sameStringSet,
+  sortTagsByWeight,
+} from '../api/storeDomain.ts'
 import { compareIsoTimestamps, compareVersionStrings } from '../api/storeSort.ts'
 import type { Bundle, Tag } from '../api/types.ts'
 import { formatCountry, formatVersionBuild, purchaseDate } from '../i18n/format.ts'
@@ -26,6 +31,8 @@ interface BundleRow {
   tagsAriaLabel: string
   latestVersion: string
   latestReleasedAt: string
+  missingCategory: boolean
+  missingCountry: boolean
   status: StoreEntityStatus
   statusLabel: string
   mobileSummary: string
@@ -69,6 +76,7 @@ const rows = computed<BundleRow[]>(() =>
       ? formatVersionBuild(latest.version, latest.build)
       : t.value.noValue
     const latestReleasedAt = latest?.releasedAt ?? ''
+    const missing = bundleMissingFields(bundle)
     const status = store.entityStatus('bundle', bundle.id)
     const statusLabel = storeEntityStatusLabel(status)
     const versionPart =
@@ -95,6 +103,8 @@ const rows = computed<BundleRow[]>(() =>
       }`,
       latestVersion,
       latestReleasedAt,
+      missingCategory: missing.category,
+      missingCountry: missing.country,
       status,
       statusLabel,
       mobileSummary,
@@ -105,6 +115,8 @@ const rows = computed<BundleRow[]>(() =>
         bundle.appStoreId ? String(bundle.appStoreId) : '',
         prodName,
         statusLabel,
+        missing.category ? t.value.storeBundleMissingCategory : '',
+        missing.country ? t.value.storeBundleMissingCountry : '',
         bundle.country ?? '',
         bundle.country ? formatCountry(bundle.country) : '',
         latestReleasedAt ? purchaseDate(latestReleasedAt) : '',
@@ -240,9 +252,14 @@ async function applyTags(nextTagIds: string[]) {
           <div class="apps-title-stack">
             <strong>{{ row.bundle.name }}</strong>
             <span class="app-meta mono">{{ row.bundle.id }}</span>
-            <span v-if="!row.bundle.productId && row.bundle.country" class="app-meta">
-              {{ formatCountry(row.bundle.country) }}
-            </span>
+            <div v-if="row.missingCategory || row.missingCountry" class="apps-missing-badges">
+              <span v-if="row.missingCategory" class="badge warning">
+                {{ t.storeBundleMissingCategory }}
+              </span>
+              <span v-if="row.missingCountry" class="badge warning">
+                {{ t.storeBundleMissingCountry }}
+              </span>
+            </div>
             <span class="mobile-only app-meta">{{ row.mobileSummary }}</span>
             <div class="mobile-only apps-mobile-badges">
               <button
@@ -393,6 +410,13 @@ async function applyTags(nextTagIds: string[]) {
   flex-direction: column;
   min-width: 0;
   gap: 2px;
+}
+.apps-missing-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  margin-top: 2px;
 }
 .versions-cell {
   display: flex;

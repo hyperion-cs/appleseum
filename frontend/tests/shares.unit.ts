@@ -47,6 +47,7 @@ test('unmount discards queued hosting table writes', async (t) => {
   await setImmediate()
   assert.equal(requests[0]?.path, '/api/table-settings/shares')
   shares.changeSort('createdAt')
+  assert.equal(shares.direction.value, 'desc')
   app.unmount()
   mounted = false
   requests[0]!.finish({ revision: 1 })

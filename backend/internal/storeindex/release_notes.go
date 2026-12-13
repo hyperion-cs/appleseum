@@ -61,7 +61,7 @@ func FormatReleaseNotes(idx Index, latest *Index, diff ReleaseDiff) string {
 		fmt.Fprintf(&b, "\n### Bundles updated — %s\n", pluralCount(len(bundles), "bundle", "bundles"))
 		for _, bundleId := range bundles {
 			if label := labelsByBundle[bundleId]; label != "" {
-				fmt.Fprintf(&b, "- [%s]: `%s`\n", label, bundleId)
+				fmt.Fprintf(&b, "- \\[%s]: `%s`\n", label, bundleId)
 			} else {
 				fmt.Fprintf(&b, "- `%s`\n", bundleId)
 			}
@@ -162,7 +162,7 @@ func formatReleaseSectionLines(refs []VersionRef, labelsByBundle map[string]stri
 		}
 		joined := strings.Join(parts, "; ")
 		if label := labelsByBundle[bundleId]; label != "" {
-			lines = append(lines, fmt.Sprintf("[%s]: `%s` %s", label, bundleId, joined))
+			lines = append(lines, fmt.Sprintf("\\[%s]: `%s` %s", label, bundleId, joined))
 		} else {
 			lines = append(lines, fmt.Sprintf("`%s` %s", bundleId, joined))
 		}

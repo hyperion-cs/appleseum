@@ -26,7 +26,7 @@ const (
 )
 
 func (a *Server) catalog(r *http.Request, v visit) (wire.CatalogPage, error) {
-	query, err := listQuery(r.URL.Query(), wire.CatalogTable)
+	query, err := a.listQuery(r.URL.Query(), wire.CatalogTable)
 	if err != nil {
 		return wire.CatalogPage{}, err
 	}
@@ -46,7 +46,7 @@ func (a *Server) clearCatalog(r *http.Request, v visit) (none, error) {
 }
 
 func (a *Server) libraryPage(r *http.Request, v visit) (wire.LibraryPage, error) {
-	query, err := listQuery(r.URL.Query(), wire.LibraryTable)
+	query, err := a.listQuery(r.URL.Query(), wire.LibraryTable)
 	if err != nil {
 		return wire.LibraryPage{}, err
 	}
@@ -135,7 +135,11 @@ func (a *Server) enrichPackageDetails(ctx context.Context, details *wire.Package
 	}
 }
 
-func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, error) {
+func (a *Server) withPackageDetails(
+	r *http.Request,
+	v visit,
+	fn func(context.Context, db.Scope, bool, string, library.DetailsAuth) (wire.PackageDetails, error),
+) (wire.PackageDetails, error) {
 	id := r.PathValue("id")
 	if !wire.Uuid(id) {
 		return wire.PackageDetails{}, fault.NotFound
@@ -146,7 +150,7 @@ func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, 
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
-	details, err := a.library.Details(r.Context(), v.actor.Scope(), mine, id, auth)
+	details, err := fn(r.Context(), v.actor.Scope(), mine, id, auth)
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
@@ -154,25 +158,18 @@ func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, 
 	return details, nil
 }
 
+func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, error) {
+	return a.withPackageDetails(r, v, a.library.Details)
+}
+
 func (a *Server) unbindPackage(r *http.Request, v visit) (wire.PackageDetails, error) {
-	id := r.PathValue("id")
-	if !wire.Uuid(id) {
-		return wire.PackageDetails{}, fault.NotFound
-	}
-	if a.store != nil {
-		a.store.EnsureProjections(r.Context())
-	}
-	mine := r.URL.Query().Get("mine") == "true"
-	auth, err := v.space.DrmDetailsAuth(r.Context())
-	if err != nil {
-		return wire.PackageDetails{}, err
-	}
-	details, err := a.library.Unbind(r.Context(), v.actor.Scope(), mine, id, auth)
-	if err != nil {
-		return wire.PackageDetails{}, err
-	}
-	a.enrichPackageDetails(r.Context(), &details)
-	return details, nil
+	return a.withPackageDetails(r, v, a.library.Unbind)
+}
+
+func (a *Server) renamePackage(r *http.Request, v visit, input wire.RenamePackageRequest) (wire.PackageDetails, error) {
+	return a.withPackageDetails(r, v, func(ctx context.Context, scope db.Scope, mine bool, id string, auth library.DetailsAuth) (wire.PackageDetails, error) {
+		return a.library.Rename(ctx, scope, mine, id, input.Name, auth)
+	})
 }
 
 func (a *Server) libraryVersions(r *http.Request, v visit, input wire.LibraryVersionsRequest) (wire.LibraryVersionsResult, error) {
@@ -325,6 +322,7 @@ func (a *Server) prepareExport(r *http.Request, v visit, input wire.ExportReques
 
 // downloadExport sends one IPA (directly or via zero-copy overlay), or several as an uncompressed archive.
 func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit) error {
+	a.ensureStoreProjections(r.Context())
 	files, release, err := a.library.Open(r.Context(), &v.space.Exports, v.actor.Scope(), r.PathValue("id"))
 	if err != nil {
 		return err

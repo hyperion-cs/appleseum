@@ -12,6 +12,7 @@ const props = defineProps<{
   row: StoreCatalogItem
   marked: boolean
   busy: boolean
+  showPublished?: boolean
 }>()
 defineEmits<{ toggle: []; activate: [] }>()
 
@@ -20,6 +21,9 @@ const moreVersions = computed(() =>
   props.row.versionCount > 1 ? t.value.andMore(props.row.versionCount - 1) : '',
 )
 const releaseDate = computed(() => (props.row.releasedAt ? purchaseDate(props.row.releasedAt) : ''))
+const publishedDate = computed(() =>
+  props.row.publishedAt ? purchaseDate(props.row.publishedAt) : '',
+)
 </script>
 
 <template>
@@ -61,6 +65,9 @@ const releaseDate = computed(() => (props.row.releasedAt ? purchaseDate(props.ro
         </div>
         <span class="store-mobile-size">{{ row.size > 0 ? bytes(row.size) : t.noValue }}</span>
       </div>
+      <div v-if="showPublished" class="store-mobile-published">
+        {{ t.storePublished }}: {{ publishedDate || t.noValue }}
+      </div>
     </AppCell>
     <td class="detail-cell version-cell">
       <div class="version-stack">
@@ -73,6 +80,9 @@ const releaseDate = computed(() => (props.row.releasedAt ? purchaseDate(props.ro
     </td>
     <td class="detail-cell size-cell">
       {{ row.size > 0 ? bytes(row.size) : t.noValue }}
+    </td>
+    <td v-if="showPublished" class="detail-cell published-cell">
+      {{ publishedDate || t.noValue }}
     </td>
   </TableRow>
 </template>
@@ -110,6 +120,13 @@ const releaseDate = computed(() => (props.row.releasedAt ? purchaseDate(props.ro
 .store-mobile-details {
   display: none;
 }
+.store-mobile-published {
+  display: none;
+}
+.published-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .store-mobile-size {
   font-size: var(--xs);
   color: var(--muted);
@@ -124,6 +141,13 @@ const releaseDate = computed(() => (props.row.releasedAt ? purchaseDate(props.ro
     justify-content: space-between;
     gap: var(--s2);
     margin-top: var(--s1);
+  }
+  .store-mobile-published {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--xs);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
   .version-stack {
     gap: 1px;

@@ -1653,3 +1653,155 @@ func TestStorePopularitySortStatsCacheAndResilience(t *testing.T) {
 		t.Fatalf("expected alphabetical fallback ('Alpha Product' first) after 404, got %+v err=%v", fallbackPage, err)
 	}
 }
+
+func TestStorePublishedAtAggregationSortingAndCursorPaging(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := db.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	lib := library.New(s, nil, func(string, error) {}, false)
+
+	prodId := "22222222-2222-4222-8222-222222222222"
+	idx := storeindex.Index{
+		Version:   storeindex.FormatVersion,
+		Store:     storeindex.StoreMeta{Id: storeindex.DefStoreId, Name: storeindex.DefStoreName, FilesUrl: "https://example.invalid/files"},
+		ReleaseId: "2026-12-12-003",
+		Products: []storeindex.Product{{
+			Id:   prodId,
+			Name: "Merged Product",
+		}},
+		Bundles: []storeindex.Bundle{
+			{
+				Id:        "com.prod.older",
+				ProductId: prodId,
+				Name:      "Prod Older",
+				Versions: []storeindex.Version{
+					{Version: "2.0", Build: "2", MinOs: "15.0", PublishedAt: "2026-12-12T10:00:00Z", CdHash: strings.Repeat("1", 40), File: storeindex.AssetFile{Path: "2026-12-12-001/p1.ipa", Size: 100, Sha256: strings.Repeat("a", 64)}},
+				},
+			},
+			{
+				Id:        "com.prod.newer",
+				ProductId: prodId,
+				Name:      "Prod Newer",
+				Versions: []storeindex.Version{
+					// Different bundle in the same product has a newer PublishedAt on the same day.
+					{Version: "1.0", Build: "1", MinOs: "15.0", PublishedAt: "2026-12-12T20:00:00Z", CdHash: strings.Repeat("2", 40), File: storeindex.AssetFile{Path: "2026-12-12-003/p2.ipa", Size: 100, Sha256: strings.Repeat("b", 64)}},
+				},
+			},
+			{
+				Id:   "com.tie.alpha",
+				Name: "Alpha Tie",
+				Versions: []storeindex.Version{
+					{Version: "1.0", Build: "1", MinOs: "15.0", PublishedAt: "2026-12-12T15:00:00Z", CdHash: strings.Repeat("3", 40), File: storeindex.AssetFile{Path: "2026-12-12-002/ta.ipa", Size: 100, Sha256: strings.Repeat("c", 64)}},
+				},
+			},
+			{
+				Id:   "com.tie.beta",
+				Name: "Beta Tie",
+				Versions: []storeindex.Version{
+					{Version: "1.0", Build: "1", MinOs: "15.0", PublishedAt: "2026-12-12T15:00:00Z", CdHash: strings.Repeat("4", 40), File: storeindex.AssetFile{Path: "2026-12-12-002/tb.ipa", Size: 100, Sha256: strings.Repeat("d", 64)}},
+				},
+			},
+			{
+				Id:   "com.no.published",
+				Name: "Legacy Unstamped",
+				Versions: []storeindex.Version{
+					{Version: "1.0", Build: "1", MinOs: "15.0", CdHash: strings.Repeat("5", 40), File: storeindex.AssetFile{Path: "2026-12-10-001/old.ipa", Size: 100, Sha256: strings.Repeat("e", 64)}},
+				},
+			},
+		},
+	}
+	indexZip, _, err := storeindex.BuildIndexZip(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest/download/index.v2.zip":
+			_, _ = w.Write(indexZip)
+		case "/stats.yaml":
+			// Give Beta Tie higher downloads so tie-breaking puts Beta Tie before Alpha Tie.
+			_, _ = w.Write([]byte("version: 1\ngeneratedAt: \"2026-12-12T20:05:00Z\"\nbundles:\n  com.tie.beta:\n    total: 500\n  com.tie.alpha:\n    total: 50\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	now := time.Unix(1_797_090_000, 0).UTC()
+	svc, err := New(ctx, Config{
+		DataDir: dir,
+		Stores: []StoreConfig{{
+			Id:       storeindex.DefStoreId,
+			Name:     storeindex.DefStoreName,
+			IndexUrl: srv.URL + "/releases/latest/download/index.v2.zip",
+			StatsUrl: srv.URL + "/stats.yaml",
+		}},
+		HttpClient:   srv.Client(),
+		Now:          func() time.Time { return now },
+		SyncInterval: -1,
+	}, s, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	if info, err := svc.Refresh(ctx, storeindex.DefStoreId); err != nil || info.Error != "" {
+		t.Fatalf("Refresh failed: info=%+v err=%v", info, err)
+	}
+	scope := db.Scope{}
+
+	descPage, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "publishedAt", Desc: true, Page: paging.Page{Limit: 10}})
+	if err != nil || len(descPage.Items) != 4 {
+		t.Fatalf("publishedAt desc failed: %+v err=%v", descPage, err)
+	}
+	if descPage.Items[0].Id != "product:"+prodId || descPage.Items[0].PublishedAt != "2026-12-12T20:00:00Z" {
+		t.Fatalf("expected merged product max PublishedAt first in desc, got %+v", descPage.Items[0])
+	}
+	wantDesc := []string{"product:" + prodId, "com.tie.beta", "com.tie.alpha", "com.no.published"}
+	for i, wantId := range wantDesc {
+		if descPage.Items[i].Id != wantId {
+			t.Fatalf("desc pos %d: got %s, want %s", i, descPage.Items[i].Id, wantId)
+		}
+	}
+
+	// Ascending still keeps empty PublishedAt at the bottom and breaks ties by downloads desc.
+	ascPage, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "publishedAt", Desc: false, Page: paging.Page{Limit: 10}})
+	if err != nil || len(ascPage.Items) != 4 {
+		t.Fatalf("publishedAt asc failed: %+v err=%v", ascPage, err)
+	}
+	wantAsc := []string{"com.tie.beta", "com.tie.alpha", "product:" + prodId, "com.no.published"}
+	for i, wantId := range wantAsc {
+		if ascPage.Items[i].Id != wantId {
+			t.Fatalf("asc pos %d: got %s, want %s", i, ascPage.Items[i].Id, wantId)
+		}
+	}
+
+	// Cursor paging forward & backward keeps exact publishedAt ordering.
+	p1, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "publishedAt", Desc: true, Page: paging.Page{Limit: 2}})
+	if err != nil || len(p1.Items) != 2 || !p1.Next || p1.Items[0].Id != "product:"+prodId || p1.Items[1].Id != "com.tie.beta" {
+		t.Fatalf("publishedAt desc page 1 failed: %+v err=%v", p1, err)
+	}
+	c1, err := paging.ParseCursor(p1.Items[1].Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "publishedAt", Desc: true, Page: paging.Page{Limit: 2, After: &c1}})
+	if err != nil || len(p2.Items) != 2 || p2.Items[0].Id != "com.tie.alpha" || p2.Items[1].Id != "com.no.published" {
+		t.Fatalf("publishedAt desc page 2 failed: %+v err=%v", p2, err)
+	}
+	cBack, err := paging.ParseCursor(p2.Items[0].Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pBack, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "publishedAt", Desc: true, Page: paging.Page{Limit: 2, After: &cBack, Back: true}})
+	if err != nil || len(pBack.Items) != 2 || pBack.Items[0].Id != "product:"+prodId || pBack.Items[1].Id != "com.tie.beta" {
+		t.Fatalf("publishedAt desc back page failed: %+v err=%v", pBack, err)
+	}
+}

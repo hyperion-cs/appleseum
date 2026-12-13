@@ -65,6 +65,8 @@ type Config struct {
 	StoreSources         []storeclient.StoreConfig
 	StoreHttpClient      *http.Client
 	StoreSyncInterval    time.Duration
+	ShareIdleTimeout     time.Duration
+	ShareSweepInterval   time.Duration
 	UpdateDisabled       bool
 	UpdateReleaseUrl     string
 	UpdateCurrentVersion string
@@ -109,6 +111,7 @@ type App struct {
 	store      *storeclient.Service
 	api        *api.Server
 	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 
 	closeOnce sync.Once
 	closeErr  error
@@ -234,6 +237,9 @@ func New(cfg Config) (app *App, err error) {
 		stats := a.db.Stats()
 		rawlog.Log("sqlite open=%d in_use=%d idle=%d wait_count=%d wait_duration=%s max_open=%d", stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration, stats.MaxOpenConnections)
 	})
+	if cfg.Public {
+		a.wg.Go(func() { a.api.RunShareSweeper(ctx, cfg.ShareIdleTimeout, cfg.ShareSweepInterval) })
+	}
 	return a, nil
 }
 
@@ -306,6 +312,7 @@ func (a *App) release() error {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	a.wg.Wait()
 	if a.db != nil {
 		errs = append(errs, a.db.ClearShares(context.Background()), a.db.Close())
 	}

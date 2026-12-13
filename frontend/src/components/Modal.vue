@@ -88,6 +88,7 @@ import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import Icon from './Icon.vue'
 import { t } from '../i18n/index.ts'
+import { computeKeyboardInset, isTextInput } from '../platform/keyboard.ts'
 
 const props = withDefaults(
   defineProps<{ title: string; sheet?: boolean; wide?: boolean; dismissible?: boolean }>(),
@@ -107,9 +108,21 @@ function close() {
 }
 
 function fitViewport() {
+  if (typeof window === 'undefined') return
+  const viewport = window.visualViewport
+  const layoutHeight = window.innerHeight ?? 0
+  const height = viewport?.height ?? layoutHeight
+  const active = typeof document !== 'undefined' ? document.activeElement : null
+  const keyboardOpen =
+    Boolean(viewport) &&
+    computeKeyboardInset(layoutHeight, height, isTextInput(active), viewport?.scale ?? 1) > 0
+  if (!props.sheet && !keyboardOpen) {
+    frame.value = undefined
+    return
+  }
   frame.value = {
-    top: window.visualViewport?.offsetTop ?? 0,
-    height: window.visualViewport?.height ?? innerHeight,
+    top: viewport?.offsetTop ?? 0,
+    height,
   }
 }
 
@@ -143,12 +156,8 @@ function pop() {
 }
 
 useEventListener(document, 'keydown', key)
-useEventListener(
-  () => (props.sheet ? window.visualViewport : undefined),
-  ['resize', 'scroll'],
-  fitViewport,
-)
-useEventListener(() => (props.sheet ? window : undefined), 'resize', fitViewport)
+useEventListener(window.visualViewport, ['resize', 'scroll'], fitViewport)
+useEventListener(window, 'resize', fitViewport)
 
 onMounted(() => {
   ensurePopstateListener()
@@ -178,7 +187,7 @@ onMounted(() => {
     history.pushState(nextState, '')
   }
   root.value?.focus()
-  if (props.sheet) fitViewport()
+  fitViewport()
 })
 onBeforeUnmount(() => {
   const wasTop = isTop()

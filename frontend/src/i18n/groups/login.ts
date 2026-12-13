@@ -6,8 +6,8 @@ export const ru = {
   intro:
     'Даже те, которых нет в App Store и в ваших "покупках" — устанавливайте на iPhone/iPad без кабеля.',
   signingIn: 'Выполняется вход',
-  signInTitle: 'Вход',
-  signInText: 'Введите данные для входа в аккаунт Apple.',
+  signInTitle: 'Вход в аккаунт Apple',
+  signInText: 'Используется только для связи с Apple.',
   loginIdentifier: 'Почта или телефон',
   password: 'Пароль',
   showPassword: 'Показать пароль',
@@ -36,8 +36,8 @@ export const en: typeof ru = {
   intro:
     'Even apps missing from the App Store and your "purchases" — install them on iPhone/iPad without a cable.',
   signingIn: 'Signing in',
-  signInTitle: 'Sign in',
-  signInText: 'Enter your Apple account sign-in details.',
+  signInTitle: 'Sign in to Apple Account',
+  signInText: 'Used only to connect with Apple.',
   loginIdentifier: 'Email or phone number',
   password: 'Password',
   showPassword: 'Show password',

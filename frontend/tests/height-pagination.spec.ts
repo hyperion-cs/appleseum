@@ -283,21 +283,43 @@ test('version picker stays fixed at three and does not offer height fitting', as
   ).toHaveCount(0)
 })
 
-test('the page-size plus button stops at 128', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('appleseum.pageSize.catalog', '127'))
+test('the page-size plus button stops at 1024 and manual input clamps 1..1024', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('appleseum.pageSize.catalog', '1023'))
   await page.setViewportSize({ width: 1_280, height: 700 })
   await lists(page)
   await page.goto('/available')
   const size = page.getByRole('button', { name: 'Строк', exact: true })
-  await expect(size).toHaveText('127')
+  await expect(size).toHaveText('1023')
   await size.click()
+  const input = page.locator('.page-size-input')
+  await expect(input).toHaveValue('1023')
   const more = page.getByRole('button', { name: 'Больше строк', exact: true })
   await more.click()
-  await expect(size).toHaveText('128')
+  await expect(size).toHaveText('1024')
+  await expect(input).toHaveValue('1024')
   await expect(more).toBeDisabled()
+  await page.locator('[role="option"]').first().focus()
   await page.locator('.page-size-options').press('ArrowRight')
-  await expect(size).toHaveText('128')
-  expect(await page.evaluate(() => localStorage.getItem('appleseum.pageSize.catalog'))).toBe('128')
+  await expect(size).toHaveText('1024')
+  expect(await page.evaluate(() => localStorage.getItem('appleseum.pageSize.catalog'))).toBe('1024')
+
+  await input.fill('250')
+  await input.press('Enter')
+  await expect(size).toHaveText('250')
+  await expect(page.locator('.page-size-options')).toHaveCount(0)
+
+  await size.click()
+  await input.fill('9999')
+  await input.press('Enter')
+  await expect(size).toHaveText('1024')
+  await expect(page.locator('.page-size-options')).toHaveCount(0)
+
+  await size.click()
+  await input.fill('42')
+  await input.press('Escape')
+  await expect(size).toHaveText('1024')
 })
 
 for (const width of [390, 1_280]) {

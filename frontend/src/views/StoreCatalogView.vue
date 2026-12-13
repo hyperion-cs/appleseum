@@ -24,6 +24,7 @@ import MessageDialog from '../components/MessageDialog.vue'
 import Modal, { waitModalClose } from '../components/Modal.vue'
 import StoreCatalogRow from '../components/StoreCatalogRow.vue'
 import StoreFilterChips from '../components/StoreFilterChips.vue'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
 import type { TableColumn } from '../components/table.ts'
 import AppTable from './AppTable.vue'
 import StoreFiltersDialog from './StoreFiltersDialog.vue'
@@ -65,6 +66,9 @@ const columns = computed<TableColumn[]>(() => [
   { key: 'name', label: t.value.name, sortable: list.canSort('name') },
   { key: 'releasedAt', label: t.value.version, sortable: list.canSort('releasedAt') },
   { key: 'size', label: t.value.size, sortable: list.canSort('size') },
+  ...(list.showPublished
+    ? [{ key: 'publishedAt', label: t.value.storePublished, sortable: list.canSort('publishedAt') }]
+    : []),
 ])
 
 const dialogTitle = computed(() => {
@@ -194,7 +198,7 @@ const bannerError = computed(() => {
   <div>
     <AppTable
       v-model:query="list.query"
-      class="store-catalog-table"
+      :class="['store-catalog-table', { 'has-published': list.showPublished }]"
       :list="list"
       :columns="columns"
       :label="t.sourceAppleseumStore"
@@ -292,6 +296,7 @@ const bannerError = computed(() => {
         :row="row"
         :marked="list.marked.has(row.id)"
         :busy="busy"
+        :show-published="list.showPublished"
         @toggle="toggle(row)"
         @activate="downloadRow(row)"
       />
@@ -348,6 +353,7 @@ const bannerError = computed(() => {
         <MenuButton icon="library" :disabled="busy" @click="openDialog('source')">
           {{ t.storeSourceMenu }}
         </MenuButton>
+        <ToggleSwitch v-model="list.showPublished" :label="t.storeShowPublished" />
       </ListMenu>
     </Modal>
     <StoreAppDetailsDialog
@@ -385,6 +391,15 @@ const bannerError = computed(() => {
   width: 24%;
 }
 .store-catalog-table th:nth-child(4) {
+  width: 14%;
+}
+.store-catalog-table.has-published th:nth-child(3) {
+  width: 22%;
+}
+.store-catalog-table.has-published th:nth-child(4) {
+  width: 12%;
+}
+.store-catalog-table.has-published th:nth-child(5) {
   width: 14%;
 }
 </style>

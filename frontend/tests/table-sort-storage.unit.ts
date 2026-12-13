@@ -100,6 +100,7 @@ test('useClientTable with persistSort keeps independent sort choices across tab 
   assert.equal(bundles.sort.value, 'name')
   assert.equal(bundles.direction.value, 'asc')
   bundles.changeSort('versions')
+  assert.equal(bundles.direction.value, 'desc')
 
   // Returning to Products restores the persisted status desc sort.
   const secondProducts = useClientTable({

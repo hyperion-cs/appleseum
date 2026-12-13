@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"appleseum/backend/internal/fault"
-	"appleseum/backend/internal/wire"
 )
 
 const (
@@ -45,9 +44,9 @@ func ParseCursor(value string) (Key, error) {
 	return key, nil
 }
 
-// NewPage checks a requested step. A move needs a cursor; no cursor starts at the first row.
-func NewPage(limit int, cursor, move string) (Page, error) {
-	if limit < 1 || limit > wire.MaxPageSize || move != "" && move != "next" && move != "prev" || move != "" && cursor == "" {
+// NewPage checks a requested step against maxLimit. A move needs a cursor; no cursor starts at the first row.
+func NewPage(limit, maxLimit int, cursor, move string) (Page, error) {
+	if limit < 1 || limit > maxLimit || move != "" && move != "next" && move != "prev" || move != "" && cursor == "" {
 		return Page{}, fault.InvalidRequest
 	}
 	page := Page{Limit: limit, Back: move == "prev"}
@@ -61,8 +60,8 @@ func NewPage(limit int, cursor, move string) (Page, error) {
 	return page, nil
 }
 
-// ParsePage reads the limit, cursor and move query parameters.
-func ParsePage(limit, cursor, move string, defLimit int) (Page, error) {
+// ParsePage reads the limit, cursor and move query parameters, capping limit at maxLimit.
+func ParsePage(limit, cursor, move string, defLimit, maxLimit int) (Page, error) {
 	value := defLimit
 	if limit != "" {
 		var err error
@@ -70,5 +69,5 @@ func ParsePage(limit, cursor, move string, defLimit int) (Page, error) {
 			return Page{}, fault.InvalidRequest
 		}
 	}
-	return NewPage(value, cursor, move)
+	return NewPage(value, maxLimit, cursor, move)
 }

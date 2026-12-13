@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 
 	"appleseum/backend/internal/fault"
-	"appleseum/backend/internal/searchnorm"
 	"appleseum/backend/internal/wire"
 )
 
@@ -41,20 +41,21 @@ func (d *Db) shareFilter(scope Scope, query string) (string, []any) {
 	if query != "" {
 		owners, ownerArgs := searchIds(shareSearch, query)
 		packages, packageArgs := searchIds(packageSearch, query)
-		storePred, storeArgs := storeBundleMatchPredicate("p", searchnorm.PrepareQuery(query), d.fallbackStore())
-		if storePred == "0" {
+		extraConds, extraArgs := d.extraPackageSearchPredicates("p", query)
+		if len(extraConds) == 0 {
 			where += " AND (id IN (" + owners + ") OR id IN (SELECT share_id FROM share_packages WHERE package_id IN (" + packages + ")))"
 			args = slices.Concat(args, ownerArgs, packageArgs)
 		} else {
-			where += " AND (id IN (" + owners + ") OR id IN (SELECT sp.share_id FROM share_packages sp JOIN packages p ON p.id=sp.package_id WHERE p.id IN (" + packages + ") OR " + storePred + "))"
-			args = slices.Concat(args, ownerArgs, packageArgs, storeArgs)
+			pkgConds := append([]string{"p.id IN (" + packages + ")"}, extraConds...)
+			where += " AND (id IN (" + owners + ") OR id IN (SELECT sp.share_id FROM share_packages sp JOIN packages p ON p.id=sp.package_id WHERE " + strings.Join(pkgConds, " OR ") + "))"
+			args = slices.Concat(args, ownerArgs, packageArgs, extraArgs)
 		}
 	}
 	return where, args
 }
 
 func (d *Db) shareListCte() (string, []any) {
-	dispExpr, dispArgs := d.storeDisplayNameExpr("cand")
+	dispExpr, dispArgs := d.packageDisplayNameExpr("cand")
 	cte := `WITH resolved_share_list AS (
   SELECT s.id,s.owner_id,s.owner_name,s.target_account,s.created_at,
    (SELECT count(*) FROM share_packages sp WHERE sp.share_id=s.id) AS count,
@@ -110,6 +111,7 @@ type SharePackageRow struct {
 	ShareId     string
 	Id          string
 	Name        string
+	DisplayName string
 	Bundle      string
 	Source      wire.PackageSource
 	SourceStore string
@@ -125,18 +127,18 @@ func (d *Db) SharePackages(ctx context.Context, shareIds []string) (map[string][
 	if len(shareIds) == 0 {
 		return out, nil
 	}
-	dispExpr, dispArgs := d.storeDisplayNameExpr("p")
+	dispExpr, dispArgs := d.packageDisplayNameExpr("p")
 	rows, err := collect(ctx, d.conn, func(row scanner) (SharePackageRow, error) {
 		var r SharePackageRow
-		return r, row.Scan(&r.ShareId, &r.Id, &r.Name, &r.Bundle, &r.Source, &r.SourceStore, &r.Version, &r.MinimumOs, &r.ReleasedAt, &r.Icon)
-	}, `SELECT sp.share_id,p.id,p.name,p.bundle,
+		return r, row.Scan(&r.ShareId, &r.Id, &r.Name, &r.DisplayName, &r.Bundle, &r.Source, &r.SourceStore, &r.Version, &r.MinimumOs, &r.ReleasedAt, &r.Icon)
+	}, `SELECT sp.share_id,p.id,p.name,`+dispExpr+` AS display_name,p.bundle,
   CASE WHEN p.source!='' THEN p.source WHEN p.app_id>0 THEN 'appstore' ELSE 'import' END,
   p.source_store,COALESCE(NULLIF(p.display_version,''),p.version),p.minimum_os,p.released_at,
   COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_id=p.account_id AND a.app_id=p.app_id),'')
  FROM share_packages sp
  JOIN packages p ON p.id=sp.package_id
  WHERE sp.share_id IN (SELECT value FROM json_each(?))
- ORDER BY (`+dispExpr+`) COLLATE APP_TEXT, p.id`, slices.Concat([]any{jsonArray[string](shareIds)}, dispArgs)...)
+ ORDER BY display_name COLLATE APP_TEXT, p.id`, slices.Concat(dispArgs, []any{jsonArray[string](shareIds)})...)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +202,14 @@ func (d *Db) ClearShares(ctx context.Context) error {
 	return err
 }
 
+// ExpireShares removes shares by id regardless of owner.
+func (d *Db) ExpireShares(ctx context.Context, ids []string) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	return changed(ctx, d.conn, "DELETE FROM shares WHERE id IN (SELECT value FROM json_each(?))", jsonArray[string](ids))
+}
+
 // StopShares ends the selected shares. Stopping one that already ended is not
 // an error; naming another owner's share is, as if it did not exist.
 func (d *Db) StopShares(ctx context.Context, scope Scope, input wire.Selection) error {
@@ -241,7 +251,7 @@ func scanHostedFile(row scanner) (HostedFile, error) {
 }
 
 func (d *Db) hostedFileQuery(where string) (string, []any) {
-	dispExpr, dispArgs := d.storeDisplayNameExpr("p")
+	dispExpr, dispArgs := d.packageDisplayNameExpr("p")
 	query := `SELECT p.id,p.bundle,p.version,p.name,` + dispExpr + ` AS display_name,
   CASE WHEN p.source!='' THEN p.source WHEN p.app_id>0 THEN 'appstore' ELSE 'import' END,
   p.source_store,

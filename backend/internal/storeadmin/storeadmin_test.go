@@ -2633,3 +2633,123 @@ func TestDiscardDraftBackfillsLegacyLatestIndex(t *testing.T) {
 		t.Fatalf("expected LatestIndexYaml and IndexYaml populated after DiscardDraft, got latest=%d index=%d err=%v", len(stAfter.LatestIndexYaml), len(stAfter.IndexYaml), err)
 	}
 }
+
+func TestPublishStampsPublishedAtOnlyOnUnpublishedVersions(t *testing.T) {
+	const pat = "github_pat_publish_stamp_test"
+	ctx := context.Background()
+	curNow := time.Date(2_026, 12, 11, 22, 15, 30, 0, time.UTC)
+
+	mockGh := newMockGithubServer(t, pat)
+	svc, err := New(Config{
+		DataDir:    t.TempDir(),
+		LocalKey:   bytes.Repeat([]byte{0x47}, 32),
+		ApiBaseUrl: mockGh.apiSrv.URL,
+		Now:        func() time.Time { return curNow },
+		InspectFn:  syntheticZipInspector(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	if _, err := svc.SetToken(ctx, "hyperion-cs", "appleseum-store", pat); err != nil {
+		t.Fatal(err)
+	}
+	ipaV1 := buildSyntheticStoreIpa(t, syntheticIpaSpec{
+		bundleId:  "com.example.stamp",
+		appId:     300_010,
+		name:      "Stamp App",
+		version:   "1.0.0",
+		build:     "10",
+		minimumOs: "15.0",
+		cdHash:    strings.Repeat("a1", 20),
+		iconPng:   makeTestPngBytes(t, color.NRGBA{R: 0x33, G: 0x66, B: 0x99, A: 0xff}),
+	})
+	if _, err := svc.AddIpa(ctx, "hyperion-cs", "appleseum-store", ipaV1, wire.StoreAddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pushed1, err := svc.PushDraft(ctx, "hyperion-cs", "appleseum-store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pushed1.Index.Bundles[0].Versions[0].PublishedAt; got != "" {
+		t.Fatalf("expected empty PublishedAt in draft before Publish, got %q", got)
+	}
+
+	// Publish happens the next day at a new timestamp: v1 gets stamped with publishTime.
+	publish1Time := time.Date(2_026, 12, 12, 17, 45, 12, 0, time.UTC)
+	curNow = publish1Time
+	pub1, err := svc.Publish(ctx, "hyperion-cs", "appleseum-store")
+	if err != nil {
+		t.Fatalf("first Publish failed: %v", err)
+	}
+	if pub1.ReleaseId != "2026-12-12-001" {
+		t.Fatalf("expected retagged release 2026-12-12-001, got %q", pub1.ReleaseId)
+	}
+
+	readLatestUploadedIdx := func(tag string) storeindex.Index {
+		t.Helper()
+		mockGh.mu.Lock()
+		defer mockGh.mu.Unlock()
+		for _, rel := range mockGh.releases {
+			if rel.TagName != tag {
+				continue
+			}
+			for _, a := range rel.Assets {
+				if a.Name == storeindex.IndexArchiveFilename {
+					idx, err := storeindex.ReadIndexZip(mockGh.assetBodies[a.Id])
+					if err != nil {
+						t.Fatal(err)
+					}
+					return idx
+				}
+			}
+		}
+		t.Fatalf("missing %s on release %s", storeindex.IndexArchiveFilename, tag)
+		return storeindex.Index{}
+	}
+
+	idx1 := readLatestUploadedIdx(pub1.ReleaseId)
+	want1 := publish1Time.Format(time.RFC3339)
+	if got := idx1.Bundles[0].Versions[0].PublishedAt; got != want1 {
+		t.Fatalf("expected v1 PublishedAt=%q in uploaded index, got %q", want1, got)
+	}
+
+	// Add v2 in a second release; v1 keeps want1 while v2 receives publish2Time.
+	curNow = time.Date(2_026, 12, 12, 19, 0, 0, 0, time.UTC)
+	ipaV2 := buildSyntheticStoreIpa(t, syntheticIpaSpec{
+		bundleId:  "com.example.stamp",
+		appId:     300_010,
+		name:      "Stamp App",
+		version:   "2.0.0",
+		build:     "20",
+		minimumOs: "15.0",
+		cdHash:    strings.Repeat("b2", 20),
+		iconPng:   makeTestPngBytes(t, color.NRGBA{R: 0x33, G: 0x66, B: 0x99, A: 0xff}),
+	})
+	if _, err := svc.AddIpa(ctx, "hyperion-cs", "appleseum-store", ipaV2, wire.StoreAddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PushDraft(ctx, "hyperion-cs", "appleseum-store"); err != nil {
+		t.Fatal(err)
+	}
+
+	publish2Time := time.Date(2_026, 12, 12, 21, 10, 5, 0, time.UTC)
+	curNow = publish2Time
+	pub2, err := svc.Publish(ctx, "hyperion-cs", "appleseum-store")
+	if err != nil {
+		t.Fatalf("second Publish failed: %v", err)
+	}
+	idx2 := readLatestUploadedIdx(pub2.ReleaseId)
+	want2 := publish2Time.Format(time.RFC3339)
+	versions := idx2.Bundles[0].Versions
+	if len(versions) != 2 {
+		t.Fatalf("expected 2 versions, got %d", len(versions))
+	}
+	if versions[0].Version != "2.0.0" || versions[0].PublishedAt != want2 {
+		t.Fatalf("expected v2 PublishedAt=%q, got %+v", want2, versions[0])
+	}
+	if versions[1].Version != "1.0.0" || versions[1].PublishedAt != want1 {
+		t.Fatalf("expected v1 PublishedAt preserved as %q, got %+v", want1, versions[1])
+	}
+}

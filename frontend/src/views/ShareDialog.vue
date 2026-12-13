@@ -23,11 +23,16 @@ import type { TableColumn } from '../components/table.ts'
 const copiedNoticeMs = 5_000
 
 const props = defineProps<{ share: Share; publicMode: boolean; error?: string }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; ended: [] }>()
 const alive = useAlive()
 const copying = ref(false)
 const failure = ref('')
-const installation = reactive(useInstallation(() => props.share.id))
+const installation = reactive(
+  useInstallation(
+    () => props.share.id,
+    () => emit('ended'),
+  ),
+)
 // iOS does not request apps it already has; the server reports them as skipped.
 function completed(skipped: number) {
   if (skipped === 0) return t.value.installComplete

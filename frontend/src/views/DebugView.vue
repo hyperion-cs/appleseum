@@ -111,6 +111,7 @@ function closeDialog() {
       :pagination="{
         size: log.limit,
         total: log.snapshot?.total ?? 0,
+        first: log.canFirst,
         previous: log.visiblePage?.previous,
         next: log.visiblePage?.next,
         disabled: log.busy,

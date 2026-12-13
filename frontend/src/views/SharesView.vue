@@ -97,6 +97,7 @@ defineExpose({ refresh: shares.refresh })
       :pagination="{
         size: shares.limit,
         total: shares.page?.total ?? state.shareCount,
+        first: shares.canFirst,
         previous: shares.visiblePage?.previous,
         next: shares.visiblePage?.next,
         disabled: shares.loading,

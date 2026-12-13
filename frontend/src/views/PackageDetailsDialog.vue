@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
 import type { DrmKeySummary, PackageDetails, ProfileSummary } from '../api/types.ts'
@@ -48,8 +48,12 @@ const showVersionModal = ref(false)
 const listModal = ref<{ title: string; items: DetailsListItem[]; asTags: boolean } | null>(null)
 const sinfOpen = ref(false)
 const refreshedCurrentKeyForId = ref('')
+const editingName = ref(false)
+const nameDraft = ref('')
+const nameInputRef = ref<HTMLInputElement | null>(null)
 
 const { code: actionErrorCode } = useErrorMessage()
+const renameErrorCode = ref('')
 const { busy: actionBusy, run: runAction } = useAction(actionErrorCode)
 
 const detailsQuery = () => (props.mine ? '?mine=true' : '')
@@ -97,6 +101,9 @@ watch(
     showAcquireKey.value = false
     showVersionModal.value = false
     listModal.value = null
+    editingName.value = false
+    nameDraft.value = ''
+    renameErrorCode.value = ''
     void load(id)
   },
   { immediate: true },
@@ -110,10 +117,55 @@ function selectVersion(id: string) {
   showVersionModal.value = false
   showAcquireKey.value = false
   listModal.value = null
+  editingName.value = false
+  nameDraft.value = ''
+  renameErrorCode.value = ''
   if (id === activeId.value) return
   activeId.value = id
   refreshedCurrentKeyForId.value = ''
   void load(id)
+}
+
+async function startRename() {
+  if (!details.value?.canRename || actionBusy.value || loading.value) return
+  renameErrorCode.value = ''
+  nameDraft.value = details.value.customName || details.value.name
+  editingName.value = true
+  await nextTick()
+  nameInputRef.value?.focus()
+  nameInputRef.value?.select()
+}
+
+function cancelRename() {
+  editingName.value = false
+  nameDraft.value = ''
+  renameErrorCode.value = ''
+}
+
+async function saveRename() {
+  if (!details.value || actionBusy.value || loading.value) return
+  const id = details.value.id
+  const current = latest.start()
+  renameErrorCode.value = ''
+  await runAction(
+    async () => {
+      const updated = await api.put<PackageDetails>(
+        '/library/details/' + id + '/name' + detailsQuery(),
+        { name: nameDraft.value.trim() },
+      )
+      if (!current() || activeId.value !== id) return
+      details.value = updated
+      editingName.value = false
+      emit('updated')
+    },
+    'rename',
+    {
+      onError: (_e, code) => {
+        renameErrorCode.value = code
+        return true
+      },
+    },
+  )
 }
 
 async function unbindPackage() {
@@ -371,8 +423,10 @@ const versionBarSubtitle = computed(() => {
   return d.releasedAt ? versionText.value : ''
 })
 
+const displayName = computed(() => details.value?.customName || details.value?.name || '')
+
 const modalTitle = computed(() =>
-  isProduct.value ? t.value.appDetails : details.value?.name || props.name || t.value.appDetails,
+  details.value ? t.value.appDetails : props.name || t.value.appDetails,
 )
 
 const metaPreviewLimit = 2
@@ -469,6 +523,64 @@ const canAddBindKey = computed(() =>
         <ModalAppHeader :name="details.productName || details.name" :icon="details.productIcon" />
         <p class="muted mimicry-note mimicry-note-tight">{{ t.storeProductMimicryNote }}</p>
       </template>
+      <ModalAppHeader v-else :icon="currentBundleIcon">
+        <form v-if="editingName" class="details-name-form" @submit.prevent="saveRename">
+          <input
+            ref="nameInputRef"
+            v-model="nameDraft"
+            type="text"
+            maxlength="256"
+            :placeholder="details.name"
+            :aria-label="t.detailsRenameInput"
+            :disabled="actionBusy"
+            @keydown.esc.stop.prevent="cancelRename"
+          />
+          <button
+            type="submit"
+            class="icon-button"
+            :disabled="actionBusy"
+            :aria-label="t.detailsRenameSave"
+            :title="t.detailsRenameSave"
+          >
+            <Icon name="check" :size="16" />
+          </button>
+          <button
+            type="button"
+            class="icon-button"
+            :disabled="actionBusy"
+            :aria-label="t.cancel"
+            :title="t.cancel"
+            @click="cancelRename"
+          >
+            <Icon name="close" :size="16" />
+          </button>
+        </form>
+        <template v-else>
+          <div class="details-app-title-row">
+            <strong>{{ displayName }}</strong>
+            <button
+              v-if="details.canRename"
+              type="button"
+              class="icon-button details-rename-btn"
+              :disabled="actionBusy || loading"
+              :aria-label="t.detailsRenameApp"
+              :title="t.detailsRenameApp"
+              @click="startRename"
+            >
+              <Icon name="edit" :size="16" />
+            </button>
+          </div>
+          <small
+            v-if="details.customName && details.customName !== details.name"
+            class="muted details-original-name"
+          >
+            {{ details.name }}
+          </small>
+        </template>
+        <div v-if="renameErrorCode" class="tone-bad details-action-error" role="alert">
+          {{ errorText(renameErrorCode) }}
+        </div>
+      </ModalAppHeader>
 
       <div class="details-version-bar">
         <span class="details-version-label">{{ t.detailsVersion }}</span>
@@ -742,6 +854,41 @@ const canAddBindKey = computed(() =>
 }
 .mimicry-note-tight {
   margin-top: calc(-1 * var(--s1));
+}
+.details-app-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.details-app-title-row strong {
+  font-size: var(--sm);
+  overflow-wrap: anywhere;
+}
+.details-rename-btn {
+  min-height: 28px;
+  min-width: 28px;
+  padding: 4px;
+}
+.details-name-form {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-top: 0;
+  min-width: 0;
+}
+.details-name-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--control);
+  margin-top: 0;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r2);
+}
+.details-original-name {
+  font-size: var(--xs);
+  overflow-wrap: anywhere;
 }
 .details-version-bar {
   display: flex;

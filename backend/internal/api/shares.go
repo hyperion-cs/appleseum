@@ -43,7 +43,7 @@ func (a *Server) enrichShares(ctx context.Context, shares ...*wire.Share) error 
 			bundleIcon := a.iconUrl(row.Icon)
 			item := wire.ShareItem{
 				Id:         row.Id,
-				Name:       row.Name,
+				Name:       cmp.Or(row.DisplayName, row.Name),
 				Icon:       bundleIcon,
 				BundleName: row.Name,
 				BundleIcon: bundleIcon,
@@ -160,6 +160,7 @@ func (a *Server) startShare(r *http.Request, v visit, input wire.ShareRequest) (
 	rawlog.Log("share start count=%d target_selected=%t has_target_account=%t error=%s",
 		share.Count, input.TargetDsid != "", share.TargetAccount != "", rawlog.Error(err))
 	if err == nil {
+		a.touchShare(share.Id)
 		a.describe(r, &share)
 		if enrichErr := a.enrichShares(r.Context(), &share); enrichErr != nil {
 			return wire.Share{}, enrichErr
@@ -193,7 +194,7 @@ func (a *Server) verifyManifestHost(r *http.Request, v visit) error {
 }
 
 func (a *Server) sharesPage(r *http.Request, v visit) (wire.SharePage, error) {
-	query, err := listQuery(r.URL.Query(), wire.SharesTable)
+	query, err := a.listQuery(r.URL.Query(), wire.SharesTable)
 	if err != nil {
 		return wire.SharePage{}, err
 	}
@@ -244,7 +245,13 @@ func (a *Server) stopShares(r *http.Request, v visit, input wire.Selection) (non
 		return none{}, err
 	}
 	a.ensureStoreProjections(r.Context())
-	return none{}, a.db.StopShares(r.Context(), v.actor.ShareScope(), input)
+	if err := a.db.StopShares(r.Context(), v.actor.ShareScope(), input); err != nil {
+		return none{}, err
+	}
+	if input.Filter == nil {
+		a.forgetShares(input.Ids...)
+	}
+	return none{}, nil
 }
 
 func (a *Server) installationProgress(r *http.Request, v visit) (wire.InstallationProgress, error) {

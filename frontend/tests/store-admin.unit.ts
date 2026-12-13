@@ -11,6 +11,7 @@ import {
   type StoreTokenCheckResult,
 } from '../src/api/types.ts'
 import type { StoreIpaProgress } from '../src/api/storeAdmin.ts'
+import { bundleMissingFields } from '../src/api/storeDomain.ts'
 import { compareIsoTimestamps, compareVersionStrings } from '../src/api/storeSort.ts'
 import { useStoreAddBatch } from '../src/composables/useStoreAddBatch.ts'
 import { parseRepoSlug, useStoreAdmin } from '../src/composables/useStoreAdmin.ts'
@@ -1438,4 +1439,30 @@ test('discardDraft calls DELETE /draft and updates overview', async (t) => {
   assert.equal(store.overview.value?.hasLocalChanges, false)
   assert.equal(store.overview.value?.draftReleaseId, '')
   assert.equal(errorCode.value, '')
+})
+
+test('bundleMissingFields flags missing category and country only on standalone bundles', () => {
+  assert.deepEqual(bundleMissingFields({ productId: 'prod-1', country: '', categories: [] }), {
+    category: false,
+    country: false,
+  })
+  assert.deepEqual(bundleMissingFields({ productId: '', country: '', categories: [] }), {
+    category: true,
+    country: true,
+  })
+  assert.deepEqual(bundleMissingFields({ productId: '', country: 'ru', categories: [] }), {
+    category: true,
+    country: false,
+  })
+  assert.deepEqual(
+    bundleMissingFields({ productId: '', country: '   ', categories: ['finance'] }),
+    {
+      category: false,
+      country: true,
+    },
+  )
+  assert.deepEqual(bundleMissingFields({ productId: '', country: 'ru', categories: ['finance'] }), {
+    category: false,
+    country: false,
+  })
 })

@@ -92,6 +92,7 @@ func (a *Server) table() []route {
 
 		{"GET /api/library", Read, reader, noKey, out(http.StatusOK, a.libraryPage)},
 		{"GET /api/library/details/{id}", Read, reader, keyOffered, out(http.StatusOK, a.packageDetails)},
+		{"PUT /api/library/details/{id}/name", Action, reader, keyOffered, in(http.StatusOK, a.renamePackage)},
 		{"POST /api/library/unbind/{id}", Action, reader, keyOffered, out(http.StatusOK, a.unbindPackage)},
 		{"POST /api/library/versions", Read, reader, noKey, in(http.StatusOK, a.libraryVersions)},
 		{"GET /api/drm-keys", Read, reader, noKey, out(http.StatusOK, a.drmKeys)},

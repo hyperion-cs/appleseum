@@ -232,6 +232,7 @@ svg {
 .persistent-scroll-root #app {
   height: 100vh;
   height: 100dvh;
+  padding-bottom: var(--keyboard-inset, 0px);
   overflow-x: hidden;
   overflow-y: auto;
 }
@@ -445,12 +446,14 @@ button.details-more-link:not(:disabled):hover {
   font-size: var(--sm);
 }
 @supports (-webkit-touch-callout: none) {
-  .search input {
+  .search input,
+  textarea {
     font-size: var(--md);
   }
 }
 @media (pointer: coarse) {
-  .search input {
+  .search input,
+  textarea {
     font-size: var(--md);
   }
 }
@@ -801,7 +804,8 @@ th:nth-child(2) {
     display: none;
   }
   .store-catalog-table .version-cell,
-  .store-catalog-table .size-cell {
+  .store-catalog-table .size-cell,
+  .store-catalog-table .published-cell {
     display: none;
   }
   .store-catalog-table .app-summary {

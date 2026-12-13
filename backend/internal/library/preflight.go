@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"strings"
@@ -61,7 +62,7 @@ func (s *Service) Preflight(ctx context.Context, scope db.Scope, input wire.Sele
 		rec := recordsById[entry.Id]
 		items = append(items, wire.SharePreflightItem{
 			Id:                     entry.Id,
-			Name:                   rec.Name,
+			Name:                   cmp.Or(rec.CustomName, rec.Name),
 			Icon:                   IconUrl(rec.Icon),
 			CanManage:              scope.Owns(entry.Owner),
 			FairPlay:               fpClass,

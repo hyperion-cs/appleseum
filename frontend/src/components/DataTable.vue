@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, type HTMLAttributes } from 'vue'
-import type { PageDirection } from '../api/pagination.ts'
+import type { PageAction } from '../api/pagination.ts'
 import { t } from '../i18n/index.ts'
 import type { TableColumn, TablePagination, TableSelection } from './table.ts'
 import Icon from './Icon.vue'
@@ -36,7 +36,7 @@ const emit = defineEmits<{
   pageSize: [value: number]
   fitPageSize: [value: number]
   autoPageSize: []
-  navigate: [direction: PageDirection]
+  navigate: [direction: PageAction]
 }>()
 const root = ref<HTMLElement>()
 useHeightPageSize(
@@ -134,6 +134,18 @@ function ariaSort(column: TableColumn) {
         {{ t.totalItems(pagination.total) }}
       </span>
       <div>
+        <button
+          v-if="pagination.first || pagination.pending === 'first'"
+          class="icon-button"
+          :disabled="pagination.disabled || !pagination.first"
+          :aria-label="t.firstPage"
+          :title="t.firstPage"
+          :aria-busy="pagination.pending === 'first'"
+          @click="$emit('navigate', 'first')"
+        >
+          <span v-if="pagination.pending === 'first'" class="spinner"></span>
+          <Icon v-else name="first" />
+        </button>
         <button
           v-for="direction in ['previous', 'next'] as const"
           :key="direction"
@@ -314,6 +326,9 @@ tr.selectable:hover {
   .pagination {
     margin-top: var(--s2);
     gap: var(--s2);
+  }
+  .pagination > div:not(.page-size) {
+    gap: var(--s1);
   }
   .data-table.dense-table td {
     padding: 0;

@@ -312,6 +312,7 @@ export function createDemo(now: () => number = Date.now) {
         build: '200',
         minimumOs: app.versions[0]?.[1] ?? '15.0',
         releasedAt: app.purchasedAt,
+        publishedAt: app.purchasedAt,
         size: app.size ?? 10_000_000,
         versionCount: app.versions.length,
         inLibrary: library.some((item) => item.appId === app.id && item.status === 'done'),
@@ -1337,6 +1338,7 @@ export function createDemo(now: () => number = Date.now) {
         id: item.id,
         appId: item.appId,
         name: item.name,
+        customName: '',
         bundle: item.bundle || 'com.example.demo',
         developer: storeEntry?.artistName || 'Demo Developer',
         developerUrl: fromStore ? 'https://example.com/developer/demo' : '',
@@ -1356,6 +1358,7 @@ export function createDemo(now: () => number = Date.now) {
         size: item.size,
         createdAt: item.createdAt,
         canManage: item.canManage,
+        canRename: false,
         versions: versionsForGroup(groupKeyFor(item)),
         codeSign: {
           status: 'apple_app_store',

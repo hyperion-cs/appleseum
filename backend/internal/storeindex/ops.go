@@ -708,6 +708,24 @@ func FormatChecksums(entries map[string]string) []byte {
 	return []byte(b.String())
 }
 
+// StampPublishedAt sets PublishedAt on every version whose PublishedAt is currently empty,
+// returning how many versions were updated.
+func StampPublishedAt(idx *Index, publishedAt string) int {
+	if idx == nil || publishedAt == "" {
+		return 0
+	}
+	stamped := 0
+	for i := range idx.Bundles {
+		for j := range idx.Bundles[i].Versions {
+			if idx.Bundles[i].Versions[j].PublishedAt == "" {
+				idx.Bundles[i].Versions[j].PublishedAt = publishedAt
+				stamped++
+			}
+		}
+	}
+	return stamped
+}
+
 func mergeBundleMetadata(dst *Bundle, src Bundle, preferSrc bool) {
 	if preferSrc {
 		if src.Name != "" {

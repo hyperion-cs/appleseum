@@ -67,6 +67,7 @@ type StoreCatalogItem struct {
 	Build        string          `json:"build"`
 	MinimumOs    string          `json:"minimumOs"`
 	ReleasedAt   string          `json:"releasedAt"`
+	PublishedAt  string          `json:"publishedAt"`
 	Size         int64           `json:"size"`
 	VersionCount int             `json:"versionCount"`
 	InLibrary    bool            `json:"inLibrary"`

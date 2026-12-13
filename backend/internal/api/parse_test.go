@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -67,7 +68,7 @@ func TestCompactCursorContainsOnlyValueAndId(t *testing.T) {
 	}
 	cursor := paging.Token(paging.Key{Id: id, Value: "same"})
 	for _, move := range []string{"next", "prev"} {
-		query, err := listQuery(url.Values{"sort": {"name"}, "direction": {"desc"}, "cursor": {cursor}, "move": {move}, "q": {"different filter"}}, wire.CatalogTable)
+		query, err := listQuery(url.Values{"sort": {"name"}, "direction": {"desc"}, "cursor": {cursor}, "move": {move}, "q": {"different filter"}}, wire.CatalogTable, wire.MaxPageSize)
 		if err != nil || query.Page.Back != (move == "prev") || query.Page.After.Id != id || query.Page.After.Value != "same" {
 			t.Fatal("direction must come from the request", query, err)
 		}
@@ -77,7 +78,7 @@ func TestCompactCursorContainsOnlyValueAndId(t *testing.T) {
 			t.Fatal("malformed cursor accepted", raw)
 		}
 	}
-	if _, err := listQuery(url.Values{"move": {"prev"}}, wire.CatalogTable); err == nil {
+	if _, err := listQuery(url.Values{"move": {"prev"}}, wire.CatalogTable, wire.MaxPageSize); err == nil {
 		t.Fatal("backward page without a boundary accepted")
 	}
 }
@@ -94,18 +95,24 @@ func TestListParametersRejectInjectedInput(t *testing.T) {
 				if field == "q" && !strings.ContainsAny(attack, "\n") {
 					continue // Any text is a valid search; it only ever binds as a parameter.
 				}
-				if _, err := listQuery(input, table); !errors.Is(err, fault.InvalidRequest) {
+				if _, err := listQuery(input, table, wire.MaxPageSize); !errors.Is(err, fault.InvalidRequest) {
 					t.Fatalf("%s accepted %s=%q: %v", table, field, attack, err)
 				}
 			}
 		}
 	}
-	for _, values := range []url.Values{{"limit": {"0"}}, {"limit": {"129"}}, {"limit": {"1", "2"}}, {"cursor": {"broken"}}, {"q": {"a"}}} {
-		if _, err := listQuery(values, wire.LibraryTable); err == nil {
+	for _, values := range []url.Values{{"limit": {"0"}}, {"limit": {strconv.Itoa(wire.MaxPageSize + 1)}}, {"limit": {"1", "2"}}, {"cursor": {"broken"}}, {"q": {"a"}}} {
+		if _, err := listQuery(values, wire.LibraryTable, wire.MaxPageSize); err == nil {
 			t.Fatal("invalid list query accepted", values)
 		}
 	}
-	if _, err := listQuery(url.Values{"mine": {"true"}}, wire.CatalogTable); err == nil {
+	if _, err := listQuery(url.Values{"limit": {strconv.Itoa(wire.PublicMaxPageSize)}}, wire.LibraryTable, wire.PublicMaxPageSize); err != nil {
+		t.Fatal("public max limit rejected:", err)
+	}
+	if _, err := listQuery(url.Values{"limit": {strconv.Itoa(wire.PublicMaxPageSize + 1)}}, wire.LibraryTable, wire.PublicMaxPageSize); !errors.Is(err, fault.InvalidRequest) {
+		t.Fatal("over-limit public query accepted:", err)
+	}
+	if _, err := listQuery(url.Values{"mine": {"true"}}, wire.CatalogTable, wire.MaxPageSize); err == nil {
 		t.Fatal("mine filter accepted outside the library")
 	}
 }

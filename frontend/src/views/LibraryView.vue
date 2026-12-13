@@ -314,6 +314,12 @@ function sharesStopped(ids: string[]) {
   if (share.value && ids.includes(share.value.id)) share.value = null
 }
 
+function shareEnded() {
+  share.value = null
+  errorCode.value = ''
+  void syncShares()
+}
+
 // Each state poll re-reads the share on screen, which may have ended elsewhere.
 watch(
   () => props.state,
@@ -774,6 +780,7 @@ function retryDownloads(ids: string[], task: string) {
       :share="share"
       :error="errorCode"
       :public-mode="state.mode.public"
+      @ended="shareEnded"
       @close="((share = null), (errorCode = ''))"
     />
   </main>

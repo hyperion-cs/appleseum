@@ -23,4 +23,12 @@ CREATE VIEW library AS
  SELECT id,account_id,app_id,name,'','',total,created_at,status,received,total,speed,error,source,source_store,bundle,'' AS blob_sha256
  FROM transfers WHERE status NOT IN ('done','canceled');
 
+-- User-defined per-bundle metadata overrides for non-store library apps.
+CREATE TABLE bundle_meta (
+ bundle_id TEXT PRIMARY KEY,
+ custom_name TEXT NOT NULL DEFAULT '',
+ search_norm TEXT NOT NULL DEFAULT '',
+ search_compact TEXT NOT NULL DEFAULT ''
+);
+
 PRAGMA user_version=5;

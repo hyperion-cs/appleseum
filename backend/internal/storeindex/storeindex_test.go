@@ -452,7 +452,7 @@ func TestV2OpsCategoriesProductsTagsBundlesAndReleaseNotes(t *testing.T) {
 	for _, want := range []string{
 		"Release `2026-12-09-001` — 1 bundle (2 versions total).",
 		"### Bundles added — 1 bundle (2 versions)",
-		"[Example Product]: `com.example.app`",
+		"\\[Example Product]: `com.example.app`",
 		"### Products added — 1 product",
 		"### Categories added — 1 category",
 		"### Tags added — 1 tag",
@@ -463,6 +463,10 @@ func TestV2OpsCategoriesProductsTagsBundlesAndReleaseNotes(t *testing.T) {
 	}
 	if strings.Contains(notes, "Example Product, Russian") {
 		t.Fatalf("did not expect tag name in bundle label:\n%s", notes)
+	}
+	updatedNotes := FormatReleaseNotes(idx, nil, ReleaseDiff{BundlesUpdated: []string{"com.example.app"}})
+	if !strings.Contains(updatedNotes, "- \\[Example Product]: `com.example.app`\n") {
+		t.Fatalf("expected escaped product label in Bundles updated:\n%s", updatedNotes)
 	}
 
 	// Required product fields and second product conflict.
@@ -728,4 +732,69 @@ func makeTestIcon(t *testing.T, fill color.NRGBA) (string, []byte) {
 
 func repeatHex(chunk string, totalLen int) string {
 	return strings.Repeat(chunk, totalLen/len(chunk))
+}
+
+func TestPublishedAtRoundTripValidationAndStamp(t *testing.T) {
+	idx := Index{
+		Version:   FormatVersion,
+		Store:     StoreMeta{Id: DefStoreId, Name: DefStoreName, FilesUrl: DefStoreFilesUrl},
+		ReleaseId: "2026-12-12-001",
+		Bundles: []Bundle{
+			{
+				Id:   "com.example.pub",
+				Name: "Pub App",
+				Versions: []Version{
+					{
+						Version:     "2.0",
+						Build:       "20",
+						ReleasedAt:  "2026-12-10T09:00:00Z",
+						PublishedAt: "2026-12-12T15:30:00+03:00",
+						CdHash:      repeatHex("aa", cdHashHexLen),
+						File:        AssetFile{Path: "2026-12-12-001/v2.ipa", Size: 100, Sha256: repeatHex("11", sha256HexLen)},
+					},
+					{
+						Version: "1.0",
+						Build:   "10",
+						CdHash:  repeatHex("bb", cdHashHexLen),
+						File:    AssetFile{Path: "2026-12-12-001/v1.ipa", Size: 100, Sha256: repeatHex("22", sha256HexLen)},
+					},
+				},
+			},
+		},
+	}
+
+	raw, err := EncodeYaml(idx)
+	if err != nil {
+		t.Fatalf("EncodeYaml failed: %v", err)
+	}
+	if !strings.Contains(string(raw), `publishedAt: "2026-12-12T12:30:00Z"`) {
+		t.Fatalf("expected UTC-normalized publishedAt in YAML:\n%s", string(raw))
+	}
+
+	decoded, err := DecodeYaml(raw)
+	if err != nil {
+		t.Fatalf("DecodeYaml failed: %v", err)
+	}
+	if got := decoded.Bundles[0].Versions[0].PublishedAt; got != "2026-12-12T12:30:00Z" {
+		t.Fatalf("expected UTC PublishedAt on v2, got %q", got)
+	}
+	if got := decoded.Bundles[0].Versions[1].PublishedAt; got != "" {
+		t.Fatalf("expected empty PublishedAt on v1, got %q", got)
+	}
+
+	if stamped := StampPublishedAt(&decoded, "2026-12-12T20:00:00Z"); stamped != 1 {
+		t.Fatalf("expected StampPublishedAt to update 1 version, got %d", stamped)
+	}
+	if got := decoded.Bundles[0].Versions[0].PublishedAt; got != "2026-12-12T12:30:00Z" {
+		t.Fatalf("expected existing PublishedAt preserved, got %q", got)
+	}
+	if got := decoded.Bundles[0].Versions[1].PublishedAt; got != "2026-12-12T20:00:00Z" {
+		t.Fatalf("expected empty PublishedAt stamped, got %q", got)
+	}
+
+	invalid := decoded.Clone()
+	invalid.Bundles[0].Versions[0].PublishedAt = "not-a-timestamp"
+	if err := Validate(invalid); err == nil || !strings.Contains(err.Error(), "publishedAt") {
+		t.Fatalf("expected invalid publishedAt validation error, got %v", err)
+	}
 }

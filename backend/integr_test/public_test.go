@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -878,5 +879,234 @@ func TestPublicServiceAccountCannotCreateSharesButCanExportAndManageShares(t *te
 	root.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
 	if root.state().ShareCount != 0 {
 		t.Fatal("expected root to stop foreign share")
+	}
+}
+
+func TestPublicModeCapsPageSizeAt256(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{
+		DataDir: dir,
+		Public:  true,
+		Admin:   true,
+		Apple: &testApple{
+			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+				return &versionsApple{fakeApple: &fakeApple{owner: strings.Split(login, "@")[0]}}, nil
+			},
+			open: func(record db.Identity) (account.Session, error) {
+				return &versionsApple{fakeApple: &fakeApple{owner: record.Owner}}, nil
+			},
+		},
+		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(app.Handler())
+	t.Cleanup(func() { ts.Close(); app.Close() })
+
+	user, root := newBrowser(t, ts), newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	user.refreshCatalog()
+	root.login("root@appleseum", app.ServicePassword())
+
+	user.request("GET", fmt.Sprintf("/api/catalog?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
+	user.request("GET", fmt.Sprintf("/api/catalog?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
+	root.request("GET", fmt.Sprintf("/api/library?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
+	root.request("GET", fmt.Sprintf("/api/library?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
+	root.request("GET", fmt.Sprintf("/api/shares?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
+	root.request("GET", fmt.Sprintf("/api/shares?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
+	user.request("POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.PublicMaxPageSize}, 200, nil)
+	user.request("POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.PublicMaxPageSize + 1}, 400, nil)
+}
+
+func TestPublicModeAllowsRenameOnlyForRoot(t *testing.T) {
+	app, ts, _ := publicApp(t)
+	user, root := newBrowser(t, ts), newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	root.login("root@appleseum", app.ServicePassword())
+
+	raw, _ := buildStoreFixtureIpa(t, "com.example.pubrename", "Public App", "1.0", "1")
+	r := importRequest(t, ts.URL, user.csrf, "pub.ipa", raw)
+	r.Host = publicHost
+	r.Header.Set("Origin", "https://"+publicHost)
+	id := doImport(t, user.client, r, 201)
+
+	var details wire.PackageDetails
+	user.request("GET", "/api/library/details/"+id, nil, 200, &details)
+	if details.CanRename {
+		t.Fatal("expected CanRename=false for regular public user")
+	}
+	user.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "User Name"}, 403, nil)
+
+	root.request("GET", "/api/library/details/"+id, nil, 200, &details)
+	if !details.CanRename {
+		t.Fatal("expected CanRename=true for public root account")
+	}
+	root.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Root Name"}, 200, &details)
+	if details.CustomName != "Root Name" {
+		t.Fatalf("expected CustomName='Root Name', got %+v", details)
+	}
+}
+
+func TestPublicModeStopsIdleShares(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{
+		DataDir:            dir,
+		Public:             true,
+		Admin:              true,
+		ShareIdleTimeout:   180 * time.Millisecond,
+		ShareSweepInterval: 30 * time.Millisecond,
+		Apple: &testApple{
+			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+				return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
+			},
+			open: func(record db.Identity) (account.Session, error) {
+				return &fakeApple{owner: record.Owner}, nil
+			},
+		},
+		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(app.Handler())
+	t.Cleanup(func() { ts.Close(); app.Close() })
+
+	user := newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	item := user.download("1")
+
+	var first wire.Share
+	user.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &first)
+
+	// UI polling on /api/shares/{id} and /api/shares/{id}/progress/{trace} must not keep an idle share alive.
+	deadline := time.Now().Add(2 * time.Second)
+	expired := false
+	for time.Now().Before(deadline) {
+		r, err := http.NewRequest("GET", ts.URL+"/api/shares/"+first.Id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = publicHost
+		r.Header.Set("Origin", "https://"+publicHost)
+		resp, err := user.client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			expired = true
+			break
+		}
+		user.request("GET", "/api/shares/"+first.Id+"/progress/abc1234", nil, 200, nil)
+		time.Sleep(35 * time.Millisecond)
+	}
+	if !expired {
+		t.Fatal("expected idle share to auto-stop despite UI polling")
+	}
+	user.request("GET", "/manifests/"+first.Id+".plist", nil, 404, nil)
+	if count := user.state().ShareCount; count != 0 {
+		t.Fatalf("expected ShareCount=0 after expiry, got %d", count)
+	}
+
+	// Device manifest/delivery activity keeps the share alive past the idle timeout.
+	var second wire.Share
+	user.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &second)
+	for range 5 {
+		time.Sleep(60 * time.Millisecond)
+		user.request("GET", "/manifests/"+second.Id+".plist", nil, 200, nil)
+		user.request("GET", "/api/shares/"+second.Id, nil, 200, nil)
+	}
+
+	// Stopping device requests allows the second share to auto-stop.
+	deadline = time.Now().Add(2 * time.Second)
+	expired = false
+	for time.Now().Before(deadline) {
+		r, err := http.NewRequest("GET", ts.URL+"/api/shares/"+second.Id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = publicHost
+		r.Header.Set("Origin", "https://"+publicHost)
+		resp, err := user.client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			expired = true
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !expired {
+		t.Fatal("expected second share to auto-stop after delivery stopped")
+	}
+	if count := user.state().ShareCount; count != 0 {
+		t.Fatalf("expected ShareCount=0 after second share expiry, got %d", count)
+	}
+
+	// Local mode shares never auto-stop even with short timeouts configured.
+	localDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(localDir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	localApp, err := newTestServer(server.Config{
+		DataDir:            localDir,
+		Public:             false,
+		ShareIdleTimeout:   50 * time.Millisecond,
+		ShareSweepInterval: 20 * time.Millisecond,
+		Artwork:            func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	localTs := httptest.NewServer(localApp.Handler())
+	t.Cleanup(func() { localTs.Close(); localApp.Close() })
+
+	raw, _ := buildStoreFixtureIpa(t, "com.example.localkeep", "Local Keep", "1.0", "1")
+	localStateReq, _ := http.NewRequest("GET", localTs.URL+"/api/state", nil)
+	localClient := localTs.Client()
+	localResp, err := localClient.Do(localStateReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st wire.State
+	_ = json.NewDecoder(localResp.Body).Decode(&st)
+	localResp.Body.Close()
+
+	imp := importRequest(t, localTs.URL, st.Csrf, "keep.ipa", raw)
+	localId := doImport(t, localClient, imp, 201)
+
+	shareBody, _ := json.Marshal(wire.Selection{Ids: []string{localId}})
+	startReq, _ := http.NewRequest("POST", localTs.URL+"/api/shares", bytes.NewReader(shareBody))
+	startReq.Header.Set("X-CSRF-Token", st.Csrf)
+	startReq.Header.Set("Content-Type", "application/json")
+	startResp, err := localClient.Do(startReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localShare wire.Share
+	_ = json.NewDecoder(startResp.Body).Decode(&localShare)
+	startResp.Body.Close()
+	if startResp.StatusCode != 201 {
+		t.Fatalf("local start share failed: %d", startResp.StatusCode)
+	}
+
+	time.Sleep(150 * time.Millisecond)
+	checkReq, _ := http.NewRequest("GET", localTs.URL+"/api/shares/"+localShare.Id, nil)
+	checkResp, err := localClient.Do(checkReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkResp.Body.Close()
+	if checkResp.StatusCode != 200 {
+		t.Fatalf("expected local share to stay alive, got %d", checkResp.StatusCode)
 	}
 }

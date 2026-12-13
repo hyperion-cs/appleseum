@@ -75,7 +75,7 @@ func (s *Service) exportFiles(ctx context.Context, scope db.Scope, input wire.Se
 	files := make([]ExportFile, len(records))
 	names := map[string]bool{}
 	for i, record := range records {
-		name := ExportName(record.Name, record.Version, record.AppId)
+		name := ExportFilename(record.Name, record.ProductName, record.CustomName, record.Version, record.AppId)
 		if names[name] {
 			name = strings.TrimSuffix(name, ".ipa") + "_" + record.Id + ".ipa"
 		}

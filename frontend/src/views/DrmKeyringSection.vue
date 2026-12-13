@@ -3,6 +3,7 @@ import { useTimeoutFn } from '@vueuse/core'
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
+import { nextSortDirection } from '../api/pagination.ts'
 import { matchesSearch, prepareSearchQuery } from '../api/searchNorm.ts'
 import type { DrmKeyExport, DrmKeyList, DrmKeySource, DrmKeySummary, State } from '../api/types.ts'
 import { useAlive, useLatest } from '../composables/lifetime.ts'
@@ -144,7 +145,7 @@ watch(items, (list) => {
 
 function changeSort(key: string) {
   errorCode.value = ''
-  direction.value = sort.value === key && direction.value === 'asc' ? 'desc' : 'asc'
+  direction.value = nextSortDirection(sort.value, direction.value, key)
   sort.value = key
   pager.pageIndex.value = 0
 }

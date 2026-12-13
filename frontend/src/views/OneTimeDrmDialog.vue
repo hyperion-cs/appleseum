@@ -271,7 +271,11 @@ function submitImport() {
 }
 .drm-field textarea {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: var(--xs);
+}
+@media (hover: hover) and (pointer: fine) {
+  .drm-field textarea {
+    font-size: var(--xs);
+  }
 }
 .drm-modal-actions {
   display: flex;

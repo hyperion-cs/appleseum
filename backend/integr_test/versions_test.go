@@ -118,7 +118,7 @@ func TestVersionPagesResolveOnlyVisibleRowsAndDownloadSelection(t *testing.T) {
 	}
 	h.request(t, "POST", "/api/catalog/2/versions", wire.VersionPageRequest{Limit: 2, Cursor: first.Items[len(first.Items)-1].Cursor, Revision: first.Revision}, 409, nil)
 	h.request(t, "POST", "/api/catalog/9999/versions", wire.VersionPageRequest{Limit: 2}, 404, nil)
-	h.request(t, "POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: 129}, 400, nil)
+	h.request(t, "POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.MaxPageSize + 1}, 400, nil)
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}, Versions: []wire.DownloadVersion{{AppId: "1", VersionId: "1000"}}}, 400, nil)
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}, Versions: []wire.DownloadVersion{{AppId: "2", VersionId: "1518"}}}, 400, nil)
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}, Versions: []wire.DownloadVersion{{AppId: "1", VersionId: "1518"}}}, 202, nil)

@@ -327,3 +327,37 @@ test('explicit start replaces passive observation and non-manifest links never p
   assert.equal(installation.requested.value, true)
   assert.equal(installation.visible.value, true)
 })
+
+test('not_found during progress polling stops silently and notifies caller', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const mode of ['observe', 'start'] as const) {
+    let ended = 0
+    let reads = 0
+    let installation!: ReturnType<typeof useInstallation>
+    const app = createTestRenderer().createApp({
+      setup() {
+        installation = useInstallation(
+          () => 'share',
+          () => {
+            ended++
+          },
+        )
+        return () => null
+      },
+    })
+    app.mount({})
+    t.after(() => app.unmount())
+    t.mock.method(globalThis, 'fetch', async () => {
+      reads++
+      return Response.json({ code: 'not_found' }, { status: 404 })
+    })
+    if (mode === 'observe') installation.observe(source, 'qr12345')
+    else installation.start(source)
+    await setImmediate()
+    assert.equal(ended, 1)
+    assert.equal(installation.error.value, '')
+    t.mock.timers.tick(10_000)
+    await setImmediate()
+    assert.equal(reads, 1)
+  }
+})

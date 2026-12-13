@@ -1,4 +1,4 @@
-import type { PageDirection } from '../api/pagination.ts'
+import type { PageAction } from '../api/pagination.ts'
 
 export interface TableColumn {
   key: string
@@ -17,10 +17,11 @@ export interface TableSelection {
 export interface TablePagination {
   size: number
   total?: number
+  first?: boolean
   previous?: boolean
   next?: boolean
   disabled?: boolean
-  pending?: PageDirection | ''
+  pending?: PageAction | ''
 }
 
 export interface IssueRow {

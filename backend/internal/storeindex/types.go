@@ -340,12 +340,13 @@ type Bundle struct {
 
 // Version describes one Apple-signed IPA build of a Bundle.
 type Version struct {
-	Version    string    `yaml:"version" json:"version"`
-	Build      string    `yaml:"build" json:"build"`
-	MinOs      string    `yaml:"minOs,omitempty" json:"minOs,omitempty"`
-	ReleasedAt string    `yaml:"releasedAt,omitempty" json:"releasedAt,omitempty"`
-	CdHash     string    `yaml:"cdHash" json:"cdHash"`
-	File       AssetFile `yaml:"file" json:"file"`
+	Version     string    `yaml:"version" json:"version"`
+	Build       string    `yaml:"build" json:"build"`
+	MinOs       string    `yaml:"minOs,omitempty" json:"minOs,omitempty"`
+	ReleasedAt  string    `yaml:"releasedAt,omitempty" json:"releasedAt,omitempty"`
+	PublishedAt string    `yaml:"publishedAt,omitempty" json:"publishedAt,omitempty"`
+	CdHash      string    `yaml:"cdHash" json:"cdHash"`
+	File        AssetFile `yaml:"file" json:"file"`
 }
 
 // VersionRef identifies a bundle version in release notes.

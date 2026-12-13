@@ -3,6 +3,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -22,6 +23,7 @@ import (
 	"appleseum/backend/internal/debuglog"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/storeadmin"
@@ -68,6 +70,7 @@ type Server struct {
 	mux        *http.ServeMux
 	routes     []route
 	progress   sharing.Progress
+	shareActivity sharing.Activity
 
 	// Requests in flight; Wait returns after the last one that was accepted.
 	mu           sync.Mutex
@@ -178,6 +181,66 @@ func (a *Server) BeginShutdown() {
 }
 
 func (a *Server) Wait() { a.flights.Wait() }
+
+func (a *Server) touchShare(id string) {
+	if a.cfg.Public {
+		a.shareActivity.Touch(id)
+	}
+}
+
+func (a *Server) beginShareDelivery(id string) func() {
+	if !a.cfg.Public {
+		return func() {}
+	}
+	return a.shareActivity.Begin(id)
+}
+
+func (a *Server) forgetShares(ids ...string) {
+	if a.cfg.Public {
+		a.shareActivity.Forget(ids...)
+	}
+}
+
+// SweepIdleShares stops shares in public mode that have been inactive for at least timeout.
+func (a *Server) SweepIdleShares(ctx context.Context, timeout time.Duration) error {
+	if !a.cfg.Public || timeout <= 0 {
+		return nil
+	}
+	expired := a.shareActivity.Expired(timeout)
+	if len(expired) == 0 {
+		return nil
+	}
+	removed, err := a.db.ExpireShares(ctx, expired)
+	if err != nil {
+		return err
+	}
+	a.shareActivity.ForgetIdle(expired, timeout)
+	if removed > 0 {
+		rawlog.Log("shares auto-stopped count=%d timeout=%s", removed, timeout)
+	}
+	return nil
+}
+
+// RunShareSweeper periodically expires inactive public shares until ctx is canceled.
+func (a *Server) RunShareSweeper(ctx context.Context, timeout, interval time.Duration) {
+	if !a.cfg.Public {
+		return
+	}
+	timeout = cmp.Or(timeout, sharing.PublicShareIdleTimeout)
+	interval = cmp.Or(interval, sharing.PublicShareSweepInterval)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := a.SweepIdleShares(ctx, timeout); err != nil && ctx.Err() == nil {
+				a.report("shares_expiry", err)
+			}
+		}
+	}
+}
 
 func (a *Server) tracked(handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

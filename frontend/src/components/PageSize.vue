@@ -2,6 +2,7 @@
 import Icon from './Icon.vue'
 import PageSizeOptions from './PageSizeOptions.vue'
 import Popover from './Popover.vue'
+import { pageSizeLimit } from '../composables/pageSizeStorage.ts'
 import { t } from '../i18n/index.ts'
 
 withDefaults(defineProps<{ modelValue: number; automatic?: boolean }>(), {
@@ -29,6 +30,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: number]; automatic: [] }
           :model-value="modelValue"
           :automatic="automatic"
           :autofocus="!mobile"
+          :max="pageSizeLimit"
           @update:model-value="emit('update:modelValue', $event)"
           @automatic="(emit('automatic'), close())"
           @choose="(emit('update:modelValue', $event), close())"

@@ -1,5 +1,5 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
-import type { PageDirection } from '../api/pagination.ts'
+import { nextSortDirection, type PageAction } from '../api/pagination.ts'
 import { prepareSearchQuery, type SearchQuery } from '../api/searchNorm.ts'
 import { type PageSizeResource } from './pageSizeStorage.ts'
 import { readTableSort, writeTableSort } from './tableSortStorage.ts'
@@ -39,7 +39,7 @@ export interface ClientTableState<T> {
   selectAll: () => void
   clearSelection: () => void
   toggleAll: () => void
-  navigate: (dir: PageDirection) => void
+  navigate: (dir: PageAction) => void
   changePageSize: (size: number) => void
 }
 
@@ -116,7 +116,7 @@ export function useClientTable<T>(opts: UseClientTableOptions<T>): ClientTableSt
   }
 
   function changeSort(key: string) {
-    direction.value = sort.value === key && direction.value === 'asc' ? 'desc' : 'asc'
+    direction.value = nextSortDirection(sort.value, direction.value, key)
     sort.value = key
     if (opts.persistSort) {
       writeTableSort(sizeKey(), { sort: sort.value, direction: direction.value })
@@ -158,9 +158,10 @@ export function useClientTable<T>(opts: UseClientTableOptions<T>): ClientTableSt
     if (!opts.single) selectAll()
   }
 
-  function navigate(dir: PageDirection) {
-    if (dir === 'previous' && pageIndex.value > 0) pageIndex.value -= 1
-    if (dir === 'next' && pageIndex.value + 1 < pageCount.value) pageIndex.value += 1
+  function navigate(dir: PageAction) {
+    if (dir === 'first') pageIndex.value = 0
+    else if (dir === 'previous' && pageIndex.value > 0) pageIndex.value -= 1
+    else if (dir === 'next' && pageIndex.value + 1 < pageCount.value) pageIndex.value += 1
   }
 
   function changePageSize(size: number) {

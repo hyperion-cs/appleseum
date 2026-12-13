@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { minSearchLength } from '../api/types.ts'
-import type { PageDirection } from '../api/pagination.ts'
+import type { PageAction } from '../api/pagination.ts'
 import { t } from '../i18n/index.ts'
 import DataTable from '../components/DataTable.vue'
 import Icon from '../components/Icon.vue'
@@ -14,9 +14,10 @@ interface AppTableList {
   readonly total: number
   readonly limit: number
   readonly automatic: boolean
+  readonly canFirst: boolean
   readonly loading: boolean
   readonly slow: boolean
-  readonly navigating: PageDirection | ''
+  readonly navigating: PageAction | ''
   readonly sort: string
   readonly direction: string
   readonly allSelected: boolean
@@ -26,7 +27,7 @@ interface AppTableList {
   choosePageSize(size: number): void
   fitPageSize(size: number): void
   autoPageSize(): void
-  navigate(to: PageDirection): void
+  navigate(to: PageAction): void
 }
 
 defineProps<{
@@ -63,6 +64,7 @@ defineEmits<{ toggleAll: []; menu: [] }>()
     :pagination="{
       size: list.limit,
       total: list.page || list.rows.length ? list.total : undefined,
+      first: list.canFirst,
       previous: list.page?.previous,
       next: list.page?.next,
       disabled: list.loading,

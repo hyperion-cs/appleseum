@@ -8,6 +8,17 @@ export function bundleHasOwnFields(
   )
 }
 
+export function bundleMissingFields(bundle: Pick<Bundle, 'productId' | 'country' | 'categories'>): {
+  category: boolean
+  country: boolean
+} {
+  if (bundle.productId) return { category: false, country: false }
+  return {
+    category: !bundle.categories?.length,
+    country: !bundle.country?.trim(),
+  }
+}
+
 export function parseAliases(raw: string): string[] {
   const seen = new Set<string>()
   const out: string[] = []

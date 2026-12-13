@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/hyperion-cs/appleseum/applekit"
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
@@ -47,6 +48,31 @@ func (s *Service) Details(ctx context.Context, scope db.Scope, mine bool, id str
 		return wire.PackageDetails{}, err
 	}
 	return s.attachPackageVersions(ctx, scope, mine, row.Id, details)
+}
+
+// Rename sets or clears a user-defined display name for a non-store bundle in the library.
+func (s *Service) Rename(ctx context.Context, scope db.Scope, mine bool, id, name string, auth DetailsAuth) (wire.PackageDetails, error) {
+	if auth.Clear != nil {
+		defer auth.Clear()
+	}
+	if !scope.ManagesAll() {
+		return wire.PackageDetails{}, fault.ReadOnly
+	}
+	row, err := s.db.PackageDetailRecord(ctx, scope, id)
+	if err != nil {
+		return wire.PackageDetails{}, err
+	}
+	if row.Status != wire.Done || row.Source == wire.PackageSourceStore || row.Bundle == "" {
+		return wire.PackageDetails{}, fault.ActionUnavailable
+	}
+	if strings.TrimSpace(name) == strings.TrimSpace(row.Name) {
+		name = ""
+	}
+	if err := s.db.SetBundleCustomName(ctx, row.Bundle, name); err != nil {
+		return wire.PackageDetails{}, err
+	}
+	auth.Clear = nil
+	return s.Details(ctx, scope, mine, id, auth)
 }
 
 func (s *Service) attachPackageVersions(ctx context.Context, scope db.Scope, mine bool, id string, details wire.PackageDetails) (wire.PackageDetails, error) {
@@ -105,6 +131,7 @@ func (s *Service) inspectPackageDetails(row db.PackageDetailRow, auth DetailsAut
 		Source:       row.Source,
 		SourceStore:  row.SourceStore,
 		Name:         row.Name,
+		CustomName:   row.CustomName,
 		Bundle:       cmp.Or(row.Bundle, inspected.Metadata.Bundle),
 		Developer:    inspected.ArtistName,
 		DeveloperUrl: inspected.ArtistUrl(),
@@ -114,6 +141,7 @@ func (s *Service) inspectPackageDetails(row db.PackageDetailRow, auth DetailsAut
 		Size:         row.Size,
 		CreatedAt:    row.CreatedAt,
 		CanManage:    row.CanManage,
+		CanRename:    row.CanRename,
 		CodeSign: wire.CodeSignDetails{
 			Status:                 wire.CodeSignStatus(inspected.CodeSign.Status),
 			Integrity:              wire.CodeSignIntegrity(inspected.CodeSign.Integrity),

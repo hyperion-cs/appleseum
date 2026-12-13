@@ -1,10 +1,11 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import {
   pageCursor,
   pageMove,
-  shortenPage,
   type CursorPage,
+  type PageAction,
   type PageDirection,
+  shortenPage,
 } from '../api/pagination.ts'
 import type { PageSizeResource } from './pageSizeStorage.ts'
 import { usePageSizing } from './usePageSizing.ts'
@@ -21,6 +22,9 @@ export function usePager<P extends CursorPage>(
   const { limit, automatic } = sizing
   const cursor = ref('')
   const direction = ref<PageDirection>('next')
+  const pageIndex = ref(0)
+  let pendingPageIndex: number | null = null
+  let steppingFirst = false
   let loaded = limit.value
   const visible = computed(
     () =>
@@ -29,6 +33,34 @@ export function usePager<P extends CursorPage>(
         ? shortenPage(page.value, Math.max(1, limit.value - extraRows()))
         : page.value),
   )
+  watch(
+    cursor,
+    (value) => {
+      if (!value && !steppingFirst) {
+        pendingPageIndex = null
+        pageIndex.value = 0
+      }
+    },
+    { flush: 'sync' },
+  )
+  watch(
+    page,
+    (next) => {
+      if (!next) {
+        pendingPageIndex = null
+        pageIndex.value = 0
+        return
+      }
+      if (pendingPageIndex !== null) {
+        pageIndex.value = next.previous ? pendingPageIndex : 0
+        pendingPageIndex = null
+      } else if (!next.previous) {
+        pageIndex.value = 0
+      }
+    },
+    { flush: 'sync' },
+  )
+  const canFirst = computed(() => pageIndex.value >= 2 && Boolean(visible.value?.previous))
 
   // A refresh repeats the loaded request, so a fitted page keeps its size and boundary.
   function query(filters: URLSearchParams, refresh = false) {
@@ -41,10 +73,20 @@ export function usePager<P extends CursorPage>(
     return filters.toString()
   }
 
-  function step(to: PageDirection) {
+  function step(to: PageAction) {
+    if (to === 'first') {
+      if (!canFirst.value) return false
+      pendingPageIndex = 0
+      steppingFirst = true
+      cursor.value = ''
+      steppingFirst = false
+      direction.value = 'next'
+      return true
+    }
     if (!visible.value?.[to]) return false
     cursor.value = pageCursor(visible.value, to)
     direction.value = to
+    pendingPageIndex = to === 'next' ? pageIndex.value + 1 : Math.max(0, pageIndex.value - 1)
     return true
   }
 
@@ -75,6 +117,7 @@ export function usePager<P extends CursorPage>(
     cursor,
     direction,
     visible,
+    canFirst,
     query,
     step,
     fitPageSize,

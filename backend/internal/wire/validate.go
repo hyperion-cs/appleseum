@@ -14,7 +14,8 @@ import (
 
 const (
 	MaxSelectionSize  = 512
-	MaxPageSize       = 128
+	MaxPageSize       = 1_024
+	PublicMaxPageSize = 256
 	MinSearchLength   = 2
 	MaxFilenameBytes  = 512
 	MaxMetadataLength = 256
@@ -35,7 +36,15 @@ const (
 )
 
 // StoreSortKeys lists the sortable columns supported by the Store catalog.
-var StoreSortKeys = []string{"name", "releasedAt", "size"}
+var StoreSortKeys = []string{"name", "releasedAt", "size", "publishedAt"}
+
+// MaxPageSizeFor returns the maximum page size enforced for the server visibility mode.
+func MaxPageSizeFor(public bool) int {
+	if public {
+		return PublicMaxPageSize
+	}
+	return MaxPageSize
+}
 
 // Store validation predicates delegated to storeindex so API handlers stay decoupled from codec internals.
 func ValidCategoryId(value string) bool { return storeindex.ValidCategoryId(value) }
@@ -293,4 +302,8 @@ func (r LibraryVersionsRequest) Validate() error {
 		return fault.SelectionTooLarge
 	}
 	return invalid(distinctUuids(r.Ids))
+}
+
+func (r RenamePackageRequest) Validate() error {
+	return invalid(Text(strings.TrimSpace(r.Name), MaxMetadataLength))
 }

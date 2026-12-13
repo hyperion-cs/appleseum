@@ -23,7 +23,7 @@ func (a *Server) storeCatalog(r *http.Request, v visit) (wire.StoreCatalogPage, 
 	if storeId != "" && !wire.ValidStoreId(storeId) {
 		return wire.StoreCatalogPage{}, fault.InvalidRequest
 	}
-	query, err := listQuery(r.URL.Query(), wire.StoreTable)
+	query, err := a.listQuery(r.URL.Query(), wire.StoreTable)
 	if err != nil {
 		return wire.StoreCatalogPage{}, err
 	}

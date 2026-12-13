@@ -1,6 +1,14 @@
-import { maxPageSize, productName } from '../api/types.ts'
+import { computed, ref } from 'vue'
+import { maxPageSize, productName, publicMaxPageSize } from '../api/types.ts'
 import { defPageSize, defVersionPageSize } from '../api/pagination.ts'
 import { browserStorage } from '../platform/browser.ts'
+
+const ceiling = ref(maxPageSize)
+export const pageSizeLimit = computed(() => ceiling.value)
+
+export function setPageSizeLimit(publicMode: boolean) {
+  ceiling.value = publicMode ? publicMaxPageSize : maxPageSize
+}
 
 const legacyVersionPageSize = 10
 const defFilterPageSize = 5
@@ -84,7 +92,7 @@ export function hasPageSize(resource: PageSizeResource) {
 }
 
 export function readPageSize(resource: PageSizeResource) {
-  return savedPageSize(resource) ?? defSize(resource)
+  return Math.min(savedPageSize(resource) ?? defSize(resource), ceiling.value)
 }
 
 export function writePageSize(resource: PageSizeResource, value: number) {

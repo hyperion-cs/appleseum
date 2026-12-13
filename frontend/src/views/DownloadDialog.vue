@@ -100,6 +100,7 @@ function versionMeta(item: { releasedAt?: string; latest?: boolean }): string {
           :pagination="{
             size: picker.limit,
             total: picker.page?.total,
+            first: picker.canFirst,
             previous: picker.page?.previous,
             next: picker.page?.next,
             disabled: picker.loading || busy,

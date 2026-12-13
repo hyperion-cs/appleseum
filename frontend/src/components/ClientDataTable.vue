@@ -142,6 +142,7 @@ defineExpose({
     :pagination="{
       size: table.limit.value,
       total: table.filtered.value.length,
+      first: table.pageIndex.value >= 2,
       previous: table.pageIndex.value > 0,
       next: table.pageIndex.value + 1 < table.pageCount.value,
       pending: '',

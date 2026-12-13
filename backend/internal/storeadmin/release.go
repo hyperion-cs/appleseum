@@ -491,9 +491,12 @@ func (s *Service) Publish(ctx context.Context, owner, repo string) (wire.StorePu
 	diff := storeindex.ComputeDiff(latestIdx, idx)
 
 	nextTag := storeindex.NextReleaseId(s.now(), publishedTags)
+	publishTime := s.now().UTC().Format(time.RFC3339)
+	stamped := storeindex.StampPublishedAt(&idx, publishTime)
 	notes := storeindex.FormatReleaseNotes(idx, latestIdx, diff)
 	retagged := false
-	needMetaRefresh := draftRel.TagName != nextTag ||
+	needMetaRefresh := stamped > 0 ||
+		draftRel.TagName != nextTag ||
 		idx.ReleaseId != nextTag ||
 		findAsset(draftRel.Assets, storeindex.IndexArchiveFilename) == nil ||
 		findAsset(draftRel.Assets, storeindex.LegacyIndexArchiveFilename) == nil ||
