@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -117,6 +118,18 @@ type App struct {
 	closeErr  error
 }
 
+func lockError(err error, ish bool) error {
+	// iSH's realfs_flock returns raw -1 instead of mapping errno on EWOULDBLOCK,
+	// which surfaces to Linux/386 processes as bare syscall.EPERM.
+	if err == nil || (ish && errors.Is(err, syscall.EPERM) && !errors.As(err, new(*os.PathError))) {
+		if ish {
+			return errors.New("data directory is already in use (another Appleseum instance is running; in iSH it may have been started via the quick-launch shortcut)")
+		}
+		return errors.New("data directory is already in use")
+	}
+	return err
+}
+
 // New locks the data directory and starts everything but the listeners.
 func New(cfg Config) (app *App, err error) {
 	if err = cfg.Validate(); err != nil {
@@ -135,7 +148,7 @@ func New(cfg Config) (app *App, err error) {
 	a.lock = flock.New(filepath.Join(cfg.DataDir, ".lock"))
 	if locked, err := a.lock.TryLock(); err != nil || !locked {
 		a.lock = nil
-		return nil, cmp.Or(err, errors.New("data directory is already in use"))
+		return nil, lockError(err, cfg.Ish)
 	}
 	if a.db, err = db.Open(cfg.DataDir); err != nil {
 		return nil, err

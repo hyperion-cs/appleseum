@@ -3,6 +3,7 @@ package app
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -237,4 +239,30 @@ func TestShutdownRemovesSharesCreatedByAcceptedRequest(t *testing.T) {
 		t.Fatalf("accepted share request failed: %d %s", out.Code, out.Body.String())
 	}
 	checkStorage(t, conn, dir, 0)
+}
+
+func TestLockError(t *testing.T) {
+	if got := lockError(nil, false); got == nil || got.Error() != "data directory is already in use" {
+		t.Fatalf("lockError(nil, false) = %v, want %q", got, "data directory is already in use")
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "nil", err: nil},
+		{name: "bare_eperm", err: syscall.EPERM},
+	} {
+		got := lockError(tc.err, true)
+		if got == nil || !strings.Contains(got.Error(), "data directory is already in use") || !strings.Contains(got.Error(), "quick-launch shortcut") {
+			t.Fatalf("lockError(%s, true) = %v, want iSH already-in-use message", tc.name, got)
+		}
+	}
+
+	pathErr := &os.PathError{Op: "open", Path: "/tmp/.lock", Err: syscall.EPERM}
+	if got := lockError(pathErr, true); !errors.Is(got, pathErr) || strings.Contains(got.Error(), "already in use") {
+		t.Fatalf("lockError(PathError, true) = %v, want preserved %v", got, pathErr)
+	}
+	if got := lockError(syscall.EPERM, false); !errors.Is(got, syscall.EPERM) || strings.Contains(got.Error(), "already in use") {
+		t.Fatalf("lockError(EPERM, false) = %v, want preserved EPERM", got)
+	}
 }
