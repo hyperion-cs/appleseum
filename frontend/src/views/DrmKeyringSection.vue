@@ -3,6 +3,7 @@ import { useTimeoutFn } from '@vueuse/core'
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
+import { nextSortDirection } from '../api/pagination.ts'
 import { matchesSearch, prepareSearchQuery } from '../api/searchNorm.ts'
 import type { DrmKeyExport, DrmKeyList, DrmKeySource, DrmKeySummary, State } from '../api/types.ts'
 import { useAlive, useLatest } from '../composables/lifetime.ts'
@@ -124,11 +125,12 @@ const pager = useClientPagination(() => sorted.value, {
 })
 
 const allFilteredSelected = computed(
-  () => filtered.value.length > 0 && filtered.value.every((item) => selected.value.has(item.dsid)),
+  () =>
+    filtered.value.length > 0 &&
+    selected.value.size === filtered.value.length &&
+    filtered.value.every((item) => selected.value.has(item.dsid)),
 )
-const someFilteredSelected = computed(
-  () => filtered.value.some((item) => selected.value.has(item.dsid)) && !allFilteredSelected.value,
-)
+const someFilteredSelected = computed(() => selected.value.size > 0 && !allFilteredSelected.value)
 const selectedItems = computed(() => items.value.filter((item) => selected.value.has(item.dsid)))
 
 watch(query, () => {
@@ -143,7 +145,7 @@ watch(items, (list) => {
 
 function changeSort(key: string) {
   errorCode.value = ''
-  direction.value = sort.value === key && direction.value === 'asc' ? 'desc' : 'asc'
+  direction.value = nextSortDirection(sort.value, direction.value, key)
   sort.value = key
   pager.pageIndex.value = 0
 }
@@ -308,7 +310,7 @@ onMounted(() => {
       :selection="{
         checked: allFilteredSelected,
         partial: someFilteredSelected,
-        disabled: busy || !filtered.length,
+        disabled: busy || (!filtered.length && !selected.size),
       }"
       :pagination="pager.pagination(loading || busy)"
       :loading="loading && !items.length"

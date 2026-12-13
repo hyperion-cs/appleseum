@@ -52,15 +52,19 @@ type catalogEntry struct {
 	searchDoc   searchnorm.Doc
 	versions    []mergedVersion
 	latest      mergedVersion
+	publishedAt string
+	downloads   uint64
 }
 
 type catalogCache struct {
-	entries     []catalogEntry
-	byId        map[string]catalogEntry
-	byBundle    map[string]int
-	bundleIcons map[string]string
-	bundleTags  map[string][]wire.StoreTag
-	facets      wire.StoreFacets
+	entries            []catalogEntry
+	byId               map[string]catalogEntry
+	byBundle           map[string]int
+	bundleIcons        map[string]string
+	bundleTags         map[string][]wire.StoreTag
+	bundleDescriptions map[string]storeindex.LocalizedText
+	facets             wire.StoreFacets
+	hasStats           bool
 }
 
 type storeRow struct {
@@ -78,7 +82,16 @@ type storeDownloadChoice struct {
 func (s *Service) Stores(ctx context.Context) wire.StoreListResult {
 	out := make([]wire.StoreSourceInfo, 0, len(s.order))
 	for _, id := range s.order {
-		out = append(out, s.snapshotInfo(ctx, s.stores[id]))
+		entry := s.stores[id]
+		if entry.cfg.Draft && entry.cfg.LocalSnapshot != nil {
+			idx, _, _, info, err := s.localSnapshot(ctx, entry)
+			if err != nil || idx == nil {
+				continue
+			}
+			out = append(out, info)
+			continue
+		}
+		out = append(out, s.snapshotInfo(ctx, entry))
 	}
 	return wire.StoreListResult{
 		Stores:   out,
@@ -125,7 +138,7 @@ func (s *Service) Catalog(ctx context.Context, scope db.Scope, storeId string, q
 	if err != nil {
 		return wire.StoreCatalogPage{}, err
 	}
-	sortKey, err := validateStoreSort(q)
+	sortKey, err := validateStoreSort(q, cache.hasStats)
 	if err != nil {
 		return wire.StoreCatalogPage{}, err
 	}
@@ -249,6 +262,7 @@ func (s *Service) Versions(ctx context.Context, scope db.Scope, req wire.StoreVe
 			Categories:   ce.categories,
 			Tags:         ce.tags,
 			Aliases:      ce.aliases,
+			Downloads:    ce.downloads,
 			Versions:     versions,
 		})
 	}
@@ -414,16 +428,19 @@ func (s *Service) libraryMatcher(ctx context.Context, scope db.Scope) (*libraryM
 	return m, nil
 }
 
-func buildCatalogCache(idx *storeindex.Index) *catalogCache {
+func buildCatalogCache(idx *storeindex.Index, bundleStats map[string]uint64) *catalogCache {
 	cache := &catalogCache{
-		byId:        make(map[string]catalogEntry),
-		byBundle:    make(map[string]int),
-		bundleIcons: make(map[string]string),
-		bundleTags:  make(map[string][]wire.StoreTag),
+		byId:               make(map[string]catalogEntry),
+		byBundle:           make(map[string]int),
+		bundleIcons:        make(map[string]string),
+		bundleTags:         make(map[string][]wire.StoreTag),
+		bundleDescriptions: make(map[string]storeindex.LocalizedText),
+		hasStats:           len(bundleStats) > 0,
 		facets: wire.StoreFacets{
-			Countries:  []string{},
-			Categories: []wire.StoreCategory{},
-			Tags:       []wire.StoreTag{},
+			Countries:     []string{},
+			CountryCounts: make(map[string]int),
+			Categories:    []wire.StoreCategory{},
+			Tags:          []wire.StoreTag{},
 		},
 	}
 	if idx == nil {
@@ -449,6 +466,9 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 				cache.bundleTags[b.Id] = bTags
 			}
 		}
+		if len(b.Description) > 0 {
+			cache.bundleDescriptions[b.Id] = b.Description.Clone()
+		}
 		if b.ProductId != "" {
 			bundlesByProd[b.ProductId] = append(bundlesByProd[b.ProductId], b)
 		} else {
@@ -472,19 +492,28 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 	appendEntry := func(ce catalogEntry) {
 		ce.nameKey = encodeNameKey(ce.name)
 		pos := len(cache.entries)
-		cache.entries = append(cache.entries, ce)
-		cache.byId[ce.id] = ce
+		seenBundles := make(map[string]bool, len(ce.versions))
 		for _, mv := range ce.versions {
-			if mv.bundle.Id == "" {
+			bid := mv.bundle.Id
+			if bid == "" {
 				continue
 			}
-			if _, seen := cache.byBundle[mv.bundle.Id]; !seen {
-				cache.byBundle[mv.bundle.Id] = pos
+			if _, seen := cache.byBundle[bid]; !seen {
+				cache.byBundle[bid] = pos
 			}
-			if mv.bundle.Icon != "" && cache.bundleIcons[mv.bundle.Id] == "" {
-				cache.bundleIcons[mv.bundle.Id] = mv.bundle.Icon
+			if mv.bundle.Icon != "" && cache.bundleIcons[bid] == "" {
+				cache.bundleIcons[bid] = mv.bundle.Icon
+			}
+			if !seenBundles[bid] {
+				seenBundles[bid] = true
+				ce.downloads += bundleStats[bid]
+			}
+			if mv.ver.PublishedAt > ce.publishedAt {
+				ce.publishedAt = mv.ver.PublishedAt
 			}
 		}
+		cache.entries = append(cache.entries, ce)
+		cache.byId[ce.id] = ce
 	}
 
 	for _, prod := range idx.Products {
@@ -502,27 +531,19 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 		latest := allVers[0]
 		icon := prod.Icon
 		country := prod.Country
-		if country == "" {
-			country = latest.bundle.Country
-		}
 
-		catIds := make([]string, 0, len(prod.Categories))
-		catIds = append(catIds, prod.Categories...)
-		var bundleAliases []string
 		searchFields := []string{prod.Name}
 		searchFields = append(searchFields, prod.Aliases...)
 		for _, b := range members {
-			catIds = append(catIds, b.Categories...)
-			bundleAliases = append(bundleAliases, b.Aliases...)
-			searchFields = appendBundleSearchFields(searchFields, b)
+			searchFields = appendBundleSearchFields(searchFields, b, false)
 		}
 
-		cats, catSet, catSearch, catAliases := resolveCategories(catIds, catById, catSortKey)
+		cats, catSet, catSearch, catAliases := resolveCategories(prod.Categories, catById, catSortKey)
 		tags, tagSet, tagSearch, tagAliases := resolveTags(prod.Tags, tagById)
 		searchFields = append(searchFields, catSearch...)
 		searchFields = append(searchFields, tagSearch...)
 
-		aliases := collectUniqueStrings(prod.Aliases, bundleAliases, catAliases, tagAliases)
+		aliases := collectUniqueStrings(prod.Aliases, catAliases, tagAliases)
 		appendEntry(catalogEntry{
 			id:          "product:" + prod.Id,
 			productId:   prod.Id,
@@ -551,7 +572,7 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 		latest := allVers[0]
 		cats, catSet, catSearch, catAliases := resolveCategories(b.Categories, catById, catSortKey)
 		tags, tagSet, tagSearch, tagAliases := resolveTags(b.Tags, tagById)
-		searchFields := appendBundleSearchFields(nil, b)
+		searchFields := appendBundleSearchFields(nil, b, true)
 		searchFields = append(searchFields, catSearch...)
 		searchFields = append(searchFields, tagSearch...)
 
@@ -575,14 +596,14 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 	}
 
 	// Build facets from the full unfiltered catalog.
-	countrySet := make(map[string]bool)
+	countryCounts := make(map[string]int)
 	usedCats := make(map[string]wire.StoreCategory)
 	usedTags := make(map[string]wire.StoreTag)
 	for _, ce := range cache.entries {
 		if ce.country == "" {
 			cache.facets.HasNoCountry = true
 		} else {
-			countrySet[ce.country] = true
+			countryCounts[ce.country]++
 		}
 		for _, c := range ce.categories {
 			usedCats[c.Id] = c
@@ -591,10 +612,16 @@ func buildCatalogCache(idx *storeindex.Index) *catalogCache {
 			usedTags[t.Id] = t
 		}
 	}
-	for c := range countrySet {
+	cache.facets.CountryCounts = countryCounts
+	for c := range countryCounts {
 		cache.facets.Countries = append(cache.facets.Countries, c)
 	}
-	slices.Sort(cache.facets.Countries)
+	slices.SortFunc(cache.facets.Countries, func(a, b string) int {
+		if c := cmp.Compare(countryCounts[b], countryCounts[a]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
 	for _, c := range usedCats {
 		cache.facets.Categories = append(cache.facets.Categories, c)
 	}
@@ -688,12 +715,15 @@ func resolveTags(ids []string, tagById map[string]storeindex.Tag) ([]wire.StoreT
 	return out, set, searchFields, aliases
 }
 
-func appendBundleSearchFields(dst []string, b storeindex.Bundle) []string {
+func appendBundleSearchFields(dst []string, b storeindex.Bundle, includeAliases bool) []string {
 	dst = append(dst, b.Name, b.Id, b.DeveloperName)
 	if b.AppStoreId > 0 {
 		dst = append(dst, strconv.FormatUint(b.AppStoreId, 10))
 	}
-	return append(dst, b.Aliases...)
+	if includeAliases {
+		dst = append(dst, b.Aliases...)
+	}
+	return dst
 }
 
 func compareStoreTags(a, b wire.StoreTag) int {
@@ -795,17 +825,23 @@ func matchesAnyKey(have, want map[string]bool) bool {
 	return false
 }
 
-func validateStoreSort(q db.Query) (sortKey string, err error) {
+func validateStoreSort(q db.Query, hasStats bool) (sortKey string, err error) {
 	sortKey = q.Sort
 	numeric := false
+	defSort := "name"
+	if hasStats {
+		defSort = "popularity"
+	}
 	switch sortKey {
-	case "", "name":
-		sortKey = "name"
+	case "", "popularity":
+		sortKey = defSort
+	case "name":
 	case "relevance":
 		if strings.TrimSpace(q.Search) == "" {
-			sortKey = "name"
+			sortKey = defSort
 		}
 	case "releasedAt":
+	case "publishedAt":
 	case "size":
 		numeric = true
 	default:
@@ -821,17 +857,39 @@ func validateStoreSort(q db.Query) (sortKey string, err error) {
 	return sortKey, nil
 }
 
+func popularityKey(entry catalogEntry) string {
+	return fmt.Sprintf("%020d:%s", math.MaxUint64-entry.downloads, entry.nameKey)
+}
+
 func storeSortValue(r storeRow, sortKey string) (text string, num float64) {
 	switch sortKey {
 	case "size":
 		return "", float64(r.entry.latest.ver.File.Size)
 	case "releasedAt":
 		return r.entry.latest.ver.ReleasedAt, 0
+	case "publishedAt":
+		if r.entry.publishedAt == "" {
+			return "", 0
+		}
+		return r.entry.publishedAt + "|" + popularityKey(r.entry), 0
+	case "popularity":
+		return popularityKey(r.entry), 0
 	case "relevance":
-		return fmt.Sprintf("%02d:%s", r.rank, r.entry.nameKey), 0
+		return fmt.Sprintf("%02d:%s", r.rank, popularityKey(r.entry)), 0
 	default:
 		return r.entry.nameKey, 0
 	}
+}
+
+func compareNullsLast(aText, bText string) (int, bool) {
+	aHas, bHas := aText != "", bText != ""
+	if aHas == bHas {
+		return 0, aHas
+	}
+	if aHas {
+		return -1, false
+	}
+	return 1, false
 }
 
 func compareCatalogRows(a, b storeRow, sortKey string, desc bool) int {
@@ -842,20 +900,23 @@ func compareCatalogRows(a, b storeRow, sortKey string, desc bool) int {
 
 func compareKeyValues(aText string, aNum float64, aId, bText string, bNum float64, bId, sortKey string, desc bool) int {
 	switch sortKey {
-	case "releasedAt":
-		aHas := aText != ""
-		bHas := bText != ""
-		if aHas != bHas {
-			if aHas {
-				return -1
-			}
-			return 1
+	case "releasedAt", "publishedAt":
+		diff, bothPresent := compareNullsLast(aText, bText)
+		if diff != 0 {
+			return diff
 		}
-		if c := cmp.Compare(aText, bText); c != 0 {
-			if desc {
-				return -c
+		if bothPresent {
+			aMain, aTie, _ := strings.Cut(aText, "|")
+			bMain, bTie, _ := strings.Cut(bText, "|")
+			if c := cmp.Compare(aMain, bMain); c != 0 {
+				if desc {
+					return -c
+				}
+				return c
 			}
-			return c
+			if c := cmp.Compare(aTie, bTie); c != 0 {
+				return c
+			}
 		}
 	case "size":
 		if c := cmp.Compare(aNum, bNum); c != 0 {
@@ -922,6 +983,7 @@ func buildCatalogItem(storeId string, r storeRow, sortKey string) wire.StoreCata
 		Build:        ce.latest.ver.Build,
 		MinimumOs:    ce.latest.ver.MinOs,
 		ReleasedAt:   ce.latest.ver.ReleasedAt,
+		PublishedAt:  ce.publishedAt,
 		Size:         int64(ce.latest.ver.File.Size),
 		VersionCount: len(ce.versions),
 		InLibrary:    r.inLibrary,

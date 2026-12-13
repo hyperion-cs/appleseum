@@ -117,6 +117,6 @@ func ParseQuery(query url.Values) (Filter, paging.Page, error) {
 	if err != nil {
 		return Filter{}, paging.Page{}, err
 	}
-	page, err := paging.ParsePage(query.Get("limit"), query.Get("cursor"), query.Get("move"), DefPageLimit)
+	page, err := paging.ParsePage(query.Get("limit"), query.Get("cursor"), query.Get("move"), DefPageLimit, wire.MaxPageSize)
 	return filter, page, err
 }

@@ -97,56 +97,60 @@ func (d *Db) storeProductIdExpr(alias string) (string, []any) {
 	return expr, args
 }
 
-func (d *Db) storeDisplayNameExpr(alias string) (string, []any) {
+// packageDisplayNameExpr resolves the display name for a package: store product name
+// for Store apps when available, or user-defined custom_name from bundle_meta otherwise.
+func (d *Db) packageDisplayNameExpr(alias string) (string, []any) {
 	p := prefixAlias(alias)
 	sub, args := storeBundleSubquery(alias, "sb", "CASE WHEN sb.product_id!='' AND sb.display_name!='' THEN sb.display_name ELSE "+p+"name END", d.fallbackStore())
-	expr := "CASE WHEN " + p + "source='store' AND " + p + "bundle!='' THEN COALESCE(" + sub + "," + p + "name) ELSE " + p + "name END"
+	custom := bundleCustomNameSubquery(p + "bundle")
+	expr := "CASE WHEN " + p + "source='store' AND " + p + "bundle!='' THEN COALESCE(" + sub + "," + p + "name) WHEN " + p + "bundle!='' THEN COALESCE(NULLIF(" + custom + ",'')," + p + "name) ELSE " + p + "name END"
 	return expr, args
 }
 
-func (d *Db) groupKeyExpr(scope Scope, alias string) (string, []any) {
+func (d *Db) groupKeyExpr(alias string) (string, []any) {
 	prodExpr, args := d.storeProductIdExpr(alias)
-	return d.groupKeyFromProductExpr(scope, alias, prodExpr), args
+	return d.groupKeyFromProductExpr(alias, prodExpr), args
 }
 
-func (d *Db) groupKeyFromProductExpr(scope Scope, alias, prodExpr string) string {
+func (d *Db) groupKeyFromProductExpr(alias, prodExpr string) string {
 	p := prefixAlias(alias)
 	prodRef := "NULLIF((" + prodExpr + "),'')"
-	base := "COALESCE('sp:'||" + prodRef + ", CASE WHEN " + p + "bundle!='' THEN 'b:'||" + p + "bundle WHEN " + p + "app_id>0 THEN 'a:'||" + p + "app_id ELSE 'p:'||" + p + "id END)"
-	if scope.Public && !scope.SharedLibrary {
-		return p + "account_id||':'||(" + base + ")"
-	}
-	return base
+	return "COALESCE('sp:'||" + prodRef + ", CASE WHEN " + p + "bundle!='' THEN 'b:'||" + p + "bundle WHEN " + p + "app_id>0 THEN 'a:'||" + p + "app_id ELSE 'p:'||" + p + "id END)"
 }
 
-func appendBundleMatchForm(conds []string, args []any, words []string, compact string) ([]string, []any) {
+func appendBundleMatchForm(tableAlias string, conds []string, args []any, words []string, compact string) ([]string, []any) {
 	if len(words) > 0 {
 		wordConds := make([]string, len(words))
 		for i, w := range words {
-			wordConds[i] = "instr(sb.search_norm, ?) > 0"
+			wordConds[i] = "instr(" + tableAlias + ".search_norm, ?) > 0"
 			args = append(args, w)
 		}
 		conds = append(conds, "("+strings.Join(wordConds, " AND ")+")")
 	}
 	if compact != "" {
-		conds = append(conds, "instr(sb.search_compact, ?) > 0")
+		conds = append(conds, "instr("+tableAlias+".search_compact, ?) > 0")
 		args = append(args, compact)
 	}
 	return conds, args
 }
 
-func storeBundleMatchPredicate(alias string, q searchnorm.Query, defStore string) (string, []any) {
+func searchMatchClauses(tableAlias string, q searchnorm.Query) ([]string, []any) {
 	if q.Norm == "" {
-		return "0", nil
+		return nil, nil
 	}
-	p := prefixAlias(alias)
-	conds, args := appendBundleMatchForm(nil, nil, q.Words, q.Compact)
+	conds, args := appendBundleMatchForm(tableAlias, nil, nil, q.Words, q.Compact)
 	if q.Translit != "" && (q.Translit != q.Norm || q.TranslitCompact != q.Compact) {
-		conds, args = appendBundleMatchForm(conds, args, q.TranslitWords, q.TranslitCompact)
+		conds, args = appendBundleMatchForm(tableAlias, conds, args, q.TranslitWords, q.TranslitCompact)
 	}
+	return conds, args
+}
+
+func storeBundleMatchPredicate(alias string, q searchnorm.Query, defStore string) (string, []any) {
+	conds, args := searchMatchClauses("sb", q)
 	if len(conds) == 0 {
 		return "0", nil
 	}
+	p := prefixAlias(alias)
 	sub, subArgs := storeBundleSubquery(alias, "sb2", "sb2.store_id", defStore)
 	pred := "(" + p + "source='store' AND " + p + "bundle!='' AND EXISTS(" +
 		"SELECT 1 FROM store_index_bundles sb" +
@@ -155,14 +159,32 @@ func storeBundleMatchPredicate(alias string, q searchnorm.Query, defStore string
 	return pred, slices.Concat(subArgs, args)
 }
 
+func (d *Db) extraPackageSearchPredicates(alias, query string) ([]string, []any) {
+	q := searchnorm.PrepareQuery(query)
+	var conds []string
+	var args []any
+	if storePred, storeArgs := storeBundleMatchPredicate(alias, q, d.fallbackStore()); storePred != "0" {
+		conds = append(conds, storePred)
+		args = append(args, storeArgs...)
+	}
+	if metaPred, metaArgs := bundleMetaMatchPredicate(alias, q); metaPred != "0" {
+		conds = append(conds, metaPred)
+		args = append(args, metaArgs...)
+	}
+	return conds, args
+}
+
 func (d *Db) librarySearchFilter(where string, args []any, query string) (string, []any) {
 	if query == "" {
 		return where, args
 	}
 	ids, ftsArgs := searchIds(packageSearch, query)
-	storePred, storeArgs := storeBundleMatchPredicate("", searchnorm.PrepareQuery(query), d.fallbackStore())
-	if storePred == "0" {
-		return where + " AND id IN (" + ids + ")", append(args, ftsArgs...)
+	conds := []string{"id IN (" + ids + ")"}
+	extraConds, extraArgs := d.extraPackageSearchPredicates("", query)
+	conds = append(conds, extraConds...)
+	allArgs := slices.Concat(args, ftsArgs, extraArgs)
+	if len(conds) == 1 {
+		return where + " AND " + conds[0], allArgs
 	}
-	return where + " AND (id IN (" + ids + ") OR " + storePred + ")", slices.Concat(args, ftsArgs, storeArgs)
+	return where + " AND (" + strings.Join(conds, " OR ") + ")", allArgs
 }

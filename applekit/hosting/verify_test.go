@@ -114,3 +114,43 @@ func TestManifestDnsVerificationCancellation(t *testing.T) {
 		t.Fatal("parent cancellation was not preserved", err)
 	}
 }
+
+func TestManifestDnsVerificationAutoResolver(t *testing.T) {
+	t.Run("skips DNS check when Bonjour is present", func(t *testing.T) {
+		h := Config{Resolver: Auto, BonjourName: "phone-example.local", Ish: true, LocalHosts: []string{"127.0.0.1"}, HttpPort: "8080", ManifestPort: "8443"}
+		r := Request{Host: "127.0.0.1:8080", LocalIp: net.ParseIP("127.0.0.1"), ClientIp: net.ParseIP("127.0.0.1")}
+		if h.RequiresManifestHostCheck(r) {
+			t.Fatal("unexpected DNS check when Bonjour is available")
+		}
+		if err := h.VerifyManifestHost(context.Background(), r, func(context.Context, string) ([]net.IPAddr, error) {
+			t.Fatal("queried DNS when Bonjour is available")
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("verifies nip alias on fallback", func(t *testing.T) {
+		h := Config{Resolver: Auto, Ish: true, LocalHosts: []string{"127.0.0.1", "192.168.50.10"}, HttpPort: "8080", ManifestPort: "8443"}
+		sameReq := Request{Host: "127.0.0.1:8080", LocalIp: net.ParseIP("127.0.0.1"), ClientIp: net.ParseIP("127.0.0.1")}
+		var queried string
+		err := h.VerifyManifestHost(context.Background(), sameReq, func(_ context.Context, host string) ([]net.IPAddr, error) {
+			queried = host
+			return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
+		})
+		if err != nil || queried != "7f000001.nip.io." {
+			t.Fatalf("fallback verify: queried=%q err=%v", queried, err)
+		}
+
+		otherReq := Request{Host: "192.168.50.10:8080", LocalIp: net.ParseIP("192.168.50.10"), ClientIp: net.ParseIP("192.168.50.11")}
+		if h.RequiresManifestHostCheck(otherReq) {
+			t.Fatal("unexpected DNS check for another device")
+		}
+		if err := h.VerifyManifestHost(context.Background(), otherReq, func(context.Context, string) ([]net.IPAddr, error) {
+			t.Fatal("queried DNS for another device")
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

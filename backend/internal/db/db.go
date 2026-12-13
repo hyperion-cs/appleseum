@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,25 @@ func New(conn *sql.DB, dir string) *Db { return &Db{conn: conn, dir: dir} }
 func (d *Db) Directory() string { return d.dir }
 
 func (d *Db) PackagePath(id string) string { return filepath.Join(d.dir, "packages", id+".ipa") }
+
+func (d *Db) BlobPath(sha256 string) string {
+	return filepath.Join(d.dir, "packages", sha256+".ipa")
+}
+
+func (d *Db) PackageFilePath(id, blobSha256 string) string {
+	if blobSha256 != "" {
+		return d.BlobPath(blobSha256)
+	}
+	return d.PackagePath(id)
+}
+
+func ValidBlobSha256(value string) bool {
+	if len(value) != 64 || strings.ToLower(value) != value {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
 
 func (d *Db) IconPath(name string) string { return filepath.Join(d.dir, "icons", name) }
 

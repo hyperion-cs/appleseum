@@ -2,6 +2,26 @@ export const defPageSize = 10
 export const defVersionPageSize = 3
 
 export type PageDirection = 'previous' | 'next'
+export type PageAction = 'first' | PageDirection
+
+const descFirstSortKeys = new Set([
+  'publishedAt',
+  'releasedAt',
+  'purchasedAt',
+  'createdAt',
+  'updatedAt',
+  'version',
+  'versions',
+])
+
+export function nextSortDirection(
+  currentSort: string,
+  currentDirection: 'asc' | 'desc',
+  nextSort: string,
+): 'asc' | 'desc' {
+  if (currentSort === nextSort) return currentDirection === 'asc' ? 'desc' : 'asc'
+  return descFirstSortKeys.has(nextSort) ? 'desc' : 'asc'
+}
 type CursorItem = { cursor?: string }
 export type CursorPage<T extends CursorItem = CursorItem> = {
   items: T[]

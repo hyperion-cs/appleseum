@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { apiErrorCode, sessionEnded } from '../api/errors.ts'
 import { createCache } from '../api/pageCache.ts'
-import { pageCursor, pageMove, type PageDirection } from '../api/pagination.ts'
+import { pageCursor, pageMove, type PageAction, type PageDirection } from '../api/pagination.ts'
 import type { DownloadVersion, VersionPage } from '../api/types.ts'
 import { loadVersionPage } from '../api/versions.ts'
 import { deviceOs, osCompatibility } from '../platform/device.ts'
@@ -24,11 +24,13 @@ export function useVersionPicker(
   const page = ref<VersionPage | null>(null)
   const cursor = ref('')
   const move = ref<PageDirection | ''>('')
+  const pageIndex = ref(0)
+  let pendingPage: number | null = null
   // Cursors are valid only within the revision of the list they came from.
   const revision = ref('')
   const loading = ref(false)
   const progress = ref(0)
-  const navigating = ref<PageDirection | ''>('')
+  const navigating = ref<PageAction | ''>('')
   const errorCode = ref('')
   const pages = createCache<VersionPage>()
   let controller: AbortController | undefined
@@ -47,25 +49,37 @@ export function useVersionPicker(
     navigating.value = ''
   }
 
+  const canFirst = computed(() => pageIndex.value >= 2 && Boolean(page.value?.previous))
+
   function reset() {
     page.value = null
     cursor.value = revision.value = move.value = ''
+    pageIndex.value = 0
+    pendingPage = null
   }
 
-  async function load(token = '', direction: PageDirection | '' = '', fresh = false) {
+  async function load(
+    token = '',
+    action: PageAction | '' = '',
+    fresh = false,
+    targetPage?: number,
+  ) {
     stop()
     if (!specific.value || !appId.value) return
     const current = latest.start()
     const id = appId.value
     // Retrying a page keeps the direction it was reached by.
-    const navigation = direction || (token === cursor.value ? move.value : '')
+    const navigation: PageDirection | '' =
+      action === 'first' ? '' : action || (token === cursor.value ? move.value : '')
     const key = JSON.stringify([id, limit.value, token, navigation, revision.value])
+    if (targetPage !== undefined) pendingPage = targetPage
+    else if (!token && !action) pendingPage = 0
     move.value = navigation
     cursor.value = token
     errorCode.value = ''
     loading.value = true
     progress.value = 0
-    navigating.value = direction
+    navigating.value = action
     controller = new AbortController()
     try {
       const result =
@@ -88,6 +102,8 @@ export function useVersionPicker(
       names.value[id] = result.name
       page.value = result
       revision.value = result.revision
+      pageIndex.value = result.previous ? (pendingPage ?? pageIndex.value) : 0
+      pendingPage = null
     } catch (e) {
       if (!current()) return
       errorCode.value = apiErrorCode(e)
@@ -104,7 +120,14 @@ export function useVersionPicker(
     }
   }
 
-  const navigate = (to: PageDirection) => load(pageCursor(page.value!, to), to)
+  const navigate = (to: PageAction) => {
+    if (to === 'first') {
+      if (!canFirst.value) return
+      return load('', 'first', false, 0)
+    }
+    const nextPage = to === 'next' ? pageIndex.value + 1 : Math.max(0, pageIndex.value - 1)
+    return load(pageCursor(page.value!, to), to, false, nextPage)
+  }
 
   const retry = () => load(cursor.value, '', true)
 
@@ -130,6 +153,7 @@ export function useVersionPicker(
     page,
     versions,
     limit,
+    canFirst,
     loading,
     progress,
     navigating,

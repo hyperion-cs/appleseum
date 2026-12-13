@@ -102,7 +102,7 @@ function closeDialog() {
       :selection="{
         checked: log.allSelected,
         partial: log.someSelected,
-        disabled: log.selecting || !log.snapshot?.total,
+        disabled: log.selecting || (!log.snapshot?.total && !log.allSelected && !log.someSelected),
       }"
       :loading="!log.snapshot"
       :skeleton-rows="log.limit"
@@ -111,6 +111,7 @@ function closeDialog() {
       :pagination="{
         size: log.limit,
         total: log.snapshot?.total ?? 0,
+        first: log.canFirst,
         previous: log.visiblePage?.previous,
         next: log.visiblePage?.next,
         disabled: log.busy,

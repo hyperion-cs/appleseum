@@ -27,16 +27,6 @@ func saveShareSinfsTx(ctx context.Context, tx *sql.Tx, shareId, packageId string
 	return nil
 }
 
-// SaveSharePackageSinfs stores synthesized .sinf blobs for one package inside an active share.
-func (d *Db) SaveSharePackageSinfs(ctx context.Context, shareId, packageId string, sinfs map[string][]byte) error {
-	if len(sinfs) == 0 {
-		return nil
-	}
-	return d.tx(ctx, func(tx *sql.Tx) error {
-		return saveShareSinfsTx(ctx, tx, shareId, packageId, sinfs)
-	})
-}
-
 // SharePackageSinfs loads all synthesized .sinf blobs for one package inside a share.
 func (d *Db) SharePackageSinfs(ctx context.Context, shareId, packageId string) (map[string][]byte, error) {
 	type pair struct {
@@ -56,20 +46,4 @@ func (d *Db) SharePackageSinfs(ctx context.Context, shareId, packageId string) (
 		out[row.path] = row.sinf
 	}
 	return out, nil
-}
-
-// HasSharePackageSinfs reports whether an active share already holds snapshot .sinf blobs for packageId.
-func (d *Db) HasSharePackageSinfs(ctx context.Context, shareId, packageId string) (bool, error) {
-	return exists(ctx, d.conn, `SELECT 1 FROM share_package_sinfs WHERE share_id=? AND package_id=? LIMIT 1`, shareId, packageId)
-}
-
-// DeleteSharePackageSinfs removes snapshot .sinf blobs for one package inside a share.
-func (d *Db) DeleteSharePackageSinfs(ctx context.Context, shareId, packageId string) error {
-	_, err := d.conn.ExecContext(ctx, `DELETE FROM share_package_sinfs WHERE share_id=? AND package_id=?`, shareId, packageId)
-	return err
-}
-
-// ActiveSharesForPackage returns the IDs of all active shares referencing packageId.
-func (d *Db) ActiveSharesForPackage(ctx context.Context, packageId string) ([]string, error) {
-	return collect(ctx, d.conn, value[string], `SELECT share_id FROM share_packages WHERE package_id=? ORDER BY share_id`, packageId)
 }

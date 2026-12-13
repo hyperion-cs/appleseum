@@ -86,7 +86,10 @@ defineExpose({ refresh: shares.refresh })
       :selection="{
         checked: shares.allSelected,
         partial: shares.someSelected,
-        disabled: shares.stopping || shares.selecting || !shares.page?.total,
+        disabled:
+          shares.stopping ||
+          shares.selecting ||
+          (!shares.page?.total && !shares.allSelected && !shares.someSelected),
       }"
       :loading="shares.loading"
       :empty="!!shares.page && !shares.rows.length"
@@ -94,6 +97,7 @@ defineExpose({ refresh: shares.refresh })
       :pagination="{
         size: shares.limit,
         total: shares.page?.total ?? state.shareCount,
+        first: shares.canFirst,
         previous: shares.visiblePage?.previous,
         next: shares.visiblePage?.next,
         disabled: shares.loading,

@@ -13,7 +13,6 @@ import (
 
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
-	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/storeadmin"
 	"appleseum/backend/internal/wire"
@@ -87,7 +86,7 @@ func (a *Server) storeAdminLibrary(r *http.Request, v visit) (wire.LibraryPage, 
 		return wire.LibraryPage{}, err
 	}
 	for i := range items {
-		items[i].Icon = library.IconUrl(items[i].Icon)
+		items[i].Icon = a.iconUrl(items[i].Icon)
 	}
 	return wire.LibraryPage{
 		Total: int64(len(items)),
@@ -355,6 +354,10 @@ func (a *Server) storeAdminDeleteBundle(r *http.Request, _ visit, owner, repo st
 	return a.storeAdmin.DeleteBundle(r.Context(), owner, repo, bundleId)
 }
 
+func (a *Server) storeAdminDiscardDraft(r *http.Request, _ visit, owner, repo string) (wire.StoreOverview, error) {
+	return a.storeAdmin.DiscardDraft(r.Context(), owner, repo)
+}
+
 func (a *Server) storeAdminPublish(r *http.Request, _ visit, owner, repo string) (wire.StorePublishResult, error) {
 	return a.storeAdmin.Publish(r.Context(), owner, repo)
 }
@@ -370,7 +373,7 @@ func (a *Server) resolveLibraryIpaPath(r *http.Request, scope db.Scope, id strin
 	if row.Status != wire.Done {
 		return "", fault.ActionUnavailable
 	}
-	path := a.db.PackagePath(id)
+	path := a.db.PackageFilePath(id, row.BlobSha256)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return "", fault.MissingPackage

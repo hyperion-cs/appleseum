@@ -3,7 +3,7 @@ import { useTimeoutFn } from '@vueuse/core'
 import { apiErrorCode } from '../api/errors.ts'
 import { api, request } from '../api/http.ts'
 import { createPageCache } from '../api/pageCache.ts'
-import { adjacentPageQueries, type PageDirection } from '../api/pagination.ts'
+import { adjacentPageQueries, type PageAction } from '../api/pagination.ts'
 import type {
   DebugEvent,
   DebugExportRequest,
@@ -116,7 +116,7 @@ export function useDebugLog(errorCode: Ref<string>) {
     firstPage()
   }
 
-  function navigate(to: PageDirection) {
+  function navigate(to: PageAction) {
     if (pager.step(to)) void refresh(true)
   }
 
@@ -209,6 +209,7 @@ export function useDebugLog(errorCode: Ref<string>) {
   return {
     limit: pager.limit,
     automatic: pager.automatic,
+    canFirst: pager.canFirst,
     fitPageSize: pager.fitPageSize,
     choosePageSize: pager.choosePageSize,
     autoPageSize: pager.autoPageSize,

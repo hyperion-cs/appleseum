@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiErrorCode, isAbort } from '../api/errors.ts'
+import { nextSortDirection } from '../api/pagination.ts'
 import { listReadyLibraryItems } from '../api/storeAdmin.ts'
 import { compareIsoTimestamps, compareVersionStrings } from '../api/storeSort.ts'
 import type { LibraryItem } from '../api/types.ts'
@@ -126,8 +127,7 @@ onUnmounted(() => {
 })
 
 function changeLibrarySort(key: string) {
-  libraryDirection.value =
-    librarySort.value === key && libraryDirection.value === 'asc' ? 'desc' : 'asc'
+  libraryDirection.value = nextSortDirection(librarySort.value, libraryDirection.value, key)
   librarySort.value = key
   pager.pageIndex.value = 0
 }

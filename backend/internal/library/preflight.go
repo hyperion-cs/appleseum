@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"strings"
@@ -32,7 +33,7 @@ func (s *Service) Preflight(ctx context.Context, scope db.Scope, input wire.Sele
 
 	items := make([]wire.SharePreflightItem, 0, len(entries))
 	for _, entry := range entries {
-		path := s.db.PackagePath(entry.Id)
+		path := s.db.PackageFilePath(entry.Id, entry.BlobSha256)
 		info, statErr := os.Stat(path)
 		if statErr != nil || !info.Mode().IsRegular() {
 			return wire.SharePreflight{}, fault.MissingPackage
@@ -61,7 +62,7 @@ func (s *Service) Preflight(ctx context.Context, scope db.Scope, input wire.Sele
 		rec := recordsById[entry.Id]
 		items = append(items, wire.SharePreflightItem{
 			Id:                     entry.Id,
-			Name:                   rec.Name,
+			Name:                   cmp.Or(rec.CustomName, rec.Name),
 			Icon:                   IconUrl(rec.Icon),
 			CanManage:              scope.Owns(entry.Owner),
 			FairPlay:               fpClass,

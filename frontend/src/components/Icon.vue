@@ -23,6 +23,7 @@ const paths: Record<string, string> = {
   trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
   close: 'm6 6 12 12M6 18 18 6',
   stop: 'M6 6h12v12H6V6Z',
+  first: 'M6 5v14m11-14-7 7 7 7',
   back: 'm14 5-7 7 7 7',
   next: 'm10 5 7 7-7 7',
   more: 'M12 4h.01M12 12h.01M12 20h.01',

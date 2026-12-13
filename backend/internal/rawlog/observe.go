@@ -18,11 +18,45 @@ import (
 	"runtime/metrics"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
 )
+
+var logUrlPrefix atomic.Pointer[string]
+
+// SetUrlPrefix configures the reverse-proxy prefix stripped from HTTP logs and added to local probes.
+func SetUrlPrefix(prefix string) {
+	if prefix == "" {
+		logUrlPrefix.Store(nil)
+		return
+	}
+	copy := prefix
+	logUrlPrefix.Store(&copy)
+}
+
+func currentUrlPrefix() string {
+	if p := logUrlPrefix.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func stripUrlPrefix(path string) string {
+	prefix := currentUrlPrefix()
+	if prefix == "" {
+		return path
+	}
+	if path == prefix {
+		return "/"
+	}
+	if rest, ok := strings.CutPrefix(path, prefix+"/"); ok {
+		return "/" + rest
+	}
+	return path
+}
 
 func Enabled() bool { return current.Load() != nil }
 
@@ -233,14 +267,15 @@ func (w *statusRecorder) Write(p []byte) (int, error) {
 func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func route(r *http.Request) string {
-	switch r.URL.Path {
+	path := stripUrlPrefix(r.URL.Path)
+	switch path {
 	case "/api/login", "/api/state", "/api/health", "/api/profile", "/api/debug":
-		return r.URL.Path
+		return path
 	}
-	if rest, ok := strings.CutPrefix(r.URL.Path, "/api/store-admin/"); ok {
+	if rest, ok := strings.CutPrefix(path, "/api/store-admin/"); ok {
 		return storeAdminRoute(rest)
 	}
-	if strings.HasPrefix(r.URL.Path, "/api/") {
+	if strings.HasPrefix(path, "/api/") {
 		return "/api/<other>"
 	}
 	return "<frontend-or-file>"
@@ -427,7 +462,7 @@ func Ready(configured string, bound net.Addr) {
 					}
 					Log("probe tcp error=%s", Error(err))
 				} else {
-					r, _ := http.NewRequestWithContext(ctx, "GET", "http://"+address+path, nil)
+					r, _ := http.NewRequestWithContext(ctx, "GET", "http://"+address+currentUrlPrefix()+path, nil)
 					response, err := client.Do(r)
 					status := 0
 					if response != nil {

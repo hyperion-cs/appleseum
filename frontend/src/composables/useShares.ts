@@ -4,7 +4,7 @@ import { apiErrorCode } from '../api/errors.ts'
 import { emptyFilter } from '../api/filters.ts'
 import { api } from '../api/http.ts'
 import { createPageCache } from '../api/pageCache.ts'
-import { adjacentPageQueries, type PageDirection } from '../api/pagination.ts'
+import { adjacentPageQueries, nextSortDirection, type PageAction } from '../api/pagination.ts'
 import type { Selection, SelectionResult, SharePage, State } from '../api/types.ts'
 import { useAlive, useLatest } from './lifetime.ts'
 import { useAction, useReadError } from './useAction.ts'
@@ -92,13 +92,13 @@ export function useShares(
     void load(true)
   }
 
-  function navigate(to: PageDirection) {
+  function navigate(to: PageAction) {
     if (pager.step(to)) void load(true)
   }
 
   function changeSort(key: string) {
     errorCode.value = ''
-    direction.value = sort.value === key && direction.value === 'asc' ? 'desc' : 'asc'
+    direction.value = nextSortDirection(sort.value, direction.value, key)
     sort.value = key
     resetPage()
     tableSettings.save('shares', { sort: sort.value, direction: direction.value })
@@ -199,6 +199,7 @@ export function useShares(
   return {
     limit: pager.limit,
     automatic: pager.automatic,
+    canFirst: pager.canFirst,
     fitPageSize: pager.fitPageSize,
     choosePageSize: pager.choosePageSize,
     autoPageSize: pager.autoPageSize,

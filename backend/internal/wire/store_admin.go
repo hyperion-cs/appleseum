@@ -28,6 +28,7 @@ const (
 	maxItemCategoriesCount  = 32
 	maxItemTagsCount        = 32
 	maxLocalizedEntries     = 16
+	maxDescriptionLength    = 4_096
 )
 
 // StoreTokenSource identifies where the active GitHub token for a store comes from.
@@ -122,9 +123,10 @@ type StoreOverview struct {
 	LatestTag         string                 `json:"latestTag"`
 	LatestUrl         string                 `json:"latestUrl,omitempty"`
 	SyncedAt          string                 `json:"syncedAt"`
-	ReleaseNotes      string                 `json:"releaseNotes"`
-	Diff              storeindex.ReleaseDiff `json:"diff"`
-	Index             *storeindex.Index      `json:"index"`
+	ReleaseNotes      string                   `json:"releaseNotes"`
+	Diff              storeindex.ReleaseDiff   `json:"diff"`
+	Changes           storeindex.EntityChanges `json:"changes"`
+	Index             *storeindex.Index        `json:"index"`
 	DraftVersionPaths []string               `json:"draftVersionPaths"`
 	Push              *StorePushStatus       `json:"push"`
 }
@@ -230,7 +232,7 @@ func (r StoreProductSaveRequest) Validate() error {
 	name := strings.TrimSpace(r.Name)
 	country := storeindex.NormalizeCountryCode(r.Country)
 	if (r.Id != "" && !storeindex.ValidProductId(r.Id)) ||
-		name == "" || !Text(name, maxNameLength) ||
+		(name != "" && !Text(name, maxNameLength)) ||
 		(r.Icon != "" && !storeindex.ValidIconName(r.Icon)) ||
 		(country != "" && !storeindex.ValidCountryCode(country)) ||
 		len(r.Aliases) > maxAliasesCount ||
@@ -239,7 +241,26 @@ func (r StoreProductSaveRequest) Validate() error {
 		!validIdList(r.Bundles, maxMembershipCount, validBundleId) {
 		return fault.InvalidRequest
 	}
-	return validStringList(r.Aliases, maxNameLength)
+	if err := validStringList(r.Aliases, maxNameLength); err != nil {
+		return err
+	}
+	var missing []string
+	if name == "" {
+		missing = append(missing, "name")
+	}
+	if strings.TrimSpace(r.Icon) == "" {
+		missing = append(missing, "icon")
+	}
+	if country == "" {
+		missing = append(missing, "country")
+	}
+	if len(r.Categories) == 0 {
+		missing = append(missing, "categories")
+	}
+	if len(missing) > 0 {
+		return &fault.DetailError{Code: fault.StoreInvalidProduct, Fields: missing}
+	}
+	return nil
 }
 
 // StoreTagSaveRequest creates or updates a public tag and its attached products and bundles.
@@ -269,14 +290,15 @@ func (r StoreTagSaveRequest) Validate() error {
 	return validStringList(r.Aliases, maxNameLength)
 }
 
-// StoreBundleUpdateRequest updates manual product link, display name, country, categories, tags, and aliases for one bundle.
+// StoreBundleUpdateRequest updates manual product link, display name, country, categories, tags, aliases, and description for one bundle.
 type StoreBundleUpdateRequest struct {
-	ProductId  string   `json:"productId"`
-	Name       string   `json:"name,omitempty"`
-	Country    string   `json:"country"`
-	Categories []string `json:"categories"`
-	Tags       []string `json:"tags"`
-	Aliases    []string `json:"aliases"`
+	ProductId   string                   `json:"productId"`
+	Name        string                   `json:"name,omitempty"`
+	Country     string                   `json:"country"`
+	Categories  []string                 `json:"categories"`
+	Tags        []string                 `json:"tags"`
+	Aliases     []string                 `json:"aliases"`
+	Description storeindex.LocalizedText `json:"description,omitempty"`
 }
 
 // Validate checks bundle edit payload fields.
@@ -298,11 +320,31 @@ func (r StoreBundleUpdateRequest) Validate() error {
 		!validIdList(r.Tags, maxItemTagsCount, storeindex.ValidTagId) {
 		return fault.InvalidRequest
 	}
-	return validStringList(r.Aliases, maxNameLength)
+	if err := validStringList(r.Aliases, maxNameLength); err != nil {
+		return err
+	}
+	return validOptionalLocalizedMultilineText(r.Description, maxDescriptionLength)
 }
 
 func validLocalizedText(m storeindex.LocalizedText, maxLen int) error {
-	if len(m) == 0 || len(m) > maxLocalizedEntries {
+	return validLocalizedMap(m, maxLen, false, Text)
+}
+
+func validOptionalLocalizedMultilineText(m storeindex.LocalizedText, maxLen int) error {
+	if len(m) == 0 {
+		return nil
+	}
+	return validLocalizedMap(m, maxLen, true, MultilineText)
+}
+
+func validLocalizedMap(m storeindex.LocalizedText, maxLen int, allowEmpty bool, checkText func(string, int) bool) error {
+	if len(m) == 0 {
+		if allowEmpty {
+			return nil
+		}
+		return fault.InvalidRequest
+	}
+	if len(m) > maxLocalizedEntries {
 		return fault.InvalidRequest
 	}
 	seen := make(map[string]struct{}, len(m))
@@ -320,12 +362,12 @@ func validLocalizedText(m storeindex.LocalizedText, maxLen int) error {
 		if trimmed == "" {
 			continue
 		}
-		if !Text(trimmed, maxLen) {
+		if !checkText(trimmed, maxLen) {
 			return fault.InvalidRequest
 		}
 		nonEmpty++
 	}
-	if nonEmpty == 0 {
+	if !allowEmpty && nonEmpty == 0 {
 		return fault.InvalidRequest
 	}
 	return nil

@@ -13,6 +13,19 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit"
 )
 
+func packageDiskPath(t *testing.T, dir, id string) string {
+	t.Helper()
+	var blobSha256 string
+	err := deviceDb(t, dir).QueryRow("SELECT blob_sha256 FROM packages WHERE id=?", id).Scan(&blobSha256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blobSha256 != "" {
+		return filepath.Join(dir, "packages", blobSha256+".ipa")
+	}
+	return filepath.Join(dir, "packages", id+".ipa")
+}
+
 func localSecrets(t *testing.T, dir string) (result struct {
 	Password      string
 	PasswordToken string

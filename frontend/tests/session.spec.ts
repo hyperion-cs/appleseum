@@ -123,7 +123,9 @@ test('expired Apple session leaves the local library accessible', async ({ page 
   await expect(page).toHaveURL('/downloads')
   await expect(page.getByRole('region', { name: 'Загрузки', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Войти', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Вход в аккаунт Apple', exact: true }),
+  ).toBeVisible()
 })
 
 for (const [path, title] of [

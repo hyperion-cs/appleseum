@@ -4,6 +4,7 @@ import axios, {
   type AxiosResponse,
   AxiosError,
 } from 'axios'
+import { withBase } from '../platform/basePath.ts'
 import { demoEnabled } from '../platform/browser.ts'
 import { credentials } from './credentials.ts'
 import { ApiError } from './errors.ts'
@@ -47,7 +48,7 @@ export async function request<T = unknown>(
   let malformed = false
   const response = await axios
     .request<T>({
-      baseURL: '/api',
+      baseURL: withBase('/api'),
       url: path,
       method,
       data: body,

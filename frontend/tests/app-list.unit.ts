@@ -14,10 +14,12 @@ function environment(t: TestContext, overrides: Partial<State>) {
       input,
 
       finish: (_body: unknown) => {},
+      fail: (_status: number, _code: string) => {},
     }
     requests.push(entry)
     return new Promise<Response>((resolve) => {
       entry.finish = (body) => resolve(Response.json(body))
+      entry.fail = (status, code) => resolve(Response.json({ code }, { status }))
     })
   })
   const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -39,7 +41,12 @@ function environment(t: TestContext, overrides: Partial<State>) {
       else Reflect.deleteProperty(globalThis, key)
     }
   })
-  const requests: Array<{ path: string; input?: RequestInit; finish: (body: unknown) => void }> = []
+  const requests: Array<{
+    path: string
+    input?: RequestInit
+    finish: (body: unknown) => void
+    fail: (status: number, code: string) => void
+  }> = []
   const state = ref({
     tables: {},
     downloadsActive: false,
@@ -676,4 +683,121 @@ test('library tracks multiVersionIds from visible rows and server selection', as
   })
   await selecting
   assert.deepEqual(list.multiVersionIds.value, ['multi', 'off-page-multi'])
+})
+
+test('pager exposes canFirst only from page 3 and navigate("first") returns to page 1', async (t) => {
+  const { list, requests } = catalog(t)
+  const p = (id: string, previous: boolean, next: boolean) => ({
+    total: 30,
+    items: [{ id, name: id, cursor: 'c-' + id }],
+    previous,
+    next,
+  })
+
+  requests[0]!.finish(p('1', false, true))
+  await setImmediate()
+  assert.equal(list.canFirst.value, false)
+
+  // Page 2: previous leads to page 1, so canFirst stays false.
+  list.navigate('next')
+  requests[1]!.finish(p('2', true, true))
+  await setImmediate()
+  assert.equal(list.canFirst.value, false)
+
+  // Page 3: canFirst becomes true.
+  list.navigate('next')
+  requests[2]!.finish(p('3', true, false))
+  await setImmediate()
+  assert.equal(list.canFirst.value, true)
+
+  // Stepping back to page 2 hides canFirst again.
+  list.navigate('previous')
+  requests[3]!.finish(p('2', true, true))
+  await setImmediate()
+  assert.equal(list.canFirst.value, false)
+
+  // Forward to page 3 again, then jump directly to page 1.
+  list.navigate('next')
+  requests[4]!.finish(p('3', true, false))
+  await setImmediate()
+  assert.equal(list.canFirst.value, true)
+
+  list.navigate('first')
+  assert.equal(list.navigating.value, 'first')
+  const firstParams = new URL(requests[5]!.path, 'http://test').searchParams
+  assert.equal(firstParams.has('cursor'), false)
+  requests[5]!.finish(p('1', false, true))
+  await setImmediate()
+  assert.equal(list.canFirst.value, false)
+  assert.equal(list.navigating.value, '')
+})
+
+test('failed page navigation keeps canFirst synced with the loaded page', async (t) => {
+  const { list, requests } = catalog(t)
+  const p = (id: string, previous: boolean, next: boolean) => ({
+    total: 30,
+    items: [{ id, name: id, cursor: 'c-' + id }],
+    previous,
+    next,
+  })
+
+  requests[0]!.finish(p('1', false, true))
+  await setImmediate()
+
+  list.navigate('next')
+  requests[1]!.finish(p('2', true, true))
+  await setImmediate()
+  assert.equal(list.canFirst.value, false)
+
+  // Failed forward navigation from page 2 must not reveal "first".
+  list.navigate('next')
+  requests[2]!.fail(500, 'network_error')
+  await setImmediate()
+  assert.equal(list.canFirst.value, false)
+
+  // A subsequent successful forward step moves to page 3 and shows "first".
+  list.navigate('next')
+  requests[3]!.finish(p('3', true, false))
+  await setImmediate()
+  assert.equal(list.canFirst.value, true)
+
+  // Failed jump to page 1 (when uncached, e.g. evicted from LRU) must keep "first" visible.
+  list.clearPages()
+  list.navigate('first')
+  requests[4]!.fail(500, 'network_error')
+  await setImmediate()
+  assert.equal(list.canFirst.value, true)
+
+  // Successful retry of "first" lands on page 1 and hides "first".
+  list.navigate('first')
+  requests[5]!.finish(p('1', false, true))
+  await setImmediate()
+  assert.equal(list.canFirst.value, false)
+})
+
+test('library version and createdAt sorts start descending on first click while name stays ascending', async (t) => {
+  const { list, requests } = library(t)
+  requests[0]!.finish(page('one'))
+  await setImmediate()
+
+  list.changeSort('version')
+  assert.equal(list.direction.value, 'desc')
+  list.changeSort('version')
+  assert.equal(list.direction.value, 'asc')
+
+  list.changeSort('createdAt')
+  assert.equal(list.direction.value, 'desc')
+  list.changeSort('createdAt')
+  assert.equal(list.direction.value, 'asc')
+
+  list.changeSort('name')
+  assert.equal(list.direction.value, 'asc')
+
+  const cat = catalog(t)
+  cat.requests[0]!.finish(page('avail'))
+  await setImmediate()
+  cat.list.changeSort('name')
+  assert.equal(cat.list.direction.value, 'asc')
+  cat.list.changeSort('purchasedAt')
+  assert.equal(cat.list.direction.value, 'desc')
 })

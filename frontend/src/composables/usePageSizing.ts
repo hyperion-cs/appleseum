@@ -1,7 +1,7 @@
 import { computed, reactive } from 'vue'
-import { maxPageSize } from '../api/types.ts'
 import {
   hasPageSize,
+  pageSizeLimit,
   readPageSize,
   writePageSize,
   clearPageSize,
@@ -17,11 +17,11 @@ export function usePageSizing(resource: () => PageSizeResource) {
       states.set(key, reactive({ size: readPageSize(key), automatic: !hasPageSize(key) }))
     return states.get(key)!
   })
-  const limit = computed(() => current.value.size)
+  const limit = computed(() => Math.min(current.value.size, pageSizeLimit.value))
   const automatic = computed(() => current.value.automatic)
 
   function choosePageSize(value: number) {
-    if (!Number.isInteger(value) || value < 1 || value > maxPageSize) return
+    if (!Number.isInteger(value) || value < 1 || value > pageSizeLimit.value) return
     Object.assign(current.value, { size: value, automatic: false })
     writePageSize(resource(), value)
   }

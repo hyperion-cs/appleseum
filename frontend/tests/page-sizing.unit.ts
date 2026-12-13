@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { ref } from 'vue'
 import { usePageSizing } from '../src/composables/usePageSizing.ts'
 import { shortenPage } from '../src/api/pagination.ts'
-import type { PageSizeResource } from '../src/composables/pageSizeStorage.ts'
+import { setPageSizeLimit, type PageSizeResource } from '../src/composables/pageSizeStorage.ts'
 
 function browser(t: TestContext) {
   const values = new Map<string, string>()
@@ -61,4 +61,20 @@ test('shortening uses the last visible item cursor without mutating cached pages
   assert.equal(original.items.length, 4)
   assert.equal(original.next, false)
   assert.equal(shortenPage(original, 4), original)
+})
+
+test('public mode caps page size choices at 256 and reactively clamps larger local values', (t) => {
+  const values = browser(t)
+  t.after(() => setPageSizeLimit(false))
+  const sizing = usePageSizing(() => 'catalog')
+  sizing.choosePageSize(1_024)
+  assert.equal(sizing.limit.value, 1_024)
+  assert.equal(values.get('appleseum.pageSize.catalog'), '1024')
+  setPageSizeLimit(true)
+  assert.equal(sizing.limit.value, 256)
+  sizing.choosePageSize(257)
+  assert.equal(sizing.limit.value, 256)
+  assert.equal(values.get('appleseum.pageSize.catalog'), '1024')
+  setPageSizeLimit(false)
+  assert.equal(sizing.limit.value, 1_024)
 })

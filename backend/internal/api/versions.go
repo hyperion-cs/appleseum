@@ -24,6 +24,9 @@ func (a *Server) versions(w http.ResponseWriter, r *http.Request, v visit) error
 	if err == nil {
 		err = input.Validate()
 	}
+	if err == nil && input.Limit > wire.MaxPageSizeFor(a.cfg.Public) {
+		err = fault.InvalidRequest
+	}
 	if err != nil {
 		return err
 	}

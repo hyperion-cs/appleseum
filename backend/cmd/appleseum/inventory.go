@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"slices"
@@ -20,10 +19,11 @@ type hostInventory struct {
 	console        []net.IP
 	interfaceNames map[string]string
 	// bonjour is this device's Bonjour name; bonjourErr says why it could not be found.
-	bonjour     string
-	bonjourErr  error
-	mdnsHost    string
-	mdnsWarning string
+	bonjour         string
+	bonjourErr      error
+	bonjourFallback bool
+	mdnsHost        string
+	mdnsWarning     string
 }
 
 func inventory(ctx context.Context, o options, ish bool) hostInventory {
@@ -36,9 +36,9 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 	}
 	if addresses.InterfaceError != nil {
 		if len(addresses.All) > 1 {
-			log.Print("Could not detect network interfaces; using localhost and available IPs")
+			logWarning("Could not detect network interfaces; using localhost and available IPs")
 		} else {
-			log.Print("Could not detect network interfaces; using localhost only")
+			logWarning("Could not detect network interfaces; using localhost only")
 		}
 	}
 	result := hostInventory{console: addresses.Preferred, interfaceNames: addresses.InterfaceNames}
@@ -46,12 +46,12 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 	for _, ip := range addresses.All {
 		hosts = append(hosts, ip.String())
 	}
-	if ish && !o.public && o.resolver == hosting.Bonjour {
+	if ish && !o.public && o.resolver != hosting.Nip {
 		discover := rawlog.Begin("startup discover Bonjour name")
 		name, err := hosting.BonjourName(ctx)
 		discover()
 		rawlog.Log("Bonjour name=%q error=%s", name, rawlog.Error(err))
-		result.bonjour, result.bonjourErr = name, err
+		applyBonjourDiscovery(o.resolver, name, err, &result)
 	}
 	result.hosts = (hosting.Config{
 		Ish: ish, Public: o.public, LocalHosts: hosts,
@@ -60,13 +60,26 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 	return result
 }
 
+func applyBonjourDiscovery(resolver hosting.Resolver, name string, err error, result *hostInventory) {
+	result.bonjour = name
+	if err == nil {
+		return
+	}
+	if resolver == hosting.Auto {
+		result.bonjourFallback = true
+		rawlog.Log("Bonjour unavailable; falling back to nip.io")
+		return
+	}
+	result.bonjourErr = err
+}
+
 func startMdns(ctx context.Context, o options, ish bool, addresses *hostInventory) *hosting.MdnsResponder {
 	cfg, ok := mdnsConfigForOptions(o, ish)
 	if !ok {
 		return nil
 	}
 	cfg.OnConflict = func(err error) {
-		log.Printf("mDNS disabled: %s is already in use on this network", cfg.Host)
+		logWarning(fmt.Sprintf("mDNS disabled: %s is already in use on this network", cfg.Host))
 		rawlog.Log("mDNS runtime conflict host=%s err=%s", cfg.Host, rawlog.Error(err))
 	}
 	discover := rawlog.Begin("startup start mDNS responder")

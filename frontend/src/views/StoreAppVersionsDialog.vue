@@ -10,17 +10,20 @@ import {
 import { compareIsoTimestamps, compareVersionStrings } from '../api/storeSort.ts'
 import type { Bundle, Category, Tag, Version } from '../api/types.ts'
 import { countrySelectOptions } from '../i18n/countries.ts'
-import { bytes, formatCountry, formatVersionBuild, purchaseDate } from '../i18n/format.ts'
-import { language, localizedText, t } from '../i18n/index.ts'
+import { bytes, formatVersionBuild, purchaseDate } from '../i18n/format.ts'
+import { language, localizedText, sameLocalizedText, t } from '../i18n/index.ts'
 import ChoiceSelect from '../components/ChoiceSelect.vue'
 import ClientDataTable from '../components/ClientDataTable.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import StoreAliasEditor from '../components/StoreAliasEditor.vue'
 import StoreEntityIcon from '../components/StoreEntityIcon.vue'
 import type { TableColumn } from '../components/table.ts'
 import { useStoreAdminContext } from './storeAdminContext.ts'
+import { buildLocalizedName, splitLocalizedName } from './storeAdminHelpers.ts'
+import StoreBundleProductPickerDialog from './StoreBundleProductPickerDialog.vue'
 import StoreCategoryPickerDialog from './StoreCategoryPickerDialog.vue'
 import StorePickerField from './StorePickerField.vue'
 import StoreTagPickerDialog from './StoreTagPickerDialog.vue'
@@ -52,6 +55,15 @@ const selectedCategories = ref<string[]>([])
 const selectedTags = ref<string[]>([])
 const aliases = ref<string[]>([])
 const aliasDraft = ref('')
+const descriptionLang = ref<'ru' | 'en'>('ru')
+const descriptionLangOptions = [
+  { value: 'ru' as const, label: 'RU' },
+  { value: 'en' as const, label: 'EN' },
+] as const
+const descriptionRu = ref('')
+const descriptionEn = ref('')
+const descriptionExtra = ref<Record<string, string>>({})
+const productPickerOpen = ref(false)
 const categoryPickerOpen = ref(false)
 const tagPickerOpen = ref(false)
 const deleteTargets = ref<Version[]>([])
@@ -61,14 +73,21 @@ function resetDrafts(bundle: Bundle) {
   name.value = bundle.name
   editingName.value = false
   nameDraft.value = ''
-  productId.value = bundle.productId ?? ''
-  country.value = (bundle.country ?? '').trim().toLowerCase()
-  selectedCategories.value = [...(bundle.categories ?? [])]
+  const nextProductId = bundle.productId ?? ''
+  productId.value = nextProductId
+  country.value = nextProductId ? '' : (bundle.country ?? '').trim().toLowerCase()
+  selectedCategories.value = nextProductId ? [] : [...(bundle.categories ?? [])]
   selectedTags.value = [...(bundle.tags ?? [])]
-  aliases.value = [...(bundle.aliases ?? [])]
+  aliases.value = nextProductId ? [] : [...(bundle.aliases ?? [])]
   aliasDraft.value = ''
+  descriptionLang.value = 'ru'
+  const splitDesc = splitLocalizedName(bundle.description)
+  descriptionRu.value = splitDesc.ru
+  descriptionEn.value = splitDesc.en
+  descriptionExtra.value = splitDesc.extra
   deleteTargets.value = []
   deleteBundleConfirmOpen.value = false
+  productPickerOpen.value = false
   categoryPickerOpen.value = false
   tagPickerOpen.value = false
 }
@@ -82,16 +101,8 @@ watch(
   { immediate: true },
 )
 
-const productOptions = computed(() => [
-  { value: '', label: t.value.storeBundleProductNone },
-  ...store.products.value.map((p) => ({
-    value: p.id,
-    label: p.country ? `${p.name} (${formatCountry(p.country)})` : p.name,
-  })),
-])
-
-const productSummary = computed(
-  () => productOptions.value.find((opt) => opt.value === productId.value)?.label ?? '',
+const selectedProduct = computed(() =>
+  productId.value ? (store.productById.value.get(productId.value) ?? null) : null,
 )
 
 const resolvedCategories = computed(() =>
@@ -110,25 +121,63 @@ const resolvedTags = computed(() =>
 )
 
 const countryOptions = computed(() =>
-  countrySelectOptions(language.value, t.value.storeCountryUnspecified, country.value),
+  countrySelectOptions(
+    language.value,
+    t.value.storeCountryUnspecified,
+    country.value,
+    store.countryUsageCounts.value,
+  ),
 )
 
 const mergedAliases = computed(() => mergeAliases(aliases.value, aliasDraft.value))
+const activeDescription = computed({
+  get: () => (descriptionLang.value === 'ru' ? descriptionRu.value : descriptionEn.value),
+  set: (value: string) => {
+    if (descriptionLang.value === 'ru') descriptionRu.value = value
+    else descriptionEn.value = value
+  },
+})
+const builtDescription = computed(() =>
+  buildLocalizedName(descriptionEn.value, descriptionRu.value, descriptionExtra.value),
+)
+const initialDescription = computed(() => {
+  const split = splitLocalizedName(props.bundle.description)
+  return buildLocalizedName(split.en, split.ru, split.extra)
+})
+const hasOwnFields = computed(() =>
+  Boolean(country.value || selectedCategories.value.length || mergedAliases.value.length),
+)
 const effectiveName = computed(() =>
   editingName.value ? nameDraft.value.trim() : name.value.trim(),
 )
 
 const hasChanges = computed(() => {
   const cleanName = effectiveName.value
+  const hasProd = Boolean(productId.value)
+  const expectedCountry = hasProd ? '' : (props.bundle.country ?? '').trim().toLowerCase()
+  const expectedCats = hasProd ? [] : (props.bundle.categories ?? [])
+  const expectedAliases = hasProd ? [] : (props.bundle.aliases ?? [])
   return (
     cleanName !== props.bundle.name ||
     productId.value !== (props.bundle.productId ?? '') ||
-    country.value !== (props.bundle.country ?? '').trim().toLowerCase() ||
-    !sameStringSet(selectedCategories.value, props.bundle.categories ?? []) ||
+    (hasProd ? '' : country.value) !== expectedCountry ||
+    !sameStringSet(hasProd ? [] : selectedCategories.value, expectedCats) ||
     !sameStringSet(selectedTags.value, props.bundle.tags ?? []) ||
-    !sameStringList(mergedAliases.value, props.bundle.aliases ?? [])
+    !sameStringList(hasProd ? [] : mergedAliases.value, expectedAliases) ||
+    !sameLocalizedText(builtDescription.value, initialDescription.value)
   )
 })
+
+function applyDraftProduct(nextId: string) {
+  productId.value = nextId
+  productPickerOpen.value = false
+  if (nextId) {
+    country.value = ''
+    selectedCategories.value = []
+    aliases.value = []
+    aliasDraft.value = ''
+  }
+}
 
 const canSave = computed(() => Boolean(!busy.value && effectiveName.value && hasChanges.value))
 
@@ -155,13 +204,15 @@ function confirmEditName() {
 
 async function submit() {
   if (!canSave.value) return
+  const hasProd = Boolean(productId.value)
   const updated = await store.updateBundle(props.bundle.id, {
     productId: productId.value,
     name: effectiveName.value,
-    country: country.value,
-    categories: [...selectedCategories.value],
+    country: hasProd ? '' : country.value,
+    categories: hasProd ? [] : [...selectedCategories.value],
     tags: [...selectedTags.value],
-    aliases: [...mergedAliases.value],
+    aliases: hasProd ? [] : [...mergedAliases.value],
+    description: builtDescription.value,
   })
   if (updated) emit('close')
 }
@@ -317,19 +368,25 @@ async function confirmDeleteBundle() {
       </div>
 
       <section class="store-admin-meta-card">
-        <div class="meta-top-grid">
-          <div class="store-admin-field">
-            <label :for="formId + '-product'">{{ t.storeBundleProductLabel }}</label>
-            <ChoiceSelect
-              :id="formId + '-product'"
-              v-model="productId"
-              :label="t.storeBundleProductLabel"
-              :options="productOptions"
-              :summary="productSummary"
-              :disabled="busy"
-            />
-          </div>
-          <div class="store-admin-field">
+        <div :class="productId ? 'meta-pickers-grid' : 'meta-top-grid'">
+          <StorePickerField
+            :label="t.storeBundleProductLabel"
+            kind="product"
+            :product="selectedProduct"
+            :owner="owner"
+            :repo="repo"
+            :disabled="busy"
+            @open="productPickerOpen = true"
+          />
+          <StorePickerField
+            v-if="productId"
+            :label="t.storeBundleTagsLabel"
+            kind="tags"
+            :items="resolvedTags"
+            :disabled="busy || (!store.tags.value.length && !selectedTags.length)"
+            @open="tagPickerOpen = true"
+          />
+          <div v-else class="store-admin-field">
             <label :for="formId + '-country'">{{ t.storeBundleCountryLabel }}</label>
             <ChoiceSelect
               :id="formId + '-country'"
@@ -343,31 +400,53 @@ async function confirmDeleteBundle() {
           </div>
         </div>
 
-        <div class="meta-pickers-grid">
-          <StorePickerField
-            :label="t.storeBundleCategoriesLabel"
-            kind="categories"
-            :items="resolvedCategories"
-            :disabled="busy || (!store.categories.value.length && !selectedCategories.length)"
-            @open="categoryPickerOpen = true"
-          />
-          <StorePickerField
-            :label="t.storeBundleTagsLabel"
-            kind="tags"
-            :items="resolvedTags"
-            :disabled="busy || (!store.tags.value.length && !selectedTags.length)"
-            @open="tagPickerOpen = true"
-          />
-        </div>
+        <p v-if="productId" class="muted store-admin-field-hint">
+          {{ t.storeBundleProductNote }}
+        </p>
 
-        <StoreAliasEditor
-          v-model:aliases="aliases"
-          v-model:draft="aliasDraft"
-          :label="t.storeAliasesSection"
-          :placeholder="t.storeAliasAddPlaceholder"
-          :button-label="t.storeAliasAddButton"
-          :disabled="busy"
-        />
+        <template v-else>
+          <div class="meta-pickers-grid">
+            <StorePickerField
+              :label="t.storeBundleCategoriesLabel"
+              kind="categories"
+              :items="resolvedCategories"
+              :disabled="busy || (!store.categories.value.length && !selectedCategories.length)"
+              @open="categoryPickerOpen = true"
+            />
+            <StorePickerField
+              :label="t.storeBundleTagsLabel"
+              kind="tags"
+              :items="resolvedTags"
+              :disabled="busy || (!store.tags.value.length && !selectedTags.length)"
+              @open="tagPickerOpen = true"
+            />
+          </div>
+
+          <StoreAliasEditor
+            v-model:aliases="aliases"
+            v-model:draft="aliasDraft"
+            :label="t.storeAliasesSection"
+            :placeholder="t.storeAliasAddPlaceholder"
+            :button-label="t.storeAliasAddButton"
+            :disabled="busy"
+          />
+        </template>
+
+        <div class="store-admin-field">
+          <div class="description-field-header">
+            <label class="store-admin-field-label" :for="formId + '-desc'">
+              {{ t.storeBundleDescriptionLabel }}
+            </label>
+            <SegmentedControl
+              v-model="descriptionLang"
+              :label="t.storeBundleDescriptionLabel"
+              :options="descriptionLangOptions"
+              :disabled="busy"
+            />
+          </div>
+          <textarea :id="formId + '-desc'" v-model="activeDescription" rows="3" :disabled="busy" />
+          <p class="muted store-admin-field-hint">{{ t.storeBundleDescriptionHint }}</p>
+        </div>
       </section>
 
       <ClientDataTable
@@ -483,6 +562,15 @@ async function confirmDeleteBundle() {
       </p>
     </ConfirmDialog>
 
+    <StoreBundleProductPickerDialog
+      v-if="productPickerOpen"
+      :selected-product-id="productId"
+      :has-conflicting-fields="hasOwnFields"
+      :busy="busy"
+      @close="productPickerOpen = false"
+      @confirm="applyDraftProduct"
+    />
+
     <StoreCategoryPickerDialog
       v-if="categoryPickerOpen"
       :selected-ids="selectedCategories"
@@ -553,8 +641,17 @@ async function confirmDeleteBundle() {
   gap: var(--s2) var(--s3);
   align-items: end;
 }
-.store-admin-field :deep(.select-trigger) {
-  width: 100%;
+.description-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.description-field-header :deep(.segmented-control > button) {
+  min-height: 28px;
+  padding: 2px var(--s3);
+  font-size: var(--xs);
 }
 .versions-app-sub {
   display: flex;

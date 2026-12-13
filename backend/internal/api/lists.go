@@ -21,9 +21,14 @@ var defSorts = map[wire.Table]string{wire.CatalogTable: "purchasedAt", wire.Shar
 
 func oneOf(value string, allowed ...string) bool { return slices.Contains(allowed, value) }
 
+// listQuery reads the paging, sorting, search and filter parameters of a list using the server's page-size ceiling.
+func (a *Server) listQuery(q url.Values, table wire.Table) (db.Query, error) {
+	return listQuery(q, table, wire.MaxPageSizeFor(a.cfg.Public))
+}
+
 // listQuery reads the paging, sorting, search and filter parameters of a list.
 // It accepts only known parameters, each once; db checks the sort key itself.
-func listQuery(q url.Values, table wire.Table) (db.Query, error) {
+func listQuery(q url.Values, table wire.Table, maxLimit int) (db.Query, error) {
 	for key, values := range q {
 		if table == wire.StoreTable && oneOf(key, "store", "countries", "categories", "tags") && len(values) == 1 {
 			continue
@@ -54,12 +59,14 @@ func listQuery(q url.Values, table wire.Table) (db.Query, error) {
 	if query.Sort == "" {
 		if sort, newestFirst := defSorts[table]; newestFirst {
 			query.Sort, query.Desc = sort, direction != "asc"
+		} else if table == wire.StoreTable {
+			query.Sort = "popularity"
 		} else {
 			query.Sort = "name"
 		}
 	}
 	var err error
-	query.Page, err = paging.ParsePage(q.Get("limit"), q.Get("cursor"), q.Get("move"), defPageLimit)
+	query.Page, err = paging.ParsePage(q.Get("limit"), q.Get("cursor"), q.Get("move"), defPageLimit, maxLimit)
 	return query, err
 }
 

@@ -141,16 +141,22 @@ func ValidCountryCode(code string) bool {
 }
 
 // DecodeYaml parses and validates a v2 store index YAML document.
-// Unknown optional fields are ignored for forward compatibility, while versions > FormatVersion return ErrUnsupportedVersion.
+// Unknown optional fields are ignored for forward compatibility, while versions > FormatVersion return ErrUnsupportedVersion
+// and versions < FormatVersion return ErrLegacyFormatVersion even when older schemas have incompatible field types.
 func DecodeYaml(raw []byte) (Index, error) {
+	var hdr struct {
+		Version *uint64 `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(raw, &hdr); err == nil && hdr.Version != nil {
+		if *hdr.Version > FormatVersion {
+			return Index{}, fmt.Errorf("%w %d", ErrUnsupportedVersion, *hdr.Version)
+		}
+		if *hdr.Version < FormatVersion {
+			return Index{}, fmt.Errorf("%w %d", ErrLegacyFormatVersion, *hdr.Version)
+		}
+	}
 	var idx Index
 	if err := yaml.Unmarshal(raw, &idx); err != nil {
-		var hdr struct {
-			Version uint64 `yaml:"version"`
-		}
-		if hdrErr := yaml.Unmarshal(raw, &hdr); hdrErr == nil && hdr.Version > FormatVersion {
-			return Index{}, fmt.Errorf("%w %d", ErrUnsupportedVersion, hdr.Version)
-		}
 		return Index{}, fmt.Errorf("storeindex: decode yaml: %w", err)
 	}
 	if idx.Version > FormatVersion {
@@ -223,17 +229,34 @@ func Canonicalize(idx *Index) {
 		idx.Bundles[i].ProductId = strings.TrimSpace(idx.Bundles[i].ProductId)
 		idx.Bundles[i].Country = NormalizeCountryCode(idx.Bundles[i].Country)
 		idx.Bundles[i].Aliases = uniqueNonEmpty(idx.Bundles[i].Aliases)
+		idx.Bundles[i].Description = NormalizeLocalizedMultilineText(idx.Bundles[i].Description)
 		idx.Bundles[i].Categories = sortCategoryRefs(idx.Bundles[i].Categories)
 		idx.Bundles[i].Tags = sortTagRefs(idx.Bundles[i].Tags, tagById)
 		for j := range idx.Bundles[i].Versions {
-			if ra := idx.Bundles[i].Versions[j].ReleasedAt; ra != "" {
-				if parsed, err := time.Parse(time.RFC3339, ra); err == nil {
-					idx.Bundles[i].Versions[j].ReleasedAt = parsed.UTC().Format(time.RFC3339)
-				}
-			}
+			normalizeRfc3339(&idx.Bundles[i].Versions[j].ReleasedAt)
+			normalizeRfc3339(&idx.Bundles[i].Versions[j].PublishedAt)
 		}
 		slices.SortFunc(idx.Bundles[i].Versions, CompareVersionsNewestFirst)
 	}
+}
+
+func normalizeRfc3339(ts *string) {
+	if *ts == "" {
+		return
+	}
+	if parsed, err := time.Parse(time.RFC3339, *ts); err == nil {
+		*ts = parsed.UTC().Format(time.RFC3339)
+	}
+}
+
+func validateOptionalRfc3339(field, ts, bundleId string) error {
+	if ts == "" {
+		return nil
+	}
+	if _, err := time.Parse(time.RFC3339, ts); err != nil {
+		return fmt.Errorf("storeindex: invalid %s %q for %s", field, ts, bundleId)
+	}
+	return nil
 }
 
 func sortCategoryRefs(ids []string) []string {
@@ -424,6 +447,9 @@ func validateBundles(bundles []Bundle, prodSet, catSet, tagSet map[string]bool) 
 		if err := validateAliasList(b.Aliases, "bundle "+b.Id); err != nil {
 			return err
 		}
+		if err := ValidateOptionalLocalizedMultilineText(b.Description, "bundle "+b.Id+" description"); err != nil {
+			return err
+		}
 		if err := validateRefLists("bundle "+b.Id, b.Categories, b.Tags, catSet, tagSet); err != nil {
 			return err
 		}
@@ -434,10 +460,11 @@ func validateBundles(bundles []Bundle, prodSet, catSet, tagSet map[string]bool) 
 			if ver.Version == "" || ver.Build == "" {
 				return fmt.Errorf("storeindex: version and build are required for %s", b.Id)
 			}
-			if ver.ReleasedAt != "" {
-				if _, err := time.Parse(time.RFC3339, ver.ReleasedAt); err != nil {
-					return fmt.Errorf("storeindex: invalid releasedAt %q for %s", ver.ReleasedAt, b.Id)
-				}
+			if err := validateOptionalRfc3339("releasedAt", ver.ReleasedAt, b.Id); err != nil {
+				return err
+			}
+			if err := validateOptionalRfc3339("publishedAt", ver.PublishedAt, b.Id); err != nil {
+				return err
 			}
 			if !isLowerHex(ver.CdHash, cdHashHexLen) {
 				return fmt.Errorf("storeindex: invalid cdHash %q for %s", ver.CdHash, b.Id)
@@ -810,6 +837,9 @@ func encodeBundleNode(b Bundle) *yaml.Node {
 	appendOptUint(n, "appStoreId", b.AppStoreId)
 	appendYamlString(n, "name", b.Name)
 	encodeStringFlowList(n, "aliases", b.Aliases)
+	if len(b.Description) > 0 {
+		appendYamlNode(n, "description", encodeLocalizedTextNode(b.Description))
+	}
 	appendOptString(n, "developerName", b.DeveloperName)
 	appendOptUint(n, "developerId", b.DeveloperId)
 	appendOptString(n, "icon", b.Icon)
@@ -840,6 +870,7 @@ func encodeVersionNode(v Version) *yaml.Node {
 	appendYamlString(n, "build", v.Build)
 	appendOptString(n, "minOs", v.MinOs)
 	appendOptString(n, "releasedAt", v.ReleasedAt)
+	appendOptString(n, "publishedAt", v.PublishedAt)
 	appendYamlString(n, "cdHash", v.CdHash)
 	appendYamlNode(n, "file", encodeAssetNode(v.File))
 	return n

@@ -74,7 +74,7 @@ func Refresh(ctx context.Context, s *db.Db, icons *library.Icons, call account.C
 }
 
 func versionPage(input wire.VersionPageRequest) (paging.Page, error) {
-	page, err := paging.NewPage(cmp.Or(input.Limit, DefVersionLimit), input.Cursor, input.Move)
+	page, err := paging.NewPage(cmp.Or(input.Limit, DefVersionLimit), wire.MaxPageSize, input.Cursor, input.Move)
 	if err != nil || page.After == nil {
 		return page, err
 	}

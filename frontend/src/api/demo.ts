@@ -39,20 +39,6 @@ import type {
   VersionPageRequest,
 } from './types.ts'
 
-const demoShareQrSvg =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" shape-rendering="crispEdges">' +
-  '<rect width="25" height="25" fill="#fff"/>' +
-  '<path fill="#000" d="' +
-  'M2 2h7v7H2zm1 1v5h5V3zm1 1h3v3H4z' +
-  'M16 2h7v7h-7zm1 1v5h5V3zm1 1h3v3h-3z' +
-  'M2 16h7v7H2zm1 1v5h5v-5zm1 1h3v3H4z' +
-  'M10 3h1v1h-1zm2 0h2v1h-2zm-2 2h2v2h-2zm3 0h1v2h-1zm-2 3h1v1h-1zm2 0h2v1h-2z' +
-  'M3 10h2v1H3zm4 0h3v1H7zm4 0h2v2h-2zm3 0h1v1h-1zm3 0h2v1h-2zm4 0h2v1h-2z' +
-  'M2 12h1v2H2zm2 1h2v1H4zm4-1h2v2H8zm6 0h3v1h-3zm4 1h2v2h-2zm3-1h2v1h-2z' +
-  'M10 15h2v2h-2zm3 1h2v1h-2zm3-1h2v2h-2zm4 1h3v1h-3z' +
-  'M11 18h2v2h-2zm4 0h3v1h-3zm4 1h2v2h-2zm-7 2h2v2h-2zm4 0h2v2h-2zm3 1h4v1h-4z' +
-  '"/></svg>'
-
 function json(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
     status,
@@ -326,6 +312,7 @@ export function createDemo(now: () => number = Date.now) {
         build: '200',
         minimumOs: app.versions[0]?.[1] ?? '15.0',
         releasedAt: app.purchasedAt,
+        publishedAt: app.purchasedAt,
         size: app.size ?? 10_000_000,
         versionCount: app.versions.length,
         inLibrary: library.some((item) => item.appId === app.id && item.status === 'done'),
@@ -333,9 +320,17 @@ export function createDemo(now: () => number = Date.now) {
     })
   }
 
+  function demoStoreDownloads(id: string): number {
+    if (id === 'product:demo-product-1') return apps.length ? Math.min(8, apps.length) * 25 : 0
+    const slice = apps.slice(0, 8)
+    const idx = slice.findIndex((app) => `com.demo.app.${app.id}` === id)
+    return idx >= 0 ? (slice.length - idx) * 25 : 0
+  }
+
   function demoStoreFacets(): StoreFacets {
     return {
       countries: ['ru'],
+      countryCounts: { ru: 1 },
       hasNoCountry: true,
       categories: [demoStoreCategory],
       tags: [demoStoreTag],
@@ -681,7 +676,9 @@ export function createDemo(now: () => number = Date.now) {
         const items = demoStoreCatalogItems().filter((item) =>
           demoStoreMatches(item, needle, countries, categories, tags),
         )
-        const sortKey = params.get('sort') || 'name'
+        const sortKey = params.get('sort') || 'popularity'
+        const popularitySortKey = (item: StoreCatalogItem) =>
+          `${String(999_999 - demoStoreDownloads(item.id)).padStart(6, '0')}:${item.name.toLowerCase()}`
         if (sortKey === 'relevance' && needle) {
           return json({
             ...page(items, params, (item) => {
@@ -697,12 +694,18 @@ export function createDemo(now: () => number = Date.now) {
                 ],
                 needle,
               )
-              return `${String(rank).padStart(2, '0')}:${item.name.toLowerCase()}`
+              return `${String(rank).padStart(2, '0')}:${popularitySortKey(item)}`
             }),
             facets: demoStoreFacets(),
           })
         }
-        const effectiveSort = sortKey === 'relevance' ? 'name' : sortKey
+        const effectiveSort = sortKey === 'relevance' ? 'popularity' : sortKey
+        if (effectiveSort === 'popularity') {
+          return json({
+            ...page(items, params, popularitySortKey),
+            facets: demoStoreFacets(),
+          })
+        }
         return json({
           ...page(items, params, (item) => item[effectiveSort as keyof StoreCatalogItem]),
           facets: demoStoreFacets(),
@@ -975,6 +978,7 @@ export function createDemo(now: () => number = Date.now) {
           count: selected.length,
           icon: selected[0].icon,
           url: 'about:blank#' + key,
+          qrUrl: 'about:blank#' + key,
           items: selected.map((file) => ({
             id: file.id,
             name: file.name,
@@ -1037,6 +1041,7 @@ export function createDemo(now: () => number = Date.now) {
               categories: entry.categories,
               tags: entry.tags,
               aliases: [],
+              downloads: demoStoreDownloads(entry.id),
               versions: app.versions.map(([ver, minOs], idx) => {
                 const verBundleId = isProduct && idx % 2 === 1 ? `${bundleId}.mimic` : bundleId
                 const verBundleName = isProduct && idx % 2 === 1 ? `${app.name} Lite` : app.name
@@ -1333,9 +1338,11 @@ export function createDemo(now: () => number = Date.now) {
         id: item.id,
         appId: item.appId,
         name: item.name,
+        customName: '',
         bundle: item.bundle || 'com.example.demo',
         developer: storeEntry?.artistName || 'Demo Developer',
         developerUrl: fromStore ? 'https://example.com/developer/demo' : '',
+        description: {},
         source: fromStore ? ('store' as const) : ('appstore' as const),
         sourceStore: fromStore ? 'hyperion-cs/appleseum-store' : '',
         productId: item.productId,
@@ -1351,6 +1358,7 @@ export function createDemo(now: () => number = Date.now) {
         size: item.size,
         createdAt: item.createdAt,
         canManage: item.canManage,
+        canRename: false,
         versions: versionsForGroup(groupKeyFor(item)),
         codeSign: {
           status: 'apple_app_store',
@@ -1451,10 +1459,6 @@ export function createDemo(now: () => number = Date.now) {
       const share = shares.find((share) => share.id === route.split('/')[2])
       if (share && /^\/shares\/[^/]+\/progress\/[a-z0-9]{7}$/.test(route))
         return json({ stage: 'waiting', percent: 0, skipped: 0 } satisfies InstallationProgress)
-      if (share && /^\/shares\/[^/]+\/qr$/.test(route))
-        return new Response(demoShareQrSvg, {
-          headers: { 'content-type': 'image/svg+xml; charset=utf-8' },
-        })
       return share ? json(share) : failure('not_found', 404)
     }
     return failure('operation_unavailable', 403)

@@ -7,9 +7,11 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/hosting"
 
+	"appleseum/backend/internal/app"
 	"appleseum/backend/internal/product"
 )
 
@@ -17,7 +19,8 @@ import (
 type options struct {
 	settings, storeAdmin, public, sharedLibrary, version bool
 	debug                                                debugMode
-	data                                                 string
+	data, urlPrefix, launcher                            string
+	idleTimeout                                          time.Duration
 	resolver                                             hosting.Resolver
 	// http and https are host:port; https is empty in public mode, where a proxy terminates TLS.
 	http, https string
@@ -32,11 +35,14 @@ func parseOptions(args []string) (options, error) {
 	flags.Var(&o.debug, "debug", "debug mode: web (default when enabled) or raw")
 	flags.BoolVar(&o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
 	flags.BoolVar(&o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
+	flags.StringVar(&o.urlPrefix, "url-prefix", "", "URL path prefix behind a reverse proxy in public mode")
 	flags.BoolVar(&o.version, "version", false, "show version and exit")
 	flags.StringVar(&o.data, "data", "", "store runtime data in `PATH`")
 	flags.StringVar(&o.http, "http", product.DefHttpPort, "HTTP listen address")
 	flags.StringVar(&o.https, "https", product.DefManifestPort, "HTTPS listen address")
-	flags.TextVar(&o.resolver, "localhost-resolver", hosting.Bonjour, "hostname resolver for same-device installation in iSH")
+	flags.DurationVar(&o.idleTimeout, "idle-timeout", 0, "stop after this duration without activity (0 disables)")
+	flags.TextVar(&o.resolver, "localhost-resolver", hosting.Auto, "hostname resolver for same-device installation in iSH")
+	registerLauncherFlag(flags, &o.launcher)
 	flags.Usage = func() { usage(flags.Output()) }
 	if err := flags.Parse(args); err != nil {
 		return o, err
@@ -44,26 +50,51 @@ func parseOptions(args []string) (options, error) {
 	if flags.NArg() != 0 {
 		return o, fmt.Errorf("unexpected argument: %s", flags.Arg(0))
 	}
+	explicitLauncher := false
+	flags.Visit(func(option *flag.Flag) {
+		explicitLauncher = explicitLauncher || option.Name == "launcher"
+	})
+	if explicitLauncher {
+		if err := validateLauncher(o.launcher, flags.NFlag()); err != nil {
+			return o, err
+		}
+		return o, nil
+	}
 	if o.version {
 		if flags.NFlag() > 1 {
 			return o, errors.New("--version cannot be combined with other options")
 		}
 		return o, nil
 	}
-	explicitHttps, explicitData := false, false
+	if o.idleTimeout < 0 {
+		return o, errors.New("--idle-timeout must not be negative")
+	}
+	explicitHttps, explicitData, explicitUrlPrefix := false, false, false
 	flags.Visit(func(option *flag.Flag) {
 		explicitHttps = explicitHttps || option.Name == "https"
 		explicitData = explicitData || option.Name == "data"
+		explicitUrlPrefix = explicitUrlPrefix || option.Name == "url-prefix"
 	})
 	switch {
 	case explicitData && o.data == "":
 		return o, errors.New("--data must not be empty")
+	case explicitUrlPrefix && o.urlPrefix == "":
+		return o, errors.New("--url-prefix must not be empty")
+	case explicitUrlPrefix && !o.public:
+		return o, errors.New("--url-prefix requires --public")
 	case o.public && o.storeAdmin:
 		return o, errors.New("--store-admin cannot be combined with --public")
 	case o.public && (o.debug == debugWeb || explicitHttps):
 		return o, errors.New("--public cannot be combined with --debug=web or --https")
 	case o.sharedLibrary && !o.public:
 		return o, errors.New("--shared-library requires --public")
+	}
+	if explicitUrlPrefix {
+		normalized, err := app.NormalizeUrlPrefix(o.urlPrefix)
+		if err != nil {
+			return o, fmt.Errorf("--url-prefix: %w", err)
+		}
+		o.urlPrefix = normalized
 	}
 	if o.public {
 		o.https = ""
@@ -135,9 +166,10 @@ Options:
     Cannot be specified with --public.
     Default: %[6]s; disabled with --public
 
-  --localhost-resolver bonjour|nip
+  --localhost-resolver auto|bonjour|nip
     Hostname resolver for same-device installation in iSH.
-    bonjour: use the device's local Bonjour service (default).
+    auto: try the device's local Bonjour service, then fall back to nip (default).
+    bonjour: use only the device's local Bonjour service.
     nip: resolve the local IP via nip.io.
     Warning: nip uses third-party DNS outside this device and Apple;
     no HTTP requests are sent to nip.io.
@@ -152,6 +184,10 @@ Options:
     Share the local library among all users; otherwise, show only the current account’s apps.
     Requires --public. Other accounts’ apps remain read-only.
 
+  --url-prefix PREFIX
+    URL path prefix when serving behind a reverse proxy (for example, /appleseum).
+    Requires --public. The reverse proxy must forward requests with the prefix intact.
+
   --data PATH
     Runtime data directory.
     Linux, Android (Termux) and iOS/iPadOS (iSH) respect an absolute XDG_DATA_HOME.
@@ -162,6 +198,11 @@ Options:
 
   --settings
     Enable the settings tab and its API.
+
+  --idle-timeout DURATION
+    Stop the server after DURATION without HTTP requests or background work
+    (Go duration such as 5m or 1h; 0 disables).
+    Default: 0
 
   --debug[=web|raw]
     --debug or --debug=web: enable the debug tab, HTTP logs and internal errors.

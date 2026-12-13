@@ -5,7 +5,7 @@ import { adminDraftStoreId } from '../composables/storeSourceStorage.ts'
 import { useClientPagination } from '../composables/useClientPagination.ts'
 import { usePageSizing } from '../composables/usePageSizing.ts'
 import { useStoreVersions } from '../composables/useStoreVersions.ts'
-import { bytes, formatCountry, formatVersionBuild, purchaseDate } from '../i18n/format.ts'
+import { bytes, decimal, formatCountry, formatVersionBuild, purchaseDate } from '../i18n/format.ts'
 import { allLocalizedValues, localizedText, t } from '../i18n/index.ts'
 import AppArtwork from '../components/AppArtwork.vue'
 import DataTable from '../components/DataTable.vue'
@@ -52,6 +52,7 @@ const metaItemCount = computed(() => {
   if (a.country) count += 1
   if (a.categories.length) count += 1
   if (a.tags.length) count += 1
+  if ((a.downloads ?? 0) > 0) count += 1
   return count
 })
 
@@ -198,6 +199,10 @@ watch(
               @more="openTagsModal(app.tags)"
             />
           </dd>
+        </div>
+        <div v-if="(app.downloads ?? 0) > 0" class="store-details-meta-item">
+          <dt>{{ t.detailsDownloads }}</dt>
+          <dd class="tabular">{{ t.detailsDownloadsValue(decimal(app.downloads!)) }}</dd>
         </div>
       </dl>
 

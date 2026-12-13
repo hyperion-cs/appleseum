@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T">
 import { computed, useTemplateRef, watch } from 'vue'
 import type { SearchQuery } from '../api/searchNorm.ts'
+import { comparePinnedFirst } from '../api/storeSort.ts'
 import type { PageSizeResource } from '../composables/pageSizeStorage.ts'
 import { t } from '../i18n/index.ts'
 import ClientDataTable from '../components/ClientDataTable.vue'
@@ -20,6 +21,7 @@ const props = withDefaults(
     searchLabel: string
     emptyText: string
     mode: 'add' | 'select'
+    single?: boolean
     initialSelected?: readonly string[]
     clearLabel?: string
     defaultSort?: string
@@ -33,6 +35,7 @@ const props = withDefaults(
     defaultSort: 'name',
     defaultDirection: 'asc',
     busy: false,
+    single: false,
   },
 )
 
@@ -51,6 +54,14 @@ function filterValid(ids: readonly string[] | undefined): string[] {
 }
 
 const initialValidSelected = computed(() => filterValid(props.initialSelected))
+
+const pinnedIds = computed(() =>
+  props.mode === 'select' ? new Set(initialValidSelected.value) : new Set<string>(),
+)
+
+function sortWithSelectedFirst(a: T, b: T, sort: string, dir: 1 | -1): number {
+  return comparePinnedFirst(a, b, pinnedIds.value, props.getId, () => props.sortBy(a, b, sort, dir))
+}
 
 watch(
   () => [props.initialSelected, props.items] as const,
@@ -91,11 +102,12 @@ function submit() {
         :search-label="searchLabel"
         :empty-text="emptyText"
         :filter="filter"
-        :sort-by="sortBy"
+        :sort-by="sortWithSelectedFirst"
         :default-sort="defaultSort"
         :default-direction="defaultDirection"
         :initial-selected="initialValidSelected"
         :wrapper-class="wrapperClass"
+        :single="single"
         :disabled="busy"
         dense
       >

@@ -68,11 +68,13 @@ const (
 	StoreRepoEmpty         Code = "store_repo_empty"
 	StoreDuplicateCdHash   Code = "store_duplicate_cd_hash"
 	StoreDuplicateVersion  Code = "store_duplicate_version"
-	StoreInvalidTag         Code = "store_invalid_tag"
-	StoreInvalidCategory    Code = "store_invalid_category"
-	StoreInvalidProduct     Code = "store_invalid_product"
-	StoreInvalidIcon        Code = "store_invalid_icon"
-	StoreNoDraft            Code = "store_no_draft"
+	StoreInvalidTag                 Code = "store_invalid_tag"
+	StoreInvalidCategory            Code = "store_invalid_category"
+	StoreInvalidProduct             Code = "store_invalid_product"
+	StoreInvalidIcon                Code = "store_invalid_icon"
+	StoreCategoryRequiredByProducts Code = "store_category_required_by_products"
+	StoreBundleAssignedToProduct    Code = "store_bundle_assigned_to_product"
+	StoreNoDraft                    Code = "store_no_draft"
 	StoreSyncConflict       Code = "store_sync_conflict"
 	StoreLocalChanges       Code = "store_local_changes"
 	StoreUnavailable        Code = "store_unavailable"
@@ -93,6 +95,17 @@ const (
 type Code string
 
 func (c Code) Error() string { return string(c) }
+
+// DetailError carries an API error code along with offending field names or item IDs.
+type DetailError struct {
+	Code   Code
+	Fields []string
+	Items  []string
+}
+
+func (e *DetailError) Error() string { return string(e.Code) }
+
+func (e *DetailError) Unwrap() error { return e.Code }
 
 // Of returns the code an error carries; any other error is a storage failure.
 func Of(err error) Code {

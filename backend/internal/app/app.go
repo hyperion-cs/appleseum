@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -43,6 +44,7 @@ type Config struct {
 	Ish           bool
 	Public        bool
 	SharedLibrary bool
+	UrlPrefix     string
 	// Web is the built interface; nil serves the API only.
 	Web          fs.FS
 	Hosts        []string
@@ -56,16 +58,24 @@ type Config struct {
 	Apple                account.Apple
 	Artwork              func(context.Context, string) ([]byte, error)
 	ManifestLookup       func(context.Context, string) ([]net.IPAddr, error)
-	StoreAdminGithubUrl  string
-	StoreAdminHttpClient *http.Client
-	StoreAdminInspect    storeadmin.InspectIpaFunc
+	StoreAdminGithubUrl    string
+	StoreAdminHttpClient   *http.Client
+	StoreAdminInspect      storeadmin.InspectIpaFunc
+	LibraryInspectPortable library.PortableInspector
 	StoreSources         []storeclient.StoreConfig
 	StoreHttpClient      *http.Client
 	StoreSyncInterval    time.Duration
+	ShareIdleTimeout     time.Duration
+	ShareSweepInterval   time.Duration
 	UpdateDisabled       bool
 	UpdateReleaseUrl     string
 	UpdateCurrentVersion string
 	UpdateHttpClient     *http.Client
+}
+
+// NormalizeUrlPrefix validates and normalizes a reverse-proxy URL path prefix.
+func NormalizeUrlPrefix(raw string) (string, error) {
+	return api.NormalizeUrlPrefix(raw)
 }
 
 // Validate rejects combinations of modes that cannot work together.
@@ -79,6 +89,13 @@ func (c Config) Validate() error {
 		return errors.New("--store-admin cannot be combined with --public")
 	case c.SharedLibrary && !c.Public:
 		return errors.New("--shared-library requires --public")
+	case c.UrlPrefix != "" && !c.Public:
+		return errors.New("--url-prefix requires --public")
+	}
+	if c.UrlPrefix != "" {
+		if _, err := NormalizeUrlPrefix(c.UrlPrefix); err != nil {
+			return fmt.Errorf("--url-prefix: %w", err)
+		}
 	}
 	return nil
 }
@@ -88,11 +105,13 @@ type App struct {
 	lock       *flock.Flock
 	db         *db.Db
 	debug      *debuglog.Service
+	lib        *library.Service
 	registry   *session.Registry
 	storeAdmin *storeadmin.Service
 	store      *storeclient.Service
 	api        *api.Server
 	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 
 	closeOnce sync.Once
 	closeErr  error
@@ -102,6 +121,9 @@ type App struct {
 func New(cfg Config) (app *App, err error) {
 	if err = cfg.Validate(); err != nil {
 		return nil, err
+	}
+	if cfg.UrlPrefix != "" {
+		cfg.UrlPrefix, _ = NormalizeUrlPrefix(cfg.UrlPrefix)
 	}
 	a := &App{cfg: cfg}
 	// Whatever was opened before a failure is closed again.
@@ -136,6 +158,8 @@ func New(cfg Config) (app *App, err error) {
 		artwork = appleartwork.NewClient(nil).Fetch
 	}
 	lib := library.New(a.db, artwork, a.debug.SystemError, cfg.Public)
+	lib.InspectPortable = cfg.LibraryInspectPortable
+	a.lib = lib
 	limiter := new(api.Limiter)
 	a.registry, err = session.New(a.trace(ctx), session.Config{
 		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, Debug: cfg.Debug, Ish: cfg.Ish,
@@ -201,7 +225,7 @@ func New(cfg Config) (app *App, err error) {
 		HttpClient:     cfg.UpdateHttpClient,
 	})
 	a.api = api.New(api.Config{
-		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError,
+		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError,
 		Install: hosting.Config{
 			Ish: cfg.Ish, Public: cfg.Public, LocalHosts: cfg.Hosts,
 			Resolver: cfg.Resolver, BonjourName: cfg.BonjourName, RemoteHost: cfg.RemoteHost,
@@ -213,6 +237,9 @@ func New(cfg Config) (app *App, err error) {
 		stats := a.db.Stats()
 		rawlog.Log("sqlite open=%d in_use=%d idle=%d wait_count=%d wait_duration=%s max_open=%d", stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration, stats.MaxOpenConnections)
 	})
+	if cfg.Public {
+		a.wg.Go(func() { a.api.RunShareSweeper(ctx, cfg.ShareIdleTimeout, cfg.ShareSweepInterval) })
+	}
 	return a, nil
 }
 
@@ -241,6 +268,15 @@ func (a *App) DebugListener(server *http.Server, listener net.Listener) net.List
 }
 
 func (a *App) HttpErrorLog() *log.Logger { return a.debug.HttpErrorLog() }
+
+// IdleSince reports whether the server is currently idle and when the last HTTP activity ended.
+func (a *App) IdleSince(ctx context.Context) (time.Time, bool) {
+	inFlight, lastHttp := a.api.Activity()
+	if inFlight > 0 || a.lib.Busy() || a.registry.Busy(ctx) || a.store.Busy(ctx) {
+		return time.Time{}, false
+	}
+	return lastHttp, true
+}
 
 // BeginShutdown refuses new requests and cancels background work; requests
 // already accepted keep their storage until Close.
@@ -276,6 +312,7 @@ func (a *App) release() error {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	a.wg.Wait()
 	if a.db != nil {
 		errs = append(errs, a.db.ClearShares(context.Background()), a.db.Close())
 	}

@@ -87,7 +87,9 @@ type State struct {
 }
 
 type Error struct {
-	Code fault.Code `json:"code"`
+	Code   fault.Code `json:"code"`
+	Fields []string   `json:"fields,omitempty"`
+	Items  []string   `json:"items,omitempty"`
 }
 
 type Health struct {

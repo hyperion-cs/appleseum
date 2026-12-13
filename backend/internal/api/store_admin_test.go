@@ -334,3 +334,117 @@ func TestStoreAdminPushStreamReconnect(t *testing.T) {
 		t.Fatalf("unexpected final watched event: %+v", lastEv)
 	}
 }
+
+func TestStoreAdminDetailErrorsOverHttp(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	dbg, err := debuglog.New(debuglog.Config{Directory: filepath.Join(dir, "logs")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbg.Close()
+
+	lib := library.New(d, nil, dbg.SystemError, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reg, err := session.New(ctx, session.Config{StoreAdmin: true, Report: dbg.SystemError}, d, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	sa, err := storeadmin.New(storeadmin.Config{
+		DataDir:  dir,
+		LocalKey: bytes.Repeat([]byte{0x33}, 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sa.Close()
+
+	srv := New(Config{
+		StoreAdmin:        true,
+		StoreAdminService: sa,
+		Report:            dbg.SystemError,
+	}, reg, d, lib, dbg, new(Limiter))
+	httpSrv := httptest.NewServer(srv.Handler())
+	defer httpSrv.Close()
+	defer srv.Wait()
+	defer srv.BeginShutdown()
+
+	stateResp, err := http.Get(httpSrv.URL + "/api/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state wire.State
+	if err := json.NewDecoder(stateResp.Body).Decode(&state); err != nil {
+		t.Fatal(err)
+	}
+	stateResp.Body.Close()
+
+	postJson := func(method, path string, payload any) (int, wire.Error) {
+		var body io.Reader
+		if payload != nil {
+			raw, _ := json.Marshal(payload)
+			body = bytes.NewReader(raw)
+		}
+		req, _ := http.NewRequest(method, httpSrv.URL+path, body)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("X-CSRF-Token", state.Csrf)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var apiErr wire.Error
+		_ = json.NewDecoder(resp.Body).Decode(&apiErr)
+		return resp.StatusCode, apiErr
+	}
+
+	status, apiErr := postJson(http.MethodPost, "/api/store-admin/stores/hyperion-cs/appleseum-store/products", wire.StoreProductSaveRequest{})
+	if status != http.StatusBadRequest || apiErr.Code != "store_invalid_product" || len(apiErr.Fields) != 4 {
+		t.Fatalf("unexpected missing product fields response: status=%d err=%+v", status, apiErr)
+	}
+
+	if _, err := sa.SaveCategory(ctx, "hyperion-cs", "appleseum-store", wire.StoreCategorySaveRequest{
+		Id:   "finance",
+		Name: map[string]string{"ru": "Финансы"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var pngBuf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			img.Set(x, y, color.NRGBA{R: 10, G: 100, B: 200, A: 255})
+		}
+	}
+	_ = png.Encode(&pngBuf, img)
+	iconRes, err := sa.UploadIcon("hyperion-cs", "appleseum-store", pngBuf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov, err := sa.SaveProduct(ctx, "hyperion-cs", "appleseum-store", wire.StoreProductSaveRequest{
+		Name:       "Bank",
+		Icon:       iconRes.Icon,
+		Country:    "ru",
+		Categories: []string{"finance"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, apiErr = postJson(http.MethodDelete, "/api/store-admin/stores/hyperion-cs/appleseum-store/categories/finance", nil)
+	if status != http.StatusConflict || apiErr.Code != "store_category_required_by_products" || len(apiErr.Items) != 1 || apiErr.Items[0] != ov.Index.Products[0].Id {
+		t.Fatalf("unexpected blocked delete category response: status=%d err=%+v", status, apiErr)
+	}
+}

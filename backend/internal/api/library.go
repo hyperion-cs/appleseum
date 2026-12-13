@@ -26,13 +26,13 @@ const (
 )
 
 func (a *Server) catalog(r *http.Request, v visit) (wire.CatalogPage, error) {
-	query, err := listQuery(r.URL.Query(), wire.CatalogTable)
+	query, err := a.listQuery(r.URL.Query(), wire.CatalogTable)
 	if err != nil {
 		return wire.CatalogPage{}, err
 	}
 	page, err := a.db.Catalog(r.Context(), v.actor.Scope(), query)
 	for i := range page.Items {
-		page.Items[i].Icon = library.IconUrl(page.Items[i].Icon)
+		page.Items[i].Icon = a.iconUrl(page.Items[i].Icon)
 	}
 	return page, err
 }
@@ -46,7 +46,7 @@ func (a *Server) clearCatalog(r *http.Request, v visit) (none, error) {
 }
 
 func (a *Server) libraryPage(r *http.Request, v visit) (wire.LibraryPage, error) {
-	query, err := listQuery(r.URL.Query(), wire.LibraryTable)
+	query, err := a.listQuery(r.URL.Query(), wire.LibraryTable)
 	if err != nil {
 		return wire.LibraryPage{}, err
 	}
@@ -57,7 +57,7 @@ func (a *Server) libraryPage(r *http.Request, v visit) (wire.LibraryPage, error)
 	for i := range page.Items {
 		item := &page.Items[i]
 		item.Tags = []wire.StoreTag{}
-		item.Icon = library.IconUrl(item.Icon)
+		item.Icon = a.iconUrl(item.Icon)
 		item.CanRetry = library.CanRetry(db.LibraryEntry{
 			Status: item.Status,
 			Source: item.Source,
@@ -84,7 +84,13 @@ func (a *Server) resolveStoreBundle(ctx context.Context, source wire.PackageSour
 	if a.store == nil || source != wire.PackageSourceStore || bundle == "" {
 		return storeclient.BundleMetadata{}, false
 	}
-	return a.store.ResolveBundle(ctx, sourceStore, bundle)
+	meta, ok := a.store.ResolveBundle(ctx, sourceStore, bundle)
+	if !ok {
+		return meta, false
+	}
+	meta.ProductIcon = a.prefixed(meta.ProductIcon)
+	meta.BundleIcon = a.prefixed(meta.BundleIcon)
+	return meta, true
 }
 
 func applyStoreProductIdentity(productId, name, icon *string, currentIcon string, meta storeclient.BundleMetadata) {
@@ -101,12 +107,16 @@ func (a *Server) enrichPackageDetails(ctx context.Context, details *wire.Package
 	details.Categories = []wire.StoreCategory{}
 	details.Tags = []wire.StoreTag{}
 	details.BundleTags = nil
+	details.Description = nil
 	if meta, ok := a.resolveStoreBundle(ctx, details.Source, details.SourceStore, details.Bundle); ok {
 		details.Country = meta.Country
 		details.Categories = meta.Categories
 		details.Tags = meta.Tags
 		if len(meta.BundleTags) > 0 {
 			details.BundleTags = meta.BundleTags
+		}
+		if len(meta.BundleDescription) > 0 {
+			details.Description = meta.BundleDescription
 		}
 		if meta.ProductId != "" {
 			details.ProductId = meta.ProductId
@@ -116,7 +126,7 @@ func (a *Server) enrichPackageDetails(ctx context.Context, details *wire.Package
 	}
 	for i := range details.Versions {
 		v := &details.Versions[i]
-		v.Icon = library.IconUrl(v.Icon)
+		v.Icon = a.iconUrl(v.Icon)
 		if v.Icon == "" {
 			if meta, ok := a.resolveStoreBundle(ctx, v.Source, v.SourceStore, v.Bundle); ok && meta.BundleIcon != "" {
 				v.Icon = meta.BundleIcon
@@ -125,7 +135,11 @@ func (a *Server) enrichPackageDetails(ctx context.Context, details *wire.Package
 	}
 }
 
-func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, error) {
+func (a *Server) withPackageDetails(
+	r *http.Request,
+	v visit,
+	fn func(context.Context, db.Scope, bool, string, library.DetailsAuth) (wire.PackageDetails, error),
+) (wire.PackageDetails, error) {
 	id := r.PathValue("id")
 	if !wire.Uuid(id) {
 		return wire.PackageDetails{}, fault.NotFound
@@ -136,7 +150,7 @@ func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, 
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
-	details, err := a.library.Details(r.Context(), v.actor.Scope(), mine, id, auth)
+	details, err := fn(r.Context(), v.actor.Scope(), mine, id, auth)
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
@@ -144,25 +158,18 @@ func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, 
 	return details, nil
 }
 
+func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, error) {
+	return a.withPackageDetails(r, v, a.library.Details)
+}
+
 func (a *Server) unbindPackage(r *http.Request, v visit) (wire.PackageDetails, error) {
-	id := r.PathValue("id")
-	if !wire.Uuid(id) {
-		return wire.PackageDetails{}, fault.NotFound
-	}
-	if a.store != nil {
-		a.store.EnsureProjections(r.Context())
-	}
-	mine := r.URL.Query().Get("mine") == "true"
-	auth, err := v.space.DrmDetailsAuth(r.Context())
-	if err != nil {
-		return wire.PackageDetails{}, err
-	}
-	details, err := a.library.Unbind(r.Context(), v.actor.Scope(), mine, id, auth)
-	if err != nil {
-		return wire.PackageDetails{}, err
-	}
-	a.enrichPackageDetails(r.Context(), &details)
-	return details, nil
+	return a.withPackageDetails(r, v, a.library.Unbind)
+}
+
+func (a *Server) renamePackage(r *http.Request, v visit, input wire.RenamePackageRequest) (wire.PackageDetails, error) {
+	return a.withPackageDetails(r, v, func(ctx context.Context, scope db.Scope, mine bool, id string, auth library.DetailsAuth) (wire.PackageDetails, error) {
+		return a.library.Rename(ctx, scope, mine, id, input.Name, auth)
+	})
 }
 
 func (a *Server) libraryVersions(r *http.Request, v visit, input wire.LibraryVersionsRequest) (wire.LibraryVersionsResult, error) {
@@ -173,14 +180,14 @@ func (a *Server) libraryVersions(r *http.Request, v visit, input wire.LibraryVer
 	}
 	for i := range groups {
 		g := &groups[i]
-		g.Icon = library.IconUrl(g.Icon)
+		g.Icon = a.iconUrl(g.Icon)
 		if g.ProductId != "" {
 			g.Icon = ""
 		}
 		productResolved := false
 		for j := range g.Versions {
 			ver := &g.Versions[j]
-			ver.Icon = library.IconUrl(ver.Icon)
+			ver.Icon = a.iconUrl(ver.Icon)
 			if meta, ok := a.resolveStoreBundle(r.Context(), ver.Source, ver.SourceStore, ver.Bundle); ok {
 				if ver.Icon == "" && meta.BundleIcon != "" {
 					ver.Icon = meta.BundleIcon
@@ -310,11 +317,12 @@ func (a *Server) prepareExport(r *http.Request, v visit, input wire.ExportReques
 		a.store.EnsureProjections(r.Context())
 	}
 	id, err := a.library.Prepare(r.Context(), &v.space.Exports, v.actor.Scope(), input, a.resolveDrmTarget(r, v, input.TargetDsid))
-	return wire.FileExport{Url: "/api/library/exports/" + id}, err
+	return wire.FileExport{Url: a.prefixed("/api/library/exports/" + id)}, err
 }
 
 // downloadExport sends one IPA (directly or via zero-copy overlay), or several as an uncompressed archive.
 func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit) error {
+	a.ensureStoreProjections(r.Context())
 	files, release, err := a.library.Open(r.Context(), &v.space.Exports, v.actor.Scope(), r.PathValue("id"))
 	if err != nil {
 		return err
@@ -325,7 +333,7 @@ func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit)
 		return mime.FormatMediaType("attachment", map[string]string{"filename": name})
 	}
 	if len(files) == 1 {
-		content, modTime, _, err := openServedIpa(a.db.PackagePath(files[0].Id), files[0].Sinfs)
+		content, modTime, _, err := openServedIpa(files[0].Path, files[0].Sinfs)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return fault.MissingPackage
@@ -346,7 +354,7 @@ func (a *Server) downloadExport(w http.ResponseWriter, r *http.Request, v visit)
 	archive := zip.NewWriter(w)
 	for _, item := range files {
 		// The response has started, so a failure can only end it early.
-		if err := addToArchive(archive, a.db.PackagePath(item.Id), item); err != nil || r.Context().Err() != nil {
+		if err := addToArchive(archive, item.Path, item); err != nil || r.Context().Err() != nil {
 			a.debug.ExportError(w, r, "file_export", err)
 			return nil
 		}

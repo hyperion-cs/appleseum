@@ -73,7 +73,7 @@ func TestSharePackageSinfsPersistAndCascadeOnStop(t *testing.T) {
 	if err := os.WriteFile(partial, []byte("ipa"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PublishDownload(ctx, Scope{}, pkgId, partial, ipa.Metadata{Bundle: "com.example.app", Version: "1"}, 3, ""); err != nil {
+	if err := s.PublishDownload(ctx, Scope{}, pkgId, partial, ipa.Metadata{Bundle: "com.example.app", Version: "1"}, 3, "", "", "", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,14 +91,6 @@ func TestSharePackageSinfsPersistAndCascadeOnStop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	shares, err := s.ActiveSharesForPackage(ctx, pkgId)
-	if err != nil || len(shares) != 1 || shares[0] != shareId {
-		t.Fatalf("ActiveSharesForPackage = (%v, %v)", shares, err)
-	}
-	has, err := s.HasSharePackageSinfs(ctx, shareId, pkgId)
-	if err != nil || !has {
-		t.Fatalf("HasSharePackageSinfs = (%v, %v)", has, err)
-	}
 	got, err := s.SharePackageSinfs(ctx, shareId, pkgId)
 	if err != nil || !bytes.Equal(got[sinfPath], sinfBlob) {
 		t.Fatalf("SharePackageSinfs = (%v, %v)", got, err)

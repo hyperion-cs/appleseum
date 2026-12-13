@@ -42,6 +42,7 @@ function makePackageDetails(overrides: Partial<PackageDetails> = {}): PackageDet
     bundle: 'com.example.app',
     developer: 'Example Developer',
     developerUrl: '',
+    description: {},
     version: '1.0',
     minimumOs: '16.0',
     releasedAt: '',

@@ -98,16 +98,13 @@ export function buildShareTargets(
 
 export function shareTargetSelectOptions(
   candidates: readonly ShareTargetCandidate[],
-  serviceMode?: boolean,
 ): Array<{ value: string; label: string; detail?: string }> {
   const options: Array<{ value: string; label: string; detail?: string }> = candidates.map((c) => ({
     value: c.value,
     label: c.label,
     detail: c.detail,
   }))
-  if (!serviceMode) {
-    options.push({ value: otherAccountOption, label: t.value.shareTargetOtherAccount })
-  }
+  options.push({ value: otherAccountOption, label: t.value.shareTargetOtherAccount })
   return options
 }
 

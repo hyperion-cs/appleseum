@@ -279,11 +279,11 @@ test('store catalog ignores persisted server table sort and persists/prunes loca
   t.after(() => scope.stop())
   const store = scope.run(() => useStoreCatalog({ state, error: ref(''), active: ref(true) }))!
 
-  assert.equal(store.sort.value, 'name')
+  assert.equal(store.sort.value, 'popularity')
   assert.equal(store.direction.value, 'asc')
 
   const firstCat = nextPending(requests, '/api/store/catalog')
-  assert.ok(firstCat.path.includes('sort=name&direction=asc'))
+  assert.ok(firstCat.path.includes('sort=popularity&direction=asc'))
   assert.ok(firstCat.path.includes('countries=ru%2Cnone%2Czz'))
   const firstStores = nextPending(requests, '/api/store/stores')
   firstStores.finish({ stores: [storeInfo()], defStore: defStoreId })
@@ -296,6 +296,7 @@ test('store catalog ignores persisted server table sort and persists/prunes loca
     previous: false,
     facets: {
       countries: ['ru'],
+      countryCounts: { ru: 1 },
       hasNoCountry: false,
       categories: [{ id: 'cat1', name: 'Cat 1' }],
       tags: [
@@ -314,6 +315,7 @@ test('store catalog ignores persisted server table sort and persists/prunes loca
 
   // Changing sort does NOT emit PUT /table-settings/store.
   store.changeSort('releasedAt')
+  assert.equal(store.direction.value, 'desc')
   assert.equal(
     requests.some((r) => r.path.includes('table-settings')),
     false,
@@ -474,15 +476,27 @@ test('store catalog defaults to relevance sort during search, allows manual over
     defStore: defStoreId,
   })
   await setImmediate()
-  assert.equal(store.sort.value, 'name')
+  assert.equal(store.sort.value, 'popularity')
 
-  // Entering search activates hidden relevance sort.
+  // Entering search activates hidden relevance sort, and clearing restores popularity.
   store.query.value = 'vk'
   t.mock.timers.tick(300)
   const searchReq = nextPending(requests, '/api/store/catalog')
   assert.ok(searchReq.path.includes('sort=relevance'))
   assert.ok(searchReq.path.includes('direction=asc'))
   searchReq.finish(catalogPage('app.vk'))
+  await setImmediate()
+
+  store.query.value = ''
+  t.mock.timers.tick(300)
+  const restoredReq = nextPending(requests, '/api/store/catalog')
+  assert.ok(restoredReq.path.includes('sort=popularity'))
+  restoredReq.finish(catalogPage('app.one'))
+  await setImmediate()
+
+  store.query.value = 'vk'
+  t.mock.timers.tick(300)
+  nextPending(requests, '/api/store/catalog').finish(catalogPage('app.vk'))
   await setImmediate()
 
   // Manual column sort overrides relevance while searching.
@@ -508,4 +522,84 @@ test('store catalog defaults to relevance sort during search, allows manual over
   assert.ok(clearedReq.path.includes('sort=size'))
   assert.ok(!clearedReq.path.includes('q='))
   clearedReq.finish(catalogPage('app.one'))
+})
+
+test('store catalog persists showPublished in localStorage and resets publishedAt sort when disabled', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const first = setupStoreEnv(t)
+  nextPending(first.requests, '/api/store/catalog').finish(catalogPage('app.one'))
+  nextPending(first.requests, '/api/store/stores').finish({
+    stores: [storeInfo()],
+    defStore: defStoreId,
+  })
+  await setImmediate()
+
+  assert.equal(first.store.showPublished.value, false)
+  first.store.showPublished.value = true
+  assert.equal(first.storage.get('appleseum.storeShowPublished'), '1')
+
+  // Sort by publishedAt (defaults to desc, newest first), toggle to asc, then disable showPublished -> resets sort back to popularity.
+  first.store.changeSort('publishedAt')
+  assert.equal(first.store.direction.value, 'desc')
+  const sortedReq = nextPending(first.requests, '/api/store/catalog')
+  assert.ok(sortedReq.path.includes('sort=publishedAt'))
+  assert.ok(sortedReq.path.includes('direction=desc'))
+  sortedReq.finish(catalogPage('app.one'))
+  await setImmediate()
+
+  first.store.changeSort('publishedAt')
+  assert.equal(first.store.direction.value, 'asc')
+  const toggledReq = nextPending(first.requests, '/api/store/catalog')
+  assert.ok(toggledReq.path.includes('sort=publishedAt'))
+  assert.ok(toggledReq.path.includes('direction=asc'))
+  toggledReq.finish(catalogPage('app.one'))
+  await setImmediate()
+
+  first.store.showPublished.value = false
+  assert.equal(first.storage.has('appleseum.storeShowPublished'), false)
+  assert.equal(first.store.sort.value, 'popularity')
+  const resetReq = nextPending(first.requests, '/api/store/catalog')
+  assert.ok(resetReq.path.includes('sort=popularity'))
+  resetReq.finish(catalogPage('app.one'))
+  await setImmediate()
+
+  // Stashed publishedAt sort behind search relevance also resets to popularity when disabled.
+  first.store.showPublished.value = true
+  first.store.changeSort('publishedAt')
+  nextPending(first.requests, '/api/store/catalog').finish(catalogPage('app.one'))
+  await setImmediate()
+
+  first.store.query.value = 'vk'
+  t.mock.timers.tick(300)
+  nextPending(first.requests, '/api/store/catalog').finish(catalogPage('app.vk'))
+  await setImmediate()
+  assert.equal(first.store.sort.value, 'relevance')
+
+  first.store.showPublished.value = false
+  first.store.query.value = ''
+  t.mock.timers.tick(300)
+  const afterSearchReq = nextPending(first.requests, '/api/store/catalog')
+  assert.ok(afterSearchReq.path.includes('sort=popularity'))
+  afterSearchReq.finish(catalogPage('app.one'))
+  await setImmediate()
+
+  // Non-publishedAt sort (e.g. name) is preserved when toggling showPublished off.
+  first.store.showPublished.value = true
+  first.store.changeSort('name')
+  nextPending(first.requests, '/api/store/catalog').finish(catalogPage('app.one'))
+  await setImmediate()
+  first.store.showPublished.value = false
+  assert.equal(first.store.sort.value, 'name')
+
+  // Re-mounting restores saved showPublished=true.
+  const second = setupStoreEnv(t, {
+    initialStorage: { 'appleseum.storeShowPublished': '1' },
+  })
+  assert.equal(second.store.showPublished.value, true)
+  nextPending(second.requests, '/api/store/catalog').finish(catalogPage('app.one'))
+  nextPending(second.requests, '/api/store/stores').finish({
+    stores: [storeInfo()],
+    defStore: defStoreId,
+  })
+  await setImmediate()
 })

@@ -3,7 +3,7 @@ import { useTimeoutFn } from '@vueuse/core'
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
 import { createPageCache } from '../api/pageCache.ts'
-import type { PageDirection } from '../api/pagination.ts'
+import { nextSortDirection, type PageAction } from '../api/pagination.ts'
 import type {
   CatalogPage,
   CatalogView,
@@ -72,7 +72,7 @@ const selectionEndpoint: Record<Resource, string> = {
 
 const defViews: Record<Resource, View> = {
   catalog: { sort: 'purchasedAt', direction: 'desc', delisted: true },
-  store: { sort: 'name', direction: 'asc' },
+  store: { sort: 'popularity', direction: 'asc' },
   library: { sort: 'createdAt', direction: 'desc', mine: true },
 }
 
@@ -116,7 +116,7 @@ export function useAppList<P extends Page>(
   const loaded = ref<P | null>(null) as Ref<P | null>
   const loading = ref(false)
   const slow = ref(false)
-  const navigating = ref<PageDirection | ''>('')
+  const navigating = ref<PageAction | ''>('')
   const backgroundError = ref('')
 
   const shown = (items: Row[]) => hooks.rows?.(items) ?? items
@@ -265,7 +265,7 @@ export function useAppList<P extends Page>(
 
   function changeSort(key: string) {
     if (!canSort(key)) return
-    direction.value = sort.value === key && direction.value === 'asc' ? 'desc' : 'asc'
+    direction.value = nextSortDirection(sort.value, direction.value, key)
     sort.value = key
     manualSort = { sort: sort.value, direction: direction.value }
     pager.cursor.value = ''
@@ -273,7 +273,20 @@ export function useAppList<P extends Page>(
     void load()
   }
 
-  function navigate(to: PageDirection) {
+  function resetSortIf(key: string) {
+    const def = defViews[resource]
+    if (manualSort.sort === key) {
+      manualSort = { sort: def.sort, direction: def.direction }
+    }
+    if (sort.value !== key) return
+    sort.value = def.sort
+    direction.value = def.direction
+    pager.cursor.value = ''
+    saveSettings()
+    void load()
+  }
+
+  function navigate(to: PageAction) {
     if (loading.value || !pager.step(to)) return
     void load()
     navigating.value = to
@@ -363,6 +376,7 @@ export function useAppList<P extends Page>(
     filter,
     limit: pager.limit,
     automatic: pager.automatic,
+    canFirst: pager.canFirst,
     fitPageSize: pager.fitPageSize,
     choosePageSize: pager.choosePageSize,
     autoPageSize: pager.autoPageSize,
@@ -383,6 +397,7 @@ export function useAppList<P extends Page>(
     load,
     navigate,
     changeSort,
+    resetSortIf,
     setSelection,
     deselect,
     toggle,

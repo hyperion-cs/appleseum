@@ -88,7 +88,7 @@ func (a *Server) login(w http.ResponseWriter, r *http.Request, v visit) error {
 func (a *Server) logout(w http.ResponseWriter, r *http.Request, v visit) error {
 	ended, err := v.space.Logout(r.Context())
 	if ended {
-		ClearSessionCookie(w)
+		ClearSessionCookieForPrefix(w, a.cfg.UrlPrefix)
 	}
 	if err == nil {
 		w.WriteHeader(http.StatusNoContent)

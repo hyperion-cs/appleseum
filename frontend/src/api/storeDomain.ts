@@ -1,4 +1,23 @@
-import type { Tag } from './types.ts'
+import type { Bundle, Tag } from './types.ts'
+
+export function bundleHasOwnFields(
+  bundle?: Pick<Bundle, 'country' | 'categories' | 'aliases'>,
+): boolean {
+  return Boolean(
+    bundle && (bundle.country?.trim() || bundle.categories?.length || bundle.aliases?.length),
+  )
+}
+
+export function bundleMissingFields(bundle: Pick<Bundle, 'productId' | 'country' | 'categories'>): {
+  category: boolean
+  country: boolean
+} {
+  if (bundle.productId) return { category: false, country: false }
+  return {
+    category: !bundle.categories?.length,
+    country: !bundle.country?.trim(),
+  }
+}
 
 export function parseAliases(raw: string): string[] {
   const seen = new Set<string>()

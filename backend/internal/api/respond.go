@@ -52,6 +52,8 @@ var statuses = map[fault.Code]int{
 	fault.StoreInvalidCategory:         http.StatusBadRequest,
 	fault.StoreInvalidProduct:          http.StatusBadRequest,
 	fault.StoreInvalidIcon:             http.StatusBadRequest,
+	fault.StoreCategoryRequiredByProducts: http.StatusConflict,
+	fault.StoreBundleAssignedToProduct:    http.StatusConflict,
 	fault.ImportTooLarge:               http.StatusRequestEntityTooLarge,
 	fault.RateLimited:                  http.StatusTooManyRequests,
 	fault.ImportBusy:                   http.StatusTooManyRequests,
@@ -123,7 +125,13 @@ func (a *Server) fail(w http.ResponseWriter, err error) {
 	}
 	detail(w, string(code))
 	rawlog.Log("api failure status=%d code=%s", status, code)
-	writeJson(w, status, wire.Error{Code: code})
+	resp := wire.Error{Code: code}
+	var detailErr *fault.DetailError
+	if errors.As(err, &detailErr) {
+		resp.Fields = detailErr.Fields
+		resp.Items = detailErr.Items
+	}
+	writeJson(w, status, resp)
 }
 
 // decode reads one strict JSON value: unknown fields and trailing data are errors.

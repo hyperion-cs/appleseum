@@ -268,6 +268,7 @@ async function performShare(ids: string[]) {
 }
 
 function runShare(ids: string[]) {
+  if (props.state.mode.service) return
   return run(() => performShare(ids), 'share')
 }
 
@@ -294,7 +295,7 @@ async function openVersionPicker(
 }
 
 function startShare() {
-  if (!chosen() || !list.canShare) return
+  if (props.state.mode.service || !chosen() || !list.canShare) return
   if (list.hasNonReadySelected) {
     dialog.value = null
     mixedAction.value = 'share'
@@ -311,6 +312,12 @@ function showShare(active: Share) {
 
 function sharesStopped(ids: string[]) {
   if (share.value && ids.includes(share.value.id)) share.value = null
+}
+
+function shareEnded() {
+  share.value = null
+  errorCode.value = ''
+  void syncShares()
 }
 
 // Each state poll re-reads the share on screen, which may have ended elsewhere.
@@ -508,6 +515,7 @@ function retryDownloads(ids: string[], task: string) {
             @change="pickFiles"
           />
           <button
+            v-if="!state.mode.service"
             class="primary"
             :class="{ pending: busyTask === 'share' }"
             :disabled="busy || !list.canShare"
@@ -728,11 +736,10 @@ function retryDownloads(ids: string[], task: string) {
       @close="((versionPicker = null), (errorCode = ''))"
     />
     <SharePrepareDialog
-      v-if="prepareShare"
+      v-if="prepareShare && !state.mode.service"
       :selection="prepareShare.selection"
       :initial-preflight="prepareShare.preflight"
       :current-account="state.account"
-      :service-mode="state.mode.service"
       @started="finishShareStarted($event, prepareShare.selection.ids)"
       @updated="reloadPackages"
       @close="prepareShare = null"
@@ -773,6 +780,7 @@ function retryDownloads(ids: string[], task: string) {
       :share="share"
       :error="errorCode"
       :public-mode="state.mode.public"
+      @ended="shareEnded"
       @close="((share = null), (errorCode = ''))"
     />
   </main>

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -610,12 +611,15 @@ func TestPublicLibraryVisibility(t *testing.T) {
 			}
 			root.login("root@appleseum", app.ServicePassword())
 			root.request("GET", "/api/library?limit=128", nil, 200, &page)
-			if page.Total != 3-expected {
-				t.Fatal("root cannot see the whole library", page)
+			if page.Total != 2 {
+				t.Fatal("root did not deduplicate identical library blobs", page)
 			}
 			for _, entry := range page.Items {
 				if !entry.CanManage {
 					t.Fatal("root lost management rights", entry)
+				}
+				if entry.VersionCount != 1 {
+					t.Fatal("duplicate blob inflated version count", entry)
 				}
 			}
 		})
@@ -708,5 +712,401 @@ func TestPublicLibraryMineFilter(t *testing.T) {
 	root.request("GET", "/api/library?mine=true", nil, 200, &page)
 	if page.Total != 3 {
 		t.Fatal("service account lost access to the whole library", page)
+	}
+}
+
+func TestPublicLibraryDeduplicatesBlobsAcrossAccountsAndSharedLibrary(t *testing.T) {
+	uploadIpa := func(b *browser, ts *httptest.Server, name string, raw []byte) string {
+		r := importRequest(t, ts.URL, b.csrf, name, raw)
+		r.Host = publicHost
+		r.Header.Set("Origin", "https://"+publicHost)
+		return doImport(t, b.client, r, 201)
+	}
+
+	t.Run("root deduplicates and deletes all matching references", func(t *testing.T) {
+		app, ts, dir := publicAppWithSharedApps(t, false)
+		one, two, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
+		one.login("one@example.test", "fixture")
+		two.login("two@example.test", "fixture")
+		root.login("root@appleseum", app.ServicePassword())
+
+		raw, _ := buildStoreFixtureIpa(t, "com.example.dedup", "Dedup App", "1.0", "1")
+		idA := uploadIpa(one, ts, "a.ipa", raw)
+		time.Sleep(15 * time.Millisecond)
+		idB := uploadIpa(two, ts, "b.ipa", raw)
+		if files := listPackageIpaFiles(t, dir); len(files) != 1 {
+			t.Fatalf("expected 1 blob on disk, got %v", files)
+		}
+
+		var page wire.LibraryPage
+		root.request("GET", "/api/library", nil, 200, &page)
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].VersionCount != 1 {
+			t.Fatalf("expected 1 deduplicated library entry for root, got %+v", page)
+		}
+		rootId := page.Items[0].Id
+
+		var sel wire.LibrarySelectionResult
+		root.request("POST", "/api/library/selection", wire.Selection{Filter: &wire.Filter{}}, 200, &sel)
+		if len(sel.Ids) != 1 || len(sel.ReadyIds) != 1 || len(sel.MultiVersionIds) != 0 {
+			t.Fatalf("expected deduplicated selection for root, got %+v", sel)
+		}
+
+		var details wire.PackageDetails
+		root.request("GET", "/api/library/details/"+rootId, nil, 200, &details)
+		if len(details.Versions) != 1 {
+			t.Fatalf("expected 1 deduplicated version in details, got %+v", details.Versions)
+		}
+
+		var vers wire.LibraryVersionsResult
+		root.request("POST", "/api/library/versions", wire.LibraryVersionsRequest{Ids: []string{rootId}}, 200, &vers)
+		if len(vers.Groups) != 1 || len(vers.Groups[0].Versions) != 1 {
+			t.Fatalf("expected 1 deduplicated version group, got %+v", vers)
+		}
+
+		// Sharing the other user's row blocks root deletion unless stopShares is set.
+		otherId := idB
+		if rootId == idB {
+			otherId = idA
+		}
+		twoOrOne := two
+		if otherId == idA {
+			twoOrOne = one
+		}
+		twoOrOne.request("POST", "/api/shares", wire.Selection{Ids: []string{otherId}}, 201, nil)
+
+		rawErr := root.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{Ids: []string{rootId}}, 409, nil)
+		if !bytes.Contains(rawErr, []byte("shared_files")) {
+			t.Fatalf("expected shared_files when non-representative copy is shared: %s", rawErr)
+		}
+		root.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{Ids: []string{rootId}, StopShares: true}, 204, nil)
+
+		for _, b := range []*browser{one, two, root} {
+			b.request("GET", "/api/library", nil, 200, &page)
+			if page.Total != 0 {
+				t.Fatalf("expected empty library after root delete, got %+v", page)
+			}
+		}
+		if files := listPackageIpaFiles(t, dir); len(files) != 0 {
+			t.Fatalf("expected blob removed from disk after root delete, got %v", files)
+		}
+		if root.state().ShareCount != 0 {
+			t.Fatal("expected active share stopped on root delete")
+		}
+	})
+
+	t.Run("shared library prefers own row and deletes only own copy", func(t *testing.T) {
+		_, ts, dir := publicAppWithSharedApps(t, true)
+		one, two := newBrowser(t, ts), newBrowser(t, ts)
+		one.login("one@example.test", "fixture")
+		two.login("two@example.test", "fixture")
+
+		raw, _ := buildStoreFixtureIpa(t, "com.example.shared", "Shared Dedup", "1.0", "1")
+		idA := uploadIpa(one, ts, "a.ipa", raw)
+		time.Sleep(15 * time.Millisecond)
+		idB := uploadIpa(two, ts, "b.ipa", raw)
+
+		var page wire.LibraryPage
+		one.request("GET", "/api/library?mine=false", nil, 200, &page)
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Id != idA || page.Items[0].VersionCount != 1 || !page.Items[0].CanManage {
+			t.Fatalf("expected one's own manageable copy deduplicated to 1 row: %+v", page)
+		}
+
+		one.request("POST", "/api/library/delete", wire.Selection{Ids: []string{idA}}, 204, nil)
+		two.request("GET", "/api/library", nil, 200, &page)
+		if page.Total != 1 || page.Items[0].Id != idB || !page.Items[0].CanManage {
+			t.Fatalf("deleting one's own copy affected two's copy: %+v", page)
+		}
+		one.request("GET", "/api/library?mine=false", nil, 200, &page)
+		if page.Total != 1 || page.Items[0].Id != idB || page.Items[0].CanManage {
+			t.Fatalf("expected remaining shared copy to be read-only for one: %+v", page)
+		}
+		if files := listPackageIpaFiles(t, dir); len(files) != 1 {
+			t.Fatalf("expected shared blob kept on disk while two still owns it, got %v", files)
+		}
+	})
+
+	t.Run("distinct blobs remain separate versions", func(t *testing.T) {
+		app, ts, _ := publicAppWithSharedApps(t, false)
+		one, two, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
+		one.login("one@example.test", "fixture")
+		two.login("two@example.test", "fixture")
+		root.login("root@appleseum", app.ServicePassword())
+
+		v1Raw, _ := buildStoreFixtureIpa(t, "com.example.distinct", "Distinct Blobs", "1.0", "1")
+		v2Raw, _ := buildStoreFixtureIpa(t, "com.example.distinct", "Distinct Blobs", "2.0", "2")
+		uploadIpa(one, ts, "v1.ipa", v1Raw)
+		uploadIpa(two, ts, "v2.ipa", v2Raw)
+
+		var page wire.LibraryPage
+		root.request("GET", "/api/library", nil, 200, &page)
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].VersionCount != 2 {
+			t.Fatalf("expected 2 versions for distinct blobs, got %+v", page)
+		}
+		var vers wire.LibraryVersionsResult
+		root.request("POST", "/api/library/versions", wire.LibraryVersionsRequest{Ids: []string{page.Items[0].Id}}, 200, &vers)
+		if len(vers.Groups) != 1 || len(vers.Groups[0].Versions) != 2 {
+			t.Fatalf("expected 2 version rows for distinct blobs, got %+v", vers)
+		}
+	})
+}
+
+func TestPublicServiceAccountCannotCreateSharesButCanExportAndManageShares(t *testing.T) {
+	app, ts, _ := publicApp(t)
+	user, root := newBrowser(t, ts), newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	openRaw, _ := buildStoreFixtureIpa(t, "com.example.open", "Open App", "1.0", "1")
+	r := importRequest(t, ts.URL, user.csrf, "open.ipa", openRaw)
+	r.Host = publicHost
+	r.Header.Set("Origin", "https://"+publicHost)
+	pkgId := doImport(t, user.client, r, 201)
+
+	var share wire.Share
+	user.request("POST", "/api/shares", wire.Selection{Ids: []string{pkgId}}, 201, &share)
+
+	root.login("root@appleseum", app.ServicePassword())
+	root.request("POST", "/api/shares", wire.Selection{Ids: []string{pkgId}}, 404, nil)
+	root.request("POST", "/api/shares/preflight", wire.Selection{Ids: []string{pkgId}}, 200, nil)
+
+	var exported wire.FileExport
+	root.request("POST", "/api/library/export", wire.Selection{Ids: []string{pkgId}}, 201, &exported)
+	root.request("GET", exported.Url, nil, 200, nil)
+
+	var shares wire.SharePage
+	root.request("GET", "/api/shares", nil, 200, &shares)
+	if shares.Total != 1 || shares.Items[0].Id != share.Id {
+		t.Fatalf("expected root to list user share, got %+v", shares)
+	}
+	root.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	if root.state().ShareCount != 0 {
+		t.Fatal("expected root to stop foreign share")
+	}
+}
+
+func TestPublicModeCapsPageSizeAt256(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{
+		DataDir: dir,
+		Public:  true,
+		Admin:   true,
+		Apple: &testApple{
+			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+				return &versionsApple{fakeApple: &fakeApple{owner: strings.Split(login, "@")[0]}}, nil
+			},
+			open: func(record db.Identity) (account.Session, error) {
+				return &versionsApple{fakeApple: &fakeApple{owner: record.Owner}}, nil
+			},
+		},
+		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(app.Handler())
+	t.Cleanup(func() { ts.Close(); app.Close() })
+
+	user, root := newBrowser(t, ts), newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	user.refreshCatalog()
+	root.login("root@appleseum", app.ServicePassword())
+
+	user.request("GET", fmt.Sprintf("/api/catalog?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
+	user.request("GET", fmt.Sprintf("/api/catalog?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
+	root.request("GET", fmt.Sprintf("/api/library?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
+	root.request("GET", fmt.Sprintf("/api/library?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
+	root.request("GET", fmt.Sprintf("/api/shares?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
+	root.request("GET", fmt.Sprintf("/api/shares?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
+	user.request("POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.PublicMaxPageSize}, 200, nil)
+	user.request("POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.PublicMaxPageSize + 1}, 400, nil)
+}
+
+func TestPublicModeAllowsRenameOnlyForRoot(t *testing.T) {
+	app, ts, _ := publicApp(t)
+	user, root := newBrowser(t, ts), newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	root.login("root@appleseum", app.ServicePassword())
+
+	raw, _ := buildStoreFixtureIpa(t, "com.example.pubrename", "Public App", "1.0", "1")
+	r := importRequest(t, ts.URL, user.csrf, "pub.ipa", raw)
+	r.Host = publicHost
+	r.Header.Set("Origin", "https://"+publicHost)
+	id := doImport(t, user.client, r, 201)
+
+	var details wire.PackageDetails
+	user.request("GET", "/api/library/details/"+id, nil, 200, &details)
+	if details.CanRename {
+		t.Fatal("expected CanRename=false for regular public user")
+	}
+	user.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "User Name"}, 403, nil)
+
+	root.request("GET", "/api/library/details/"+id, nil, 200, &details)
+	if !details.CanRename {
+		t.Fatal("expected CanRename=true for public root account")
+	}
+	root.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Root Name"}, 200, &details)
+	if details.CustomName != "Root Name" {
+		t.Fatalf("expected CustomName='Root Name', got %+v", details)
+	}
+}
+
+func TestPublicModeStopsIdleShares(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{
+		DataDir:            dir,
+		Public:             true,
+		Admin:              true,
+		ShareIdleTimeout:   180 * time.Millisecond,
+		ShareSweepInterval: 30 * time.Millisecond,
+		Apple: &testApple{
+			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+				return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
+			},
+			open: func(record db.Identity) (account.Session, error) {
+				return &fakeApple{owner: record.Owner}, nil
+			},
+		},
+		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(app.Handler())
+	t.Cleanup(func() { ts.Close(); app.Close() })
+
+	user := newBrowser(t, ts)
+	user.login("one@example.test", "fixture")
+	item := user.download("1")
+
+	var first wire.Share
+	user.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &first)
+
+	// UI polling on /api/shares/{id} and /api/shares/{id}/progress/{trace} must not keep an idle share alive.
+	deadline := time.Now().Add(2 * time.Second)
+	expired := false
+	for time.Now().Before(deadline) {
+		r, err := http.NewRequest("GET", ts.URL+"/api/shares/"+first.Id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = publicHost
+		r.Header.Set("Origin", "https://"+publicHost)
+		resp, err := user.client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			expired = true
+			break
+		}
+		user.request("GET", "/api/shares/"+first.Id+"/progress/abc1234", nil, 200, nil)
+		time.Sleep(35 * time.Millisecond)
+	}
+	if !expired {
+		t.Fatal("expected idle share to auto-stop despite UI polling")
+	}
+	user.request("GET", "/manifests/"+first.Id+".plist", nil, 404, nil)
+	if count := user.state().ShareCount; count != 0 {
+		t.Fatalf("expected ShareCount=0 after expiry, got %d", count)
+	}
+
+	// Device manifest/delivery activity keeps the share alive past the idle timeout.
+	var second wire.Share
+	user.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &second)
+	for range 5 {
+		time.Sleep(60 * time.Millisecond)
+		user.request("GET", "/manifests/"+second.Id+".plist", nil, 200, nil)
+		user.request("GET", "/api/shares/"+second.Id, nil, 200, nil)
+	}
+
+	// Stopping device requests allows the second share to auto-stop.
+	deadline = time.Now().Add(2 * time.Second)
+	expired = false
+	for time.Now().Before(deadline) {
+		r, err := http.NewRequest("GET", ts.URL+"/api/shares/"+second.Id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = publicHost
+		r.Header.Set("Origin", "https://"+publicHost)
+		resp, err := user.client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			expired = true
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !expired {
+		t.Fatal("expected second share to auto-stop after delivery stopped")
+	}
+	if count := user.state().ShareCount; count != 0 {
+		t.Fatalf("expected ShareCount=0 after second share expiry, got %d", count)
+	}
+
+	// Local mode shares never auto-stop even with short timeouts configured.
+	localDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(localDir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	localApp, err := newTestServer(server.Config{
+		DataDir:            localDir,
+		Public:             false,
+		ShareIdleTimeout:   50 * time.Millisecond,
+		ShareSweepInterval: 20 * time.Millisecond,
+		Artwork:            func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	localTs := httptest.NewServer(localApp.Handler())
+	t.Cleanup(func() { localTs.Close(); localApp.Close() })
+
+	raw, _ := buildStoreFixtureIpa(t, "com.example.localkeep", "Local Keep", "1.0", "1")
+	localStateReq, _ := http.NewRequest("GET", localTs.URL+"/api/state", nil)
+	localClient := localTs.Client()
+	localResp, err := localClient.Do(localStateReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st wire.State
+	_ = json.NewDecoder(localResp.Body).Decode(&st)
+	localResp.Body.Close()
+
+	imp := importRequest(t, localTs.URL, st.Csrf, "keep.ipa", raw)
+	localId := doImport(t, localClient, imp, 201)
+
+	shareBody, _ := json.Marshal(wire.Selection{Ids: []string{localId}})
+	startReq, _ := http.NewRequest("POST", localTs.URL+"/api/shares", bytes.NewReader(shareBody))
+	startReq.Header.Set("X-CSRF-Token", st.Csrf)
+	startReq.Header.Set("Content-Type", "application/json")
+	startResp, err := localClient.Do(startReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localShare wire.Share
+	_ = json.NewDecoder(startResp.Body).Decode(&localShare)
+	startResp.Body.Close()
+	if startResp.StatusCode != 201 {
+		t.Fatalf("local start share failed: %d", startResp.StatusCode)
+	}
+
+	time.Sleep(150 * time.Millisecond)
+	checkReq, _ := http.NewRequest("GET", localTs.URL+"/api/shares/"+localShare.Id, nil)
+	checkResp, err := localClient.Do(checkReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkResp.Body.Close()
+	if checkResp.StatusCode != 200 {
+		t.Fatalf("expected local share to stay alive, got %d", checkResp.StatusCode)
 	}
 }

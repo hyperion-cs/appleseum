@@ -165,12 +165,17 @@ func (s *Service) AddIpaWithProgress(ctx context.Context, owner, repo, ipaPath s
 			prodId = opts.ProductId
 		}
 		country := existing.Country
-		if opts.Country != "" {
+		cats := append(slices.Clone(existing.Categories), opts.CategoryIds...)
+		aliases := existing.Aliases
+		if prodId != "" {
+			country = ""
+			cats = nil
+			aliases = nil
+		} else if opts.Country != "" {
 			country = opts.Country
 		}
-		cats := append(slices.Clone(existing.Categories), opts.CategoryIds...)
 		tags := append(slices.Clone(existing.Tags), opts.TagIds...)
-		if err := storeindex.UpdateBundleMeta(&nextIdx, existing.Id, prodId, "", country, cats, tags, existing.Aliases); err != nil {
+		if err := storeindex.UpdateBundleMeta(&nextIdx, existing.Id, prodId, "", country, cats, tags, aliases, existing.Description); err != nil {
 			mapped := classifyIndexErr(err, fault.StoreInvalidTag)
 			rawlog.Log("store-admin add ipa error=%s", faultOrError(mapped))
 			return wire.StoreOverview{}, mapped
@@ -321,7 +326,7 @@ func (s *Service) mutateDraftIndex(
 		pending.IconsChanged = true
 	}
 
-	if err := saveLocalWorkingState(ctx, storeDb, idx, pending); err != nil {
+	if err := saveLocalOrCleanState(ctx, storeDb, st, idx, pending); err != nil {
 		rawlog.Log("%s error=%s", opName, faultOrError(err))
 		return wire.StoreOverview{}, err
 	}
@@ -343,7 +348,7 @@ func (s *Service) SaveCategory(ctx context.Context, owner, repo string, req wire
 func (s *Service) DeleteCategory(ctx context.Context, owner, repo, id string) (wire.StoreOverview, error) {
 	return s.mutateDraftIndex(ctx, owner, repo, "store-admin delete category", func(_ *db.StoreAdminDb, _ db.StoreAdminState, idx *storeindex.Index, _ *localPendingState) error {
 		if _, err := storeindex.DeleteCategory(idx, id); err != nil {
-			return fmt.Errorf("%w: %v", fault.NotFound, err)
+			return classifyIndexErr(err, fault.NotFound)
 		}
 		return nil
 	})
@@ -398,10 +403,10 @@ func (s *Service) DeleteTag(ctx context.Context, owner, repo, tagId string) (wir
 	})
 }
 
-// UpdateBundle updates manual product link, display name, country, categories, tags, and aliases for one bundle.
+// UpdateBundle updates manual product link, display name, country, categories, tags, aliases, and description for one bundle.
 func (s *Service) UpdateBundle(ctx context.Context, owner, repo, bundleId string, req wire.StoreBundleUpdateRequest) (wire.StoreOverview, error) {
 	return s.mutateDraftIndex(ctx, owner, repo, "store-admin update bundle", func(_ *db.StoreAdminDb, _ db.StoreAdminState, idx *storeindex.Index, _ *localPendingState) error {
-		if err := storeindex.UpdateBundleMeta(idx, bundleId, req.ProductId, req.Name, req.Country, req.Categories, req.Tags, req.Aliases); err != nil {
+		if err := storeindex.UpdateBundleMeta(idx, bundleId, req.ProductId, req.Name, req.Country, req.Categories, req.Tags, req.Aliases, req.Description); err != nil {
 			return classifyIndexErr(err, fault.StoreInvalidTag)
 		}
 		return nil
@@ -439,6 +444,18 @@ func validateAddOptions(idx storeindex.Index, opts wire.StoreAddOptions) error {
 }
 
 func classifyIndexErr(err error, fallback fault.Code) error {
+	var prodErr *storeindex.ProductValidationError
+	if errors.As(err, &prodErr) {
+		return &fault.DetailError{Code: fault.StoreInvalidProduct, Fields: prodErr.MissingFields}
+	}
+	var catReqErr *storeindex.CategoryRequiredError
+	if errors.As(err, &catReqErr) {
+		return &fault.DetailError{Code: fault.StoreCategoryRequiredByProducts, Items: catReqErr.ProductIds}
+	}
+	var bundleAssignedErr *storeindex.BundleAssignedError
+	if errors.As(err, &bundleAssignedErr) {
+		return &fault.DetailError{Code: fault.StoreBundleAssignedToProduct, Items: bundleAssignedErr.BundleIds}
+	}
 	switch {
 	case errors.Is(err, storeindex.ErrNotFound):
 		return fmt.Errorf("%w: %v", fault.NotFound, err)
@@ -450,6 +467,10 @@ func classifyIndexErr(err error, fallback fault.Code) error {
 		return fmt.Errorf("%w: %v", fault.StoreInvalidTag, err)
 	case errors.Is(err, storeindex.ErrInvalidCountry):
 		return fmt.Errorf("%w: %v", fault.InvalidRequest, err)
+	case errors.Is(err, storeindex.ErrCategoryRequiredByProducts):
+		return fmt.Errorf("%w: %v", fault.StoreCategoryRequiredByProducts, err)
+	case errors.Is(err, storeindex.ErrBundleAssignedToProduct):
+		return fmt.Errorf("%w: %v", fault.StoreBundleAssignedToProduct, err)
 	default:
 		return fmt.Errorf("%w: %v", fallback, err)
 	}
@@ -486,6 +507,33 @@ func (s *Service) loadLocalWorkingState(st db.StoreAdminState, owner, repo strin
 	}
 	storeindex.RetagDraft(&idx, oldDraft, targetTag)
 	return idx, pending, nil
+}
+
+func saveLocalOrCleanState(ctx context.Context, storeDb *db.StoreAdminDb, st db.StoreAdminState, idx storeindex.Index, pending localPendingState) error {
+	if st.DraftReleaseId == 0 && st.DraftTag == "" && len(pending.UploadAssets) == 0 && len(pending.DeleteAssets) == 0 {
+		switch {
+		case len(st.LatestIndexYaml) > 0:
+			if latestIdx, err := decodeOptionalIndex(st.LatestIndexYaml); err == nil && latestIdx != nil &&
+				storeindex.ComputeDiff(latestIdx, idx).IsEmpty() {
+				if pending.IconsChanged && slices.Equal(storeindex.ReferencedIcons(*latestIdx), storeindex.ReferencedIcons(idx)) {
+					pending.IconsChanged = false
+				}
+				if !pending.IconsChanged {
+					return storeDb.SaveLocalState(ctx, st.LatestIndexYaml, nil, false)
+				}
+			}
+		case st.LatestTag == "" && len(st.LatestIndexYaml) == 0:
+			if storeindex.ComputeDiff(nil, idx).IsEmpty() {
+				if pending.IconsChanged && len(storeindex.ReferencedIcons(idx)) == 0 {
+					pending.IconsChanged = false
+				}
+				if !pending.IconsChanged {
+					return storeDb.SaveLocalState(ctx, nil, nil, false)
+				}
+			}
+		}
+	}
+	return saveLocalWorkingState(ctx, storeDb, idx, pending)
 }
 
 func saveLocalWorkingState(ctx context.Context, storeDb *db.StoreAdminDb, idx storeindex.Index, pending localPendingState) error {

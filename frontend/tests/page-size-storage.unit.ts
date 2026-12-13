@@ -5,6 +5,7 @@ import {
   writePageSize,
   clearPageSize,
   hasPageSize,
+  setPageSizeLimit,
 } from '../src/composables/pageSizeStorage.ts'
 
 function browser(t: TestContext, mobile = false) {
@@ -44,7 +45,7 @@ test('renamed page preferences retain old choices and write under the new name',
 
 test('invalid preferences use the initial ten-row limit', (t) => {
   const { values } = browser(t, true)
-  for (const invalid of ['', '0', '129', '1.5', 'not a number']) {
+  for (const invalid of ['', '0', '1025', '1.5', 'not a number']) {
     values.set('appleseum.pageSize.debug', invalid)
     assert.equal(readPageSize('debug'), 10)
   }
@@ -88,9 +89,20 @@ for (const mobile of [false, true]) {
 
 test('the maximum manual preference is retained without rewriting storage', (t) => {
   const { values } = browser(t)
-  values.set('appleseum.pageSize.catalog', '128')
-  assert.equal(readPageSize('catalog'), 128)
-  assert.equal(values.get('appleseum.pageSize.catalog'), '128')
+  values.set('appleseum.pageSize.catalog', '1024')
+  assert.equal(readPageSize('catalog'), 1_024)
+  assert.equal(values.get('appleseum.pageSize.catalog'), '1024')
+})
+
+test('public mode clamps read page size to 256 without overwriting local storage', (t) => {
+  const { values } = browser(t)
+  t.after(() => setPageSizeLimit(false))
+  values.set('appleseum.pageSize.catalog', '500')
+  setPageSizeLimit(true)
+  assert.equal(readPageSize('catalog'), 256)
+  assert.equal(values.get('appleseum.pageSize.catalog'), '500')
+  setPageSizeLimit(false)
+  assert.equal(readPageSize('catalog'), 500)
 })
 
 test('reset removes modern and legacy sizes only for the chosen table', (t) => {

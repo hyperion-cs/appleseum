@@ -3,11 +3,17 @@ package db
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/wire"
@@ -268,5 +274,157 @@ func TestMigrationV1ToV2CreatesAppPlatforms(t *testing.T) {
 	gotB, err := s.AppPlatforms(ctx, "owner-b")
 	if err != nil || len(gotB) != 1 || gotB[1_037_126_344] {
 		t.Fatalf("ClearCatalog touched owner-b platforms: %+v (%v)", gotB, err)
+	}
+}
+
+func TestMigrationV4ToV5PreservesLegacyAndSupportsBlobs(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawDb, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db")+connectionPragmas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"migrations/001.sql", "migrations/002.sql", "migrations/003.sql", "migrations/004.sql"} {
+		script, err := migrations.ReadFile(name)
+		if err != nil {
+			rawDb.Close()
+			t.Fatal(err)
+		}
+		if _, err := rawDb.Exec(string(script)); err != nil {
+			rawDb.Close()
+			t.Fatal(name, err)
+		}
+	}
+	legacyId := NewId()
+	if _, err := rawDb.Exec("INSERT INTO accounts(id) VALUES('owner'); INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture'); INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,size) VALUES(?,'owner',1,'Legacy','','test.legacy','1','1.0',6)", legacyId); err != nil {
+		rawDb.Close()
+		t.Fatal(err)
+	}
+	if err := rawDb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dir, "packages", legacyId+".ipa")
+	if err := os.WriteFile(legacyPath, []byte("legacy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var version int
+	if err := s.conn.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("expected schema version %d, got %d (%v)", schemaVersion, version, err)
+	}
+	detail, err := s.PackageDetailRecord(context.Background(), Scope{Owner: "owner"}, legacyId)
+	if err != nil || detail.BlobSha256 != "" {
+		t.Fatalf("legacy detail = %+v, err=%v", detail, err)
+	}
+	if raw, err := os.ReadFile(s.PackageFilePath(legacyId, detail.BlobSha256)); err != nil || string(raw) != "legacy" {
+		t.Fatalf("legacy file missing after migration: %v", err)
+	}
+
+	blobId := NewId()
+	partial := filepath.Join(dir, "packages", blobId+".partial")
+	blobBytes := []byte("blob-data")
+	sum := sha256.Sum256(blobBytes)
+	blobSha := hex.EncodeToString(sum[:])
+	if err := os.WriteFile(partial, blobBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginImport(context.Background(), Import{Id: blobId, Owner: "owner", SessionId: "local", Name: "Blob", AppId: -2, Total: int64(len(blobBytes))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishImport(context.Background(), blobId, "owner", -2, partial, ipa.Metadata{Bundle: "test.blob", Name: "Blob", Version: "1"}, int64(len(blobBytes)), "", blobSha); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if raw, err := os.ReadFile(legacyPath); err != nil || string(raw) != "legacy" {
+		t.Fatalf("legacy file lost on reopen: %v", err)
+	}
+	if raw, err := os.ReadFile(reopened.BlobPath(blobSha)); err != nil || string(raw) != "blob-data" {
+		t.Fatalf("blob file lost on reopen: %v", err)
+	}
+}
+
+func TestStartupRecoversBlobOrphansAndStagedDeletes(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	keptSha := strings.Repeat("a", 64)
+	restoredSha := strings.Repeat("b", 64)
+	orphanSha := strings.Repeat("c", 64)
+	deletedOrphanSha := strings.Repeat("d", 64)
+
+	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{NewId(), keptSha}, {NewId(), restoredSha}} {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,blob_sha256,size) VALUES(?,'owner',1,'App','',?,4)", pair[0], pair[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePkg := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(s.Directory(), "packages", name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePkg(keptSha+".ipa", "kept")
+	writePkg(restoredSha+".ipa.nonce-1.delete", "restored")
+	writePkg(orphanSha+".ipa", "orphan")
+	writePkg(deletedOrphanSha+".ipa.nonce-2.delete", "orphan-del")
+
+	if err := s.prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for sha, want := range map[string]string{keptSha: "kept", restoredSha: "restored"} {
+		if got, err := os.ReadFile(s.BlobPath(sha)); err != nil || string(got) != want {
+			t.Fatalf("blob %s: got=%q err=%v", sha, string(got), err)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(s.Directory(), "packages"))
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("expected 2 files left after recovery, got %d (%v)", len(entries), err)
+	}
+}
+
+func TestDeletePackagesBlobRefcount(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	sharedSha := strings.Repeat("e", 64)
+	idA, idB := NewId(), NewId()
+	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('a'),('b')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{idA, "a"}, {idB, "b"}} {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,blob_sha256,size) VALUES(?,?,1,'App','',?,5)", pair[0], pair[1], sharedSha); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(s.BlobPath(sharedSha), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePackages(ctx, Scope{}, []string{idA}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.BlobPath(sharedSha)); err != nil {
+		t.Fatalf("shared blob deleted while still referenced: %v", err)
+	}
+	if err := s.DeletePackages(ctx, Scope{}, []string{idB}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.BlobPath(sharedSha)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unreferenced blob still exists: %v", err)
 	}
 }

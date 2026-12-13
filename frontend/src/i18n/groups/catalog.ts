@@ -58,10 +58,14 @@ export const ru = {
     'https://github.com/hyperion-cs/appleseum/blob/dev/README_RU.md#3.4-updates',
   storeProductMimicryNote:
     'Из-за технических нюансов приложения могут отображаться под другими названиями и иконками — это нормально.',
+  storePublished: 'Опубликовано',
+  storeShowPublished: 'Показывать дату публикации',
   detailsAppId: 'App ID',
   detailsCountry: 'Страна',
   detailsCategories: 'Категории',
   detailsTags: 'Теги',
+  detailsDownloads: 'Загрузок',
+  detailsDownloadsValue: (formatted: string) => `${formatted}\u00a0шт.`,
   detailsIndexVersions: 'Доступные версии',
 }
 
@@ -124,9 +128,13 @@ export const en: typeof ru = {
     'https://github.com/hyperion-cs/appleseum/blob/dev/README.md#3.4-updates',
   storeProductMimicryNote:
     'For technical reasons, apps may appear under different names and icons — this is normal.',
+  storePublished: 'Published',
+  storeShowPublished: 'Show published date',
   detailsAppId: 'App ID',
   detailsCountry: 'Country',
   detailsCategories: 'Categories',
   detailsTags: 'Tags',
+  detailsDownloads: 'Downloads',
+  detailsDownloadsValue: (formatted: string) => formatted,
   detailsIndexVersions: 'Available versions',
 }

@@ -273,6 +273,13 @@ func (s *Service) DefSnapshot(ctx context.Context) (*storeindex.Index, string, t
 	defer lk.rw.RUnlock()
 	storeDb, err := s.openExistingDb(s.defOwner, s.defRepo)
 	if err != nil {
+		if fault.Is(err, fault.NotFound) {
+			s.mu.Lock()
+			s.defSnapRev = ""
+			s.defSnapIdx = nil
+			s.mu.Unlock()
+			return nil, "", time.Time{}, "empty", nil
+		}
 		return nil, "", time.Time{}, "", err
 	}
 	st, err := storeDb.LoadState(ctx)
@@ -285,10 +292,15 @@ func (s *Service) DefSnapshot(ctx context.Context) (*storeindex.Index, string, t
 			syncedAt = parsed
 		}
 	}
-	rev := "empty"
-	if len(st.IndexYaml) > 0 {
-		rev = sha256Hex(st.IndexYaml)
+	hasDraft := st.DraftReleaseId != 0 || st.DraftTag != "" || st.LocalDirty
+	if !hasDraft || len(st.IndexYaml) == 0 {
+		s.mu.Lock()
+		s.defSnapRev = ""
+		s.defSnapIdx = nil
+		s.mu.Unlock()
+		return nil, storeDb.IconsDir(), syncedAt, "empty", nil
 	}
+	rev := sha256Hex(st.IndexYaml)
 	s.mu.Lock()
 	if s.defSnapIdx != nil && s.defSnapRev == rev {
 		idx := s.defSnapIdx
@@ -296,9 +308,6 @@ func (s *Service) DefSnapshot(ctx context.Context) (*storeindex.Index, string, t
 		return idx, storeDb.IconsDir(), syncedAt, rev, nil
 	}
 	s.mu.Unlock()
-	if len(st.IndexYaml) == 0 {
-		return nil, storeDb.IconsDir(), syncedAt, rev, nil
-	}
 	parsed, err := storeindex.DecodeYaml(st.IndexYaml)
 	if errors.Is(err, storeindex.ErrLegacyFormatVersion) {
 		return nil, storeDb.IconsDir(), syncedAt, "empty", nil
@@ -464,6 +473,7 @@ func (s *Service) overviewLocked(ctx context.Context, storeDb *db.StoreAdminDb, 
 	}
 	var idxPtr *storeindex.Index
 	var diff storeindex.ReleaseDiff
+	var changes storeindex.EntityChanges
 	var releaseNotes string
 	draftPaths := []string{}
 	draftReleaseId := st.DraftTag
@@ -501,8 +511,10 @@ func (s *Service) overviewLocked(ctx context.Context, storeDb *db.StoreAdminDb, 
 			}
 			if latestIdx != nil || st.LatestTag == "" {
 				diff = storeindex.ComputeDiff(latestIdx, parsed)
+				changes = storeindex.ComputeEntityChanges(latestIdx, parsed)
 			} else {
 				for _, b := range parsed.Bundles {
+					bundleUpdated := false
 					for _, ver := range b.Versions {
 						if (remotePrefix != "" && strings.HasPrefix(ver.File.Path, remotePrefix)) ||
 							(localPrefix != "" && strings.HasPrefix(ver.File.Path, localPrefix)) {
@@ -511,7 +523,11 @@ func (s *Service) overviewLocked(ctx context.Context, storeDb *db.StoreAdminDb, 
 								Version:  ver.Version,
 								Build:    ver.Build,
 							})
+							bundleUpdated = true
 						}
+					}
+					if bundleUpdated {
+						changes.BundlesUpdated = append(changes.BundlesUpdated, b.Id)
 					}
 				}
 			}
@@ -548,6 +564,7 @@ func (s *Service) overviewLocked(ctx context.Context, storeDb *db.StoreAdminDb, 
 		SyncedAt:          st.SyncedAt,
 		ReleaseNotes:      releaseNotes,
 		Diff:              diff,
+		Changes:           changes,
 		Index:             idxPtr,
 		DraftVersionPaths: draftPaths,
 		Push:              s.pushStatus(owner + "/" + repo),

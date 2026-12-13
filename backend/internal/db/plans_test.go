@@ -14,7 +14,8 @@ func TestCurrentQueryPlans(t *testing.T) {
  WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
  INSERT INTO catalog(id,account_id,app_id,name,delisted,purchased_at)
  SELECT printf('%08d',i),'fixture',i,'Fixture',0,'2026-11-01' FROM n;
- INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES('fixture','fixture',1,'Fixture','',10)`); err != nil {
+ INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version_id,cd_hash,blob_sha256,cache_trusted,size)
+ VALUES('fixture','fixture',1,'Fixture','','com.example.fixture','100','cd1234','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,10)`); err != nil {
 		t.Fatal(err)
 	}
 	scope := Scope{Owner: "fixture", Public: true}
@@ -28,6 +29,9 @@ func TestCurrentQueryPlans(t *testing.T) {
 	assertQueryPlan(t, s.conn, duplicateShareSql, []any{"fixture", "", 1, jsonArray[string]{"fixture"}}, "share_packages_package")
 	assertQueryPlan(t, s.conn, "SELECT DISTINCT icon FROM app_assets", nil, "app_assets_icon")
 	assertQueryPlan(t, s.conn, "SELECT app_id,is_ios FROM app_platforms WHERE account_id=?", []any{"fixture"}, "app_platforms")
+	assertQueryPlan(t, s.conn, "SELECT EXISTS(SELECT 1 FROM packages WHERE blob_sha256=? AND blob_sha256!='')", []any{strings.Repeat("a", 64)}, "packages_blob_sha256")
+	assertQueryPlan(t, s.conn, "SELECT blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted FROM packages WHERE size IS NOT NULL AND cache_trusted=1 AND app_id=? AND version_id=? AND version_id!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", []any{int64(1), "100"}, "packages_trusted_app_version")
+	assertQueryPlan(t, s.conn, "SELECT blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted FROM packages WHERE size IS NOT NULL AND cache_trusted=1 AND bundle=? AND cd_hash=? AND cd_hash!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", []any{"com.example.fixture", "cd1234"}, "packages_trusted_bundle_cdhash")
 }
 
 func assertQueryPlan(t *testing.T, db *sql.DB, query string, args []any, indexes ...string) {

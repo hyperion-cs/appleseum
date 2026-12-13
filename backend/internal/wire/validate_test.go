@@ -1,8 +1,12 @@
 package wire
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"appleseum/backend/internal/fault"
 )
 
 func TestSearchLengthCountsUnicodeCharacters(t *testing.T) {
@@ -75,5 +79,31 @@ func TestValidLocalizedTextRejectsDuplicateCaseKeys(t *testing.T) {
 	}
 	if err := validLocalizedText(map[string]string{"en": "Banking", "ru": "Банки"}, maxNameLength); err != nil {
 		t.Fatalf("expected valid localized text to pass, got %v", err)
+	}
+}
+
+func TestStoreProductAndBundleValidation(t *testing.T) {
+	err := (StoreProductSaveRequest{}).Validate()
+	var det *fault.DetailError
+	if !errors.As(err, &det) || det.Code != fault.StoreInvalidProduct || !slices.Equal(det.Fields, []string{"name", "icon", "country", "categories"}) {
+		t.Fatalf("expected StoreInvalidProduct DetailError with 4 fields, got %+v (%v)", det, err)
+	}
+	if err := (StoreProductSaveRequest{
+		Name:       "Alpha",
+		Icon:       "0123456789abcdef.png",
+		Country:    "ru",
+		Categories: []string{"finance"},
+	}).Validate(); err != nil {
+		t.Fatalf("valid product request failed: %v", err)
+	}
+	if err := (StoreBundleUpdateRequest{
+		Description: map[string]string{"ru": "Line 1\n[Activate](logistin://open)"},
+	}).Validate(); err != nil {
+		t.Fatalf("valid multiline bundle description failed: %v", err)
+	}
+	if err := (StoreBundleUpdateRequest{
+		Description: map[string]string{"ru": "Bad\x00ctrl"},
+	}).Validate(); err == nil {
+		t.Fatal("expected control byte in description to fail")
 	}
 }

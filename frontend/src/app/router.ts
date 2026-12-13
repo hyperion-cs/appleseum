@@ -1,10 +1,11 @@
 import { createRouter, createWebHistory, type RouteLocation } from 'vue-router'
+import { basePath } from '../platform/basePath.ts'
 import { demoEnabled } from '../platform/browser.ts'
 import App from './App.vue'
 import { routePaths, routeRedirects } from './routes.ts'
 
 export const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(basePath || '/'),
   routes: [
     ...Object.entries(routePaths).map(([name, path]) => ({ name, path, component: App })),
     ...Object.entries(routeRedirects).map(([path, target]) => ({

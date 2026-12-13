@@ -36,6 +36,7 @@ const syncDiscardConfirm = ref(false)
 const tokenDialogOpen = ref(false)
 const addIpaOpen = ref(false)
 const publishConfirm = ref(false)
+const discardDraftConfirm = ref(false)
 
 const { isPending: copiedNotes, start: showCopiedNotes } = useTimeoutFn(() => {}, copyConfirmMs, {
   immediate: false,
@@ -102,11 +103,19 @@ const hasDiff = computed(() => {
   )
 })
 
+const canDiscardDraft = computed(() =>
+  Boolean(store.overview.value?.hasLocalChanges || store.overview.value?.hasDraft),
+)
+const discardDraftNeedsToken = computed(() =>
+  Boolean(store.overview.value?.hasDraft && !store.overview.value?.hasToken),
+)
+
 const activeDialog = computed(
   () =>
     addRepoOpen.value ||
     removeRepoConfirm.value ||
     syncDiscardConfirm.value ||
+    discardDraftConfirm.value ||
     tokenDialogOpen.value ||
     addIpaOpen.value ||
     publishConfirm.value,
@@ -159,6 +168,12 @@ async function confirmRemoveRepo() {
 async function confirmPublish() {
   if (await store.publish()) {
     publishConfirm.value = false
+  }
+}
+
+async function confirmDiscardDraft() {
+  if (await store.discardDraft()) {
+    discardDraftConfirm.value = false
   }
 }
 
@@ -292,8 +307,20 @@ await store.loadStores()
           class="local-changes-banner"
           role="status"
         >
-          <Icon name="alertTriangle" :size="16" />
-          <span>{{ t.storeLocalChangesBadge(store.overview.value.pendingUploads) }}</span>
+          <span class="local-changes-text">
+            <Icon name="alertTriangle" :size="16" />
+            <span>{{ t.storeLocalChangesBadge(store.overview.value.pendingUploads) }}</span>
+          </span>
+          <button
+            type="button"
+            class="danger banner-action"
+            :disabled="store.busy.value || discardDraftNeedsToken"
+            :title="discardDraftNeedsToken ? t.storeNeedTokenHint : undefined"
+            @click="((errorCode = ''), (discardDraftConfirm = true))"
+          >
+            <Icon name="trash" :size="16" />
+            {{ t.storeDiscardDraftButton }}
+          </button>
         </div>
         <div class="store-actions">
           <button
@@ -422,10 +449,27 @@ await store.loadStores()
       <section v-else class="panel draft-panel">
         <div class="notes-header">
           <h3>{{ t.storeReleaseNotesTitle }}</h3>
-          <button type="button" :disabled="!store.overview.value?.releaseNotes" @click="copyNotes">
-            <Icon :name="copiedNotes ? 'check' : 'copy'" :size="18" />
-            {{ copiedNotes ? t.storeCopied : t.storeCopyReleaseNotes }}
-          </button>
+          <div class="notes-actions">
+            <button
+              type="button"
+              :disabled="!store.overview.value?.releaseNotes"
+              @click="copyNotes"
+            >
+              <Icon :name="copiedNotes ? 'check' : 'copy'" :size="18" />
+              {{ copiedNotes ? t.storeCopied : t.storeCopyReleaseNotes }}
+            </button>
+            <button
+              v-if="canDiscardDraft"
+              type="button"
+              class="danger"
+              :disabled="store.busy.value || discardDraftNeedsToken"
+              :title="discardDraftNeedsToken ? t.storeNeedTokenHint : undefined"
+              @click="((errorCode = ''), (discardDraftConfirm = true))"
+            >
+              <Icon name="trash" :size="18" />
+              {{ t.storeDiscardDraftButton }}
+            </button>
+          </div>
         </div>
         <div v-if="!hasDiff" class="muted">{{ t.storeDraftNoChanges }}</div>
         <div v-else-if="store.overview.value?.diff" class="draft-diff-summary">
@@ -599,6 +643,29 @@ await store.loadStores()
     >
       <p>{{ t.storeSyncDiscardConfirmText(store.overview.value?.pendingUploads ?? 0) }}</p>
     </ConfirmDialog>
+
+    <ConfirmDialog
+      v-if="discardDraftConfirm && store.selectedRepo.value"
+      :title="t.storeDiscardDraftConfirmTitle"
+      :action="t.storeDiscardDraftAction"
+      tone="danger"
+      icon="trash"
+      :busy="store.busy.value"
+      :error="errorCode"
+      @close="((discardDraftConfirm = false), (errorCode = ''))"
+      @confirm="confirmDiscardDraft"
+    >
+      <p>
+        {{
+          store.overview.value?.hasDraft
+            ? t.storeDiscardDraftConfirmRemoteText(
+                store.overview.value.draftReleaseId,
+                store.overview.value.pendingUploads ?? 0,
+              )
+            : t.storeDiscardDraftConfirmLocalText(store.overview.value?.pendingUploads ?? 0)
+        }}
+      </p>
+    </ConfirmDialog>
   </main>
 </template>
 
@@ -692,13 +759,26 @@ await store.loadStores()
 }
 .local-changes-banner {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: var(--s2);
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
   padding: var(--s2) var(--s3);
   border-radius: var(--r2);
   background: var(--warning-bg);
   color: var(--warning);
   font-size: var(--sm);
+}
+.local-changes-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.banner-action {
+  min-height: 0;
+  padding: var(--s1) var(--s3);
+  font-size: var(--xs);
 }
 @media (max-width: 820px) {
   .store-meta-grid {
@@ -798,6 +878,12 @@ await store.loadStores()
   justify-content: space-between;
   align-items: center;
   gap: var(--s3);
+  flex-wrap: wrap;
+}
+.notes-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
   flex-wrap: wrap;
 }
 .release-notes {

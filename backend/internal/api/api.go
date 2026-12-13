@@ -3,6 +3,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -22,6 +23,7 @@ import (
 	"appleseum/backend/internal/debuglog"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/storeadmin"
@@ -38,6 +40,7 @@ const (
 
 type Config struct {
 	Public, Admin, StoreAdmin bool
+	UrlPrefix                 string
 	// StoreAdminService manages store repositories when StoreAdmin is true.
 	StoreAdminService *storeadmin.Service
 	// StoreClient fetches public store catalogs and downloads store IPAs.
@@ -67,15 +70,18 @@ type Server struct {
 	mux        *http.ServeMux
 	routes     []route
 	progress   sharing.Progress
+	shareActivity sharing.Activity
 
 	// Requests in flight; Wait returns after the last one that was accepted.
-	mu       sync.Mutex
-	stopping bool
-	flights  sync.WaitGroup
+	mu           sync.Mutex
+	stopping     bool
+	active       int
+	lastActivity time.Time
+	flights      sync.WaitGroup
 }
 
 func New(cfg Config, registry *session.Registry, s *db.Db, lib *library.Service, debug *debuglog.Service, limiter *Limiter) *Server {
-	a := &Server{cfg: cfg, registry: registry, db: s, library: lib, debug: debug, storeAdmin: cfg.StoreAdminService, store: cfg.StoreClient, updates: cfg.UpdateChecker, limiter: limiter, mux: http.NewServeMux()}
+	a := &Server{cfg: cfg, registry: registry, db: s, library: lib, debug: debug, storeAdmin: cfg.StoreAdminService, store: cfg.StoreClient, updates: cfg.UpdateChecker, limiter: limiter, mux: http.NewServeMux(), lastActivity: time.Now()}
 	a.routes = a.table()
 	for _, rt := range a.routes {
 		a.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) { a.serve(w, r, rt) })
@@ -88,6 +94,20 @@ func New(cfg Config, registry *session.Registry, s *db.Db, lib *library.Service,
 }
 
 func (a *Server) report(operation string, err error) { a.cfg.Report(operation, err) }
+
+func (a *Server) prefixed(path string) string {
+	if a.cfg.UrlPrefix == "" || path == "" || !strings.HasPrefix(path, "/") {
+		return path
+	}
+	if path == a.cfg.UrlPrefix || strings.HasPrefix(path, a.cfg.UrlPrefix+"/") {
+		return path
+	}
+	return a.cfg.UrlPrefix + path
+}
+
+func (a *Server) iconUrl(name string) string {
+	return a.prefixed(library.IconUrl(name))
+}
 
 // Handler serves the interface, the API and, in public mode, shared files.
 func (a *Server) Handler() http.Handler {
@@ -104,7 +124,7 @@ func (a *Server) Handler() http.Handler {
 		a.mux.ServeHTTP(w, r)
 	}))
 	packages := a.delivery()
-	return a.tracked(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	dispatch := func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/packages/") || a.cfg.Public && strings.HasPrefix(r.URL.Path, "/manifests/") {
 			// A large IPA transfer may outlive the API's write timeout.
 			http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -112,6 +132,41 @@ func (a *Server) Handler() http.Handler {
 			return
 		}
 		front.ServeHTTP(w, r)
+	}
+	if a.cfg.UrlPrefix == "" {
+		return a.tracked(http.HandlerFunc(dispatch))
+	}
+	prefix := a.cfg.UrlPrefix
+	return a.tracked(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == prefix {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.NotFound(w, r)
+				return
+			}
+			target := prefix + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+			return
+		}
+		rest, ok := strings.CutPrefix(r.URL.Path, prefix+"/")
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + rest
+		if r.URL.RawPath != "" {
+			rawRest, rawOk := strings.CutPrefix(r.URL.RawPath, prefix+"/")
+			if !rawOk {
+				http.NotFound(w, r)
+				return
+			}
+			r2.URL.RawPath = "/" + rawRest
+		}
+		defer func() { r.Pattern = r2.Pattern }()
+		dispatch(w, r2)
 	}))
 }
 
@@ -127,6 +182,66 @@ func (a *Server) BeginShutdown() {
 
 func (a *Server) Wait() { a.flights.Wait() }
 
+func (a *Server) touchShare(id string) {
+	if a.cfg.Public {
+		a.shareActivity.Touch(id)
+	}
+}
+
+func (a *Server) beginShareDelivery(id string) func() {
+	if !a.cfg.Public {
+		return func() {}
+	}
+	return a.shareActivity.Begin(id)
+}
+
+func (a *Server) forgetShares(ids ...string) {
+	if a.cfg.Public {
+		a.shareActivity.Forget(ids...)
+	}
+}
+
+// SweepIdleShares stops shares in public mode that have been inactive for at least timeout.
+func (a *Server) SweepIdleShares(ctx context.Context, timeout time.Duration) error {
+	if !a.cfg.Public || timeout <= 0 {
+		return nil
+	}
+	expired := a.shareActivity.Expired(timeout)
+	if len(expired) == 0 {
+		return nil
+	}
+	removed, err := a.db.ExpireShares(ctx, expired)
+	if err != nil {
+		return err
+	}
+	a.shareActivity.ForgetIdle(expired, timeout)
+	if removed > 0 {
+		rawlog.Log("shares auto-stopped count=%d timeout=%s", removed, timeout)
+	}
+	return nil
+}
+
+// RunShareSweeper periodically expires inactive public shares until ctx is canceled.
+func (a *Server) RunShareSweeper(ctx context.Context, timeout, interval time.Duration) {
+	if !a.cfg.Public {
+		return
+	}
+	timeout = cmp.Or(timeout, sharing.PublicShareIdleTimeout)
+	interval = cmp.Or(interval, sharing.PublicShareSweepInterval)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := a.SweepIdleShares(ctx, timeout); err != nil && ctx.Err() == nil {
+				a.report("shares_expiry", err)
+			}
+		}
+	}
+}
+
 func (a *Server) tracked(handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
@@ -135,11 +250,26 @@ func (a *Server) tracked(handler http.Handler) http.Handler {
 			a.fail(w, fault.ServerUnavailable)
 			return
 		}
+		a.active++
+		a.lastActivity = time.Now()
 		a.flights.Add(1)
 		a.mu.Unlock()
-		defer a.flights.Done()
+		defer func() {
+			a.mu.Lock()
+			a.active--
+			a.lastActivity = time.Now()
+			a.mu.Unlock()
+			a.flights.Done()
+		}()
 		handler.ServeHTTP(w, r)
 	})
+}
+
+// Activity returns the number of in-flight HTTP requests and the last request timestamp.
+func (a *Server) Activity() (int, time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.active, a.lastActivity
 }
 
 // visit is one admitted request: its workspace and who makes it.
@@ -193,7 +323,7 @@ func (a *Server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 
 func (a *Server) admit(w http.ResponseWriter, r *http.Request) (*session.Workspace, error) {
 	token := ""
-	if cookie, err := r.Cookie(SessionCookie); a.cfg.Public && err == nil {
+	if cookie, err := r.Cookie(SessionCookieName(a.cfg.UrlPrefix)); a.cfg.Public && err == nil {
 		token = cookie.Value
 	}
 	space, kept, fresh, err := a.registry.Admit(r.Context(), token)
@@ -201,7 +331,7 @@ func (a *Server) admit(w http.ResponseWriter, r *http.Request) (*session.Workspa
 		return nil, err
 	}
 	if a.cfg.Public {
-		SetSessionCookie(w, kept, time.Now(), session.Lifetime)
+		SetSessionCookieForPrefix(w, a.cfg.UrlPrefix, kept, time.Now(), session.Lifetime)
 		if fresh {
 			// The browser's saved session key belongs to the session that ended.
 			w.Header().Set(sessionResetHeader, "1")

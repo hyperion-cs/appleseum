@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
+import { apiErrorItems } from '../api/errors.ts'
 import { mergeAliases, sameStringList, sameStringSet } from '../api/storeDomain.ts'
 import type { Bundle, Category, Product } from '../api/types.ts'
 import { localizedText, sameLocalizedText, t } from '../i18n/index.ts'
@@ -10,6 +11,7 @@ import StoreAliasEditor from '../components/StoreAliasEditor.vue'
 import { useStoreAdminContext } from './storeAdminContext.ts'
 import { buildLocalizedName, splitLocalizedName } from './storeAdminHelpers.ts'
 import StoreAppPickerDialog from './StoreAppPickerDialog.vue'
+import StoreCategoryBlockedDialog from './StoreCategoryBlockedDialog.vue'
 import StoreMembersTabs from './StoreMembersTabs.vue'
 import StoreProductPickerDialog from './StoreProductPickerDialog.vue'
 
@@ -39,6 +41,7 @@ const selectedBundles = ref<string[]>([])
 const productPickerOpen = ref(false)
 const bundlePickerOpen = ref(false)
 const deleteConfirmOpen = ref(false)
+const blockedModal = ref<{ productIds: string[]; mode: 'delete' | 'detach' } | null>(null)
 
 const isEdit = computed(() => props.category !== null)
 
@@ -70,6 +73,7 @@ watch(
       selectedBundles.value = []
     }
     aliasDraft.value = ''
+    blockedModal.value = null
   },
   { immediate: true },
 )
@@ -93,7 +97,7 @@ const productPickerCandidates = computed(() => {
 
 const bundlePickerCandidates = computed(() => {
   const chosen = new Set(selectedBundles.value)
-  return store.bundles.value.filter((b) => !chosen.has(b.id))
+  return store.bundles.value.filter((b) => !chosen.has(b.id) && !b.productId)
 })
 
 const normalizedSlug = computed(() => slug.value.trim().toLowerCase())
@@ -155,14 +159,24 @@ function removeBundleMembers(bundleIds: string[]) {
 async function submit() {
   if (!canSave.value) return
   if (
-    await store.saveCategory({
-      prevId: props.category?.id ?? '',
-      id: normalizedSlug.value,
-      name: builtName.value,
-      aliases: [...mergedAliases.value],
-      products: [...selectedProducts.value],
-      bundles: [...selectedBundles.value],
-    })
+    await store.saveCategory(
+      {
+        prevId: props.category?.id ?? '',
+        id: normalizedSlug.value,
+        name: builtName.value,
+        aliases: [...mergedAliases.value],
+        products: [...selectedProducts.value],
+        bundles: [...selectedBundles.value],
+      },
+      {
+        onError(err, code) {
+          if (code === 'store_category_required_by_products') {
+            blockedModal.value = { productIds: apiErrorItems(err), mode: 'detach' }
+            return true
+          }
+        },
+      },
+    )
   ) {
     emit('close')
   }
@@ -170,7 +184,17 @@ async function submit() {
 
 async function confirmDelete() {
   if (!props.category || busy.value) return
-  if (await store.deleteCategory(props.category.id)) {
+  if (
+    await store.deleteCategory(props.category.id, {
+      onError(err, code) {
+        if (code === 'store_category_required_by_products') {
+          deleteConfirmOpen.value = false
+          blockedModal.value = { productIds: apiErrorItems(err), mode: 'delete' }
+          return true
+        }
+      },
+    })
+  ) {
     deleteConfirmOpen.value = false
     emit('close')
   }
@@ -201,23 +225,23 @@ async function confirmDelete() {
       <section class="store-admin-meta-card">
         <div class="store-admin-names-grid">
           <div class="store-admin-field">
-            <label :for="formId + '-name-en'">{{ t.storeNameEnLabel }}</label>
-            <input
-              :id="formId + '-name-en'"
-              v-model="nameEn"
-              type="text"
-              :placeholder="t.storeCategoryNamePlaceholder"
-              :disabled="busy"
-              @keydown.enter.prevent="submit"
-            />
-          </div>
-          <div class="store-admin-field">
             <label :for="formId + '-name-ru'">{{ t.storeNameRuLabel }}</label>
             <input
               :id="formId + '-name-ru'"
               v-model="nameRu"
               type="text"
-              :placeholder="t.storeNameRuPlaceholder"
+              :placeholder="t.storeCategoryNameRuPlaceholder"
+              :disabled="busy"
+              @keydown.enter.prevent="submit"
+            />
+          </div>
+          <div class="store-admin-field">
+            <label :for="formId + '-name-en'">{{ t.storeNameEnLabel }}</label>
+            <input
+              :id="formId + '-name-en'"
+              v-model="nameEn"
+              type="text"
+              :placeholder="t.storeCategoryNameEnPlaceholder"
               :disabled="busy"
               @keydown.enter.prevent="submit"
             />
@@ -309,6 +333,13 @@ async function confirmDelete() {
         )
       </p>
     </ConfirmDialog>
+
+    <StoreCategoryBlockedDialog
+      v-if="blockedModal"
+      :product-ids="blockedModal.productIds"
+      :mode="blockedModal.mode"
+      @close="blockedModal = null"
+    />
   </Modal>
 </template>
 

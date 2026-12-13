@@ -6,12 +6,17 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/wire"
+)
+
+const (
+	cachedBlobCols = "blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted"
 )
 
 // running are transfers a worker or an upload is processing.
@@ -323,51 +328,156 @@ func (d *Db) SessionTransfersRunning(ctx context.Context, sessionId string) (boo
 	return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE session_id=? AND status IN "+statusList(wire.Downloading, wire.Preparing, wire.Canceling), sessionId)
 }
 
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+type CachedBlob struct {
+	BlobSha256     string
+	CdHash         string
+	Bundle         string
+	Version        string
+	DisplayVersion string
+	MinimumOs      string
+	ReleasedAt     string
+	VersionId      string
+	Size           int64
+	Trusted        bool
+}
+
+func (d *Db) lookupBlob(ctx context.Context, where string, args ...any) (CachedBlob, bool, error) {
+	var b CachedBlob
+	var trusted int
+	err := d.conn.QueryRowContext(ctx, "SELECT "+cachedBlobCols+" FROM packages WHERE "+where, args...).
+		Scan(&b.BlobSha256, &b.CdHash, &b.Bundle, &b.Version, &b.DisplayVersion, &b.MinimumOs, &b.ReleasedAt, &b.VersionId, &b.Size, &trusted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return CachedBlob{}, false, nil
+	}
+	if err != nil {
+		return CachedBlob{}, false, err
+	}
+	b.Trusted = trusted == 1
+	return b, true, nil
+}
+
+func (d *Db) LookupBlobBySha256(ctx context.Context, sha256 string) (CachedBlob, bool, error) {
+	sha256 = strings.ToLower(strings.TrimSpace(sha256))
+	if !ValidBlobSha256(sha256) {
+		return CachedBlob{}, false, nil
+	}
+	return d.lookupBlob(ctx, "blob_sha256=? AND blob_sha256!='' AND size IS NOT NULL ORDER BY cache_trusted DESC, id DESC LIMIT 1", sha256)
+}
+
+func (d *Db) LookupTrustedBlobByCdHash(ctx context.Context, bundle, cdHash string) (CachedBlob, bool, error) {
+	if bundle == "" || cdHash == "" {
+		return CachedBlob{}, false, nil
+	}
+	return d.lookupBlob(ctx, "size IS NOT NULL AND cache_trusted=1 AND bundle=? AND cd_hash=? AND cd_hash!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", bundle, cdHash)
+}
+
+func (d *Db) LookupTrustedBlobByAppVersion(ctx context.Context, appId int64, versionId string) (CachedBlob, bool, error) {
+	if appId <= 0 || versionId == "" {
+		return CachedBlob{}, false, nil
+	}
+	return d.lookupBlob(ctx, "size IS NOT NULL AND cache_trusted=1 AND app_id=? AND version_id=? AND version_id!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", appId, versionId)
+}
+
+func (d *Db) verifyBlobOnDiskTx(ctx context.Context, tx *sql.Tx, blobSha256 string, expectedSize int64) error {
+	if !ValidBlobSha256(blobSha256) {
+		return fault.MissingPackage
+	}
+	ok, err := exists(ctx, tx, "SELECT 1 FROM packages WHERE blob_sha256=? AND blob_sha256!='' AND size IS NOT NULL", blobSha256)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fault.MissingPackage
+	}
+	info, statErr := os.Stat(d.BlobPath(blobSha256))
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() != expectedSize {
+		return fault.MissingPackage
+	}
+	return nil
+}
+
+func (d *Db) checkPublishDupTx(ctx context.Context, tx *sql.Tx, scope Scope, id string, check func(Scope, int64) (bool, error)) error {
+	var appId int64
+	var owner string
+	if err := tx.QueryRowContext(ctx, "SELECT app_id,account_id FROM packages WHERE id=? AND size IS NULL", id).Scan(&appId, &owner); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fault.Canceled
+		}
+		return err
+	}
+	if !scope.shared() && owner != "" {
+		scope.Owner = owner
+	}
+	dup, err := check(scope, appId)
+	if err != nil {
+		return err
+	}
+	if dup {
+		return fault.Canceled
+	}
+	return nil
+}
+
 // PublishDownload moves a finished download into the library unless it was canceled
 // or an equivalent version is already visible in scope.
-func (d *Db) PublishDownload(ctx context.Context, scope Scope, id, partial string, metadata ipa.Metadata, size int64, versionId string) error {
+func (d *Db) PublishDownload(ctx context.Context, scope Scope, id, partial string, metadata ipa.Metadata, size int64, versionId, cdHash, blobSha256 string, cacheTrusted bool) error {
 	resolvedVersion := cmp.Or(metadata.VersionId, versionId)
 	display := cmp.Or(metadata.DisplayVersion, metadata.Version)
-	checkDup := func(tx *sql.Tx) error {
-		var appId int64
-		var owner string
-		if err := tx.QueryRowContext(ctx, "SELECT app_id,account_id FROM packages WHERE id=? AND size IS NULL", id).Scan(&appId, &owner); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fault.Canceled
-			}
-			return err
-		}
-		if appId > 0 {
-			checkScope := scope
-			if !checkScope.shared() && owner != "" {
-				checkScope.Owner = owner
-			}
-			dup, err := versionInLibrary(ctx, tx, checkScope, appId, resolvedVersion, display, metadata.Version)
-			if err != nil {
-				return err
-			}
-			if dup {
-				return fault.Canceled
-			}
-		}
-		return nil
+	return d.publish(ctx, id, partial, size, resolvedVersion, blobSha256,
+		func(tx *sql.Tx) error {
+			return d.checkPublishDupTx(ctx, tx, scope, id, func(checkScope Scope, appId int64) (bool, error) {
+				if appId <= 0 {
+					return false, nil
+				}
+				return versionInLibrary(ctx, tx, checkScope, appId, resolvedVersion, display, metadata.Version)
+			})
+		},
+		"UPDATE packages SET bundle=?,version=?,display_version=?,minimum_os=?,size=?,version_id=?,released_at=?,cd_hash=?,blob_sha256=?,cache_trusted=? WHERE id=? AND size IS NULL",
+		metadata.Bundle, metadata.Version, metadata.DisplayVersion, metadata.MinimumOs, size, resolvedVersion, metadata.ReleasedAt, cdHash, strings.ToLower(strings.TrimSpace(blobSha256)), boolInt(cacheTrusted), id)
+}
+
+// PublishDownloadCacheHit publishes an App Store download using an existing trusted blob on disk.
+func (d *Db) PublishDownloadCacheHit(ctx context.Context, scope Scope, id string, hit CachedBlob, versionId string) error {
+	meta := ipa.Metadata{
+		Bundle:         hit.Bundle,
+		Version:        hit.Version,
+		DisplayVersion: hit.DisplayVersion,
+		MinimumOs:      hit.MinimumOs,
+		ReleasedAt:     hit.ReleasedAt,
+		VersionId:      cmp.Or(versionId, hit.VersionId),
 	}
-	return d.publish(ctx, id, partial, size, resolvedVersion, checkDup, "UPDATE packages SET bundle=?,version=?,display_version=?,minimum_os=?,size=?,version_id=?,released_at=? WHERE id=? AND size IS NULL",
-		metadata.Bundle, metadata.Version, metadata.DisplayVersion, metadata.MinimumOs, size, resolvedVersion, metadata.ReleasedAt, id)
+	return d.PublishDownload(ctx, scope, id, "", meta, hit.Size, versionId, hit.CdHash, hit.BlobSha256, true)
 }
 
 // PublishImport moves an uploaded IPA into the uploader's library unless it was canceled.
-func (d *Db) PublishImport(ctx context.Context, id, owner string, appId int64, partial string, metadata ipa.Metadata, size int64) error {
-	return d.publish(ctx, id, partial, size, metadata.VersionId, nil, "UPDATE packages SET app_id=?,name=?,bundle=?,version=?,display_version=?,minimum_os=?,size=?,version_id=?,released_at=? WHERE id=? AND account_id=? AND size IS NULL",
-		appId, metadata.Name, metadata.Bundle, metadata.Version, metadata.DisplayVersion, metadata.MinimumOs, size, metadata.VersionId, metadata.ReleasedAt, id, owner)
+func (d *Db) PublishImport(ctx context.Context, id, owner string, appId int64, partial string, metadata ipa.Metadata, size int64, cdHash, blobSha256 string) error {
+	blobSha256 = strings.ToLower(strings.TrimSpace(blobSha256))
+	return d.publish(ctx, id, partial, size, metadata.VersionId, blobSha256, nil,
+		"UPDATE packages SET app_id=?,name=?,bundle=?,version=?,display_version=?,minimum_os=?,size=?,version_id=?,released_at=?,cd_hash=?,blob_sha256=?,cache_trusted=0 WHERE id=? AND account_id=? AND size IS NULL",
+		appId, metadata.Name, metadata.Bundle, metadata.Version, metadata.DisplayVersion, metadata.MinimumOs, size, metadata.VersionId, metadata.ReleasedAt, cdHash, blobSha256, id, owner)
 }
 
-// publish renames the file only after both rows accepted the change; a failed
-// commit removes it again, so the file and its row appear together.
-func (d *Db) publish(ctx context.Context, id, partial string, size int64, versionId string, preCheck func(*sql.Tx) error, update string, args ...any) error {
-	path := d.PackagePath(id)
-	renamed := false
+// publish places or verifies the package file only after both rows accepted the change;
+// a failed commit removes a newly created target file, and post-commit cleanup of a
+// superseded temp file never turns a committed publication into a failure.
+func (d *Db) publish(ctx context.Context, id, partial string, size int64, versionId, blobSha256 string, preCheck func(*sql.Tx) error, update string, args ...any) error {
+	blobSha256 = strings.ToLower(strings.TrimSpace(blobSha256))
+	path := d.PackageFilePath(id, blobSha256)
+	created := false
+	reused := false
 	err := d.tx(ctx, func(tx *sql.Tx) error {
+		if partial == "" {
+			if err := d.verifyBlobOnDiskTx(ctx, tx, blobSha256, size); err != nil {
+				return err
+			}
+		}
 		if preCheck != nil {
 			if err := preCheck(tx); err != nil {
 				return err
@@ -383,16 +493,26 @@ func (d *Db) publish(ctx context.Context, id, partial string, size int64, versio
 		if n != 1 {
 			return fault.Canceled
 		}
+		if partial == "" {
+			return nil
+		}
+		if blobSha256 != "" {
+			created, reused, err = placeBlobFile(partial, path, size)
+			return err
+		}
 		if err = os.Rename(partial, path); err != nil {
 			return err
 		}
-		renamed = true
+		created = true
 		return nil
 	})
-	if err != nil && renamed {
+	if err != nil && created {
 		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 			err = errors.Join(err, removeErr)
 		}
+	}
+	if err == nil && reused {
+		_ = os.Remove(partial)
 	}
 	return err
 }
@@ -514,35 +634,35 @@ func (d *Db) ClaimStoreDownload(ctx context.Context) (job StoreJob, ok bool, err
 }
 
 // PublishStoreDownload moves a finished store download into the library unless canceled or duplicated.
-func (d *Db) PublishStoreDownload(ctx context.Context, scope Scope, partial string, meta ipa.Metadata, job StoreJob, size int64) error {
+func (d *Db) PublishStoreDownload(ctx context.Context, scope Scope, partial string, meta ipa.Metadata, job StoreJob, size int64, blobSha256 string, cacheTrusted bool) error {
+	blobSha256 = strings.ToLower(strings.TrimSpace(blobSha256))
 	bundle := cmp.Or(meta.Bundle, job.Bundle)
 	version := cmp.Or(meta.Version, job.Build)
 	displayVersion := cmp.Or(meta.DisplayVersion, job.Version)
 	minOs := cmp.Or(meta.MinimumOs, job.MinOs)
 	releasedAt := cmp.Or(job.ReleasedAt, meta.ReleasedAt)
 	name := cmp.Or(job.Name, meta.Name, bundle)
-	checkDup := func(tx *sql.Tx) error {
-		var owner string
-		if err := tx.QueryRowContext(ctx, "SELECT account_id FROM packages WHERE id=? AND size IS NULL", job.Id).Scan(&owner); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fault.Canceled
-			}
-			return err
-		}
-		checkScope := scope
-		if !checkScope.shared() && owner != "" {
-			checkScope.Owner = owner
-		}
-		dup, err := storeVersionInLibrary(ctx, tx, checkScope, bundle, job.CdHash, displayVersion, version)
-		if err != nil {
-			return err
-		}
-		if dup {
-			return fault.Canceled
-		}
-		return nil
+	versionId := meta.VersionId
+	return d.publish(ctx, job.Id, partial, size, versionId, blobSha256,
+		func(tx *sql.Tx) error {
+			return d.checkPublishDupTx(ctx, tx, scope, job.Id, func(checkScope Scope, _ int64) (bool, error) {
+				return storeVersionInLibrary(ctx, tx, checkScope, bundle, job.CdHash, displayVersion, version)
+			})
+		},
+		"UPDATE packages SET name=?,bundle=?,version=?,display_version=?,minimum_os=?,size=?,version_id=?,released_at=?,cd_hash=?,blob_sha256=?,cache_trusted=? WHERE id=? AND size IS NULL",
+		name, bundle, version, displayVersion, minOs, size, versionId, releasedAt, job.CdHash, blobSha256, boolInt(cacheTrusted), job.Id)
+}
+
+// PublishStoreCacheHit publishes a store download using an existing blob on disk.
+func (d *Db) PublishStoreCacheHit(ctx context.Context, scope Scope, job StoreJob, hit CachedBlob, cacheTrusted bool) error {
+	job.CdHash = cmp.Or(job.CdHash, hit.CdHash)
+	meta := ipa.Metadata{
+		Bundle:         cmp.Or(job.Bundle, hit.Bundle),
+		Version:        cmp.Or(job.Build, hit.Version),
+		DisplayVersion: cmp.Or(job.Version, hit.DisplayVersion),
+		MinimumOs:      cmp.Or(job.MinOs, hit.MinimumOs),
+		ReleasedAt:     cmp.Or(job.ReleasedAt, hit.ReleasedAt),
+		VersionId:      hit.VersionId,
 	}
-	return d.publish(ctx, job.Id, partial, size, "", checkDup,
-		"UPDATE packages SET name=?,bundle=?,version=?,display_version=?,minimum_os=?,size=?,released_at=?,cd_hash=? WHERE id=? AND size IS NULL",
-		name, bundle, version, displayVersion, minOs, size, releasedAt, job.CdHash, job.Id)
+	return d.PublishStoreDownload(ctx, scope, "", meta, job, hit.Size, hit.BlobSha256, cacheTrusted)
 }

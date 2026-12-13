@@ -2,6 +2,7 @@ import type { StoreIpaProgress } from '../api/storeAdmin.ts'
 import type { LocalizedText } from '../api/types.ts'
 import { bytes } from '../i18n/format.ts'
 import { t } from '../i18n/index.ts'
+import type { StoreEntityStatus } from '../composables/useStoreAdmin.ts'
 import type { BatchIpaItem } from '../composables/useStoreAddBatch.ts'
 import './storeAdmin.css'
 
@@ -120,6 +121,28 @@ export function batchItemStatusClass(item: BatchIpaItem): string {
     case 'add_failed':
       return 'status-bad'
     default:
+      return ''
+  }
+}
+
+export function storeEntityStatusLabel(status: StoreEntityStatus): string {
+  switch (status) {
+    case 'added':
+      return t.value.storeStatusAdded
+    case 'updated':
+      return t.value.storeStatusUpdated
+    case 'published':
+      return t.value.storeStatusPublished
+  }
+}
+
+export function storeEntityStatusClass(status: StoreEntityStatus): string {
+  switch (status) {
+    case 'added':
+      return 'status-ok'
+    case 'updated':
+      return 'warning'
+    case 'published':
       return ''
   }
 }

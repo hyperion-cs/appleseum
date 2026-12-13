@@ -8,6 +8,7 @@ import { useLatest } from './lifetime.ts'
 import { loginFailure } from './login.ts'
 import { usePolling } from './usePolling.ts'
 import { usePreferences } from './usePreferences.ts'
+import { setPageSizeLimit } from './pageSizeStorage.ts'
 
 const pollIntervalMs = 2_500
 
@@ -49,6 +50,7 @@ export function useSession() {
   }
 
   function applyState(next: State) {
+    setPageSizeLimit(next.mode.public)
     connectionError.value = false
     errorCode.value = ''
     if (current.value && next.csrf !== current.value.csrf) preferences.resetPreferences()

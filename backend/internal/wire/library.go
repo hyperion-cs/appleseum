@@ -1,6 +1,9 @@
 package wire
 
-import "appleseum/backend/internal/fault"
+import (
+	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/storeindex"
+)
 
 // Page is one keyset page of a list; Total counts every matching row.
 type Page[T any] struct {
@@ -206,21 +209,28 @@ type PackageDetails struct {
 	ProductName  string           `json:"productName"`
 	ProductIcon  string           `json:"productIcon"`
 	Country      string           `json:"country"`
-	Categories   []StoreCategory  `json:"categories"`
-	Tags         []StoreTag       `json:"tags"`
-	BundleTags   []StoreTag       `json:"bundleTags,omitempty"`
-	Name         string           `json:"name"`
-	Bundle       string           `json:"bundle"`
-	Developer    string           `json:"developer"`
-	DeveloperUrl string           `json:"developerUrl"`
-	Version      string           `json:"version"`
-	MinimumOs    string           `json:"minimumOs"`
-	ReleasedAt   string           `json:"releasedAt"`
-	Size         int64            `json:"size"`
-	CreatedAt    string           `json:"createdAt"`
-	CanManage    bool             `json:"canManage"`
-	Versions     []LibraryVersion `json:"versions"`
-	CodeSign     CodeSignDetails  `json:"codeSign"`
-	FairPlay     FairPlayStatus   `json:"fairPlay"`
-	Sinfs        []SinfDetails    `json:"sinfs"`
+	Categories   []StoreCategory          `json:"categories"`
+	Tags         []StoreTag               `json:"tags"`
+	BundleTags   []StoreTag               `json:"bundleTags,omitempty"`
+	Description  storeindex.LocalizedText `json:"description,omitempty"`
+	Name         string                   `json:"name"`
+	CustomName   string                   `json:"customName"`
+	Bundle       string                   `json:"bundle"`
+	Developer    string                   `json:"developer"`
+	DeveloperUrl string                   `json:"developerUrl"`
+	Version      string                   `json:"version"`
+	MinimumOs    string                   `json:"minimumOs"`
+	ReleasedAt   string                   `json:"releasedAt"`
+	Size         int64                    `json:"size"`
+	CreatedAt    string                   `json:"createdAt"`
+	CanManage    bool                     `json:"canManage"`
+	CanRename    bool                     `json:"canRename"`
+	Versions     []LibraryVersion         `json:"versions"`
+	CodeSign     CodeSignDetails          `json:"codeSign"`
+	FairPlay     FairPlayStatus           `json:"fairPlay"`
+	Sinfs        []SinfDetails            `json:"sinfs"`
+}
+
+type RenamePackageRequest struct {
+	Name string `json:"name"`
 }

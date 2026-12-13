@@ -38,6 +38,9 @@ export const ru = {
   failed: 'Не удалось скачать',
   canceled: 'Отменено',
   appDetails: 'Детали приложения',
+  detailsRenameApp: 'Переименовать',
+  detailsRenameInput: 'Название приложения',
+  detailsRenameSave: 'Сохранить',
   detailsLoading: 'Анализируем приложение…',
   detailsBundleId: 'Bundle ID',
   detailsDeveloper: 'Разработчик',
@@ -224,6 +227,11 @@ export const ru = {
   detailsMachoUnavailable: 'нет таблицы SUPF/SUPP',
   detailsSinfMatchOk: 'совпадает с метаданными',
   detailsSinfMatchMismatch: 'не совпадает с метаданными',
+  detailsDescription: 'Описание',
+  linkActionTitle: 'Ссылка',
+  linkOpen: 'Перейти',
+  linkQrHint: 'Отсканируйте QR-код на iPhone или iPad, чтобы открыть ссылку.',
+  linkQrAlt: 'QR-код для перехода по ссылке',
 }
 
 export const en: typeof ru = {
@@ -257,6 +265,9 @@ export const en: typeof ru = {
   failed: 'Download failed',
   canceled: 'Canceled',
   appDetails: 'App details',
+  detailsRenameApp: 'Rename',
+  detailsRenameInput: 'App name',
+  detailsRenameSave: 'Save',
   detailsLoading: 'Inspecting app…',
   detailsBundleId: 'Bundle ID',
   detailsDeveloper: 'Developer',
@@ -447,4 +458,9 @@ export const en: typeof ru = {
   detailsMachoUnavailable: 'SUPF/SUPP table unavailable',
   detailsSinfMatchOk: 'matches metadata',
   detailsSinfMatchMismatch: 'metadata mismatch',
+  detailsDescription: 'Description',
+  linkActionTitle: 'Link',
+  linkOpen: 'Open',
+  linkQrHint: 'Scan the QR code on iPhone or iPad to open the link.',
+  linkQrAlt: 'QR code to open link',
 }

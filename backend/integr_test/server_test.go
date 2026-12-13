@@ -1445,7 +1445,7 @@ func TestExportSelectedIpaAndZip(t *testing.T) {
 	ids := []string{library.Items[0].Id, library.Items[1].Id}
 	original := map[string][]byte{}
 	for _, item := range library.Items {
-		body, err := os.ReadFile(filepath.Join(dir, "packages", item.Id+".ipa"))
+		body, err := os.ReadFile(packageDiskPath(t, dir, item.Id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1562,7 +1562,7 @@ func TestDeleteSharedSelectionKeepsWholeGroup(t *testing.T) {
 	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[1].Id}}, 201, &shared)
 	original := make(map[string][]byte)
 	for _, item := range library.Items {
-		data, err := os.ReadFile(filepath.Join(dir, "packages", item.Id+".ipa"))
+		data, err := os.ReadFile(packageDiskPath(t, dir, item.Id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1580,7 +1580,7 @@ func TestDeleteSharedSelectionKeepsWholeGroup(t *testing.T) {
 			t.Fatal("rejected deletion changed the group")
 		}
 		for id, data := range original {
-			kept, err := os.ReadFile(filepath.Join(dir, "packages", id+".ipa"))
+			kept, err := os.ReadFile(packageDiskPath(t, dir, id))
 			if err != nil || !bytes.Equal(kept, data) {
 				t.Fatal("rejected deletion changed an IPA")
 			}
@@ -1620,7 +1620,9 @@ func TestForceDeleteStopsReferencingShares(t *testing.T) {
 	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[2].Id}}, 201, &unrelatedShare)
 
 	deletedIds := []string{library.Items[0].Id, library.Items[1].Id}
+	deletedPaths := []string{packageDiskPath(t, dir, deletedIds[0]), packageDiskPath(t, dir, deletedIds[1])}
 	keptId := library.Items[2].Id
+	keptPath := packageDiskPath(t, dir, keptId)
 	h.request(t, "POST", "/api/library/delete", wire.LibraryDeleteRequest{
 		Ids:        deletedIds,
 		StopShares: true,
@@ -1633,12 +1635,15 @@ func TestForceDeleteStopsReferencingShares(t *testing.T) {
 	if len(library.Items) != 1 || library.Items[0].Id != keptId {
 		t.Fatalf("unexpected remaining library: %+v", library.Items)
 	}
-	for _, id := range deletedIds {
-		if _, err := os.Stat(filepath.Join(dir, "packages", id+".ipa")); !os.IsNotExist(err) {
+	for i, id := range deletedIds {
+		if deletedPaths[i] == keptPath {
+			continue
+		}
+		if _, err := os.Stat(deletedPaths[i]); !os.IsNotExist(err) {
 			t.Fatalf("deleted package %s still exists: %v", id, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "packages", keptId+".ipa")); err != nil {
+	if _, err := os.Stat(keptPath); err != nil {
 		t.Fatal("unrelated package file removed:", err)
 	}
 

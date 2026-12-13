@@ -16,6 +16,7 @@ import {
   writeStoreFilters,
   type StoreFilters,
 } from './storeFilterStorage.ts'
+import { readStoreShowPublished, writeStoreShowPublished } from './storePublishedStorage.ts'
 import { adminDraftStoreId, readStoreSource, writeStoreSource } from './storeSourceStorage.ts'
 import { useAppList, type ListContext } from './useAppList.ts'
 
@@ -24,6 +25,7 @@ const syncPollMs = 1_000
 
 const emptyFacets: StoreFacets = {
   countries: [],
+  countryCounts: {},
   hasNoCountry: false,
   categories: [],
   tags: [],
@@ -85,6 +87,19 @@ export function useStoreCatalog(context: ListContext) {
     },
     selectQuery() {
       return rawStoreId.value ? new URLSearchParams({ store: rawStoreId.value }).toString() : ''
+    },
+  })
+
+  const rawShowPublished = ref(readStoreShowPublished())
+  const showPublished = computed({
+    get: () => rawShowPublished.value,
+    set(next: boolean) {
+      if (next === rawShowPublished.value) return
+      rawShowPublished.value = next
+      writeStoreShowPublished(next)
+      if (!next) {
+        list.resetSortIf('publishedAt')
+      }
     },
   })
 
@@ -261,5 +276,6 @@ export function useStoreCatalog(context: ListContext) {
     removeFilterChip,
     clearFilters,
     loadStores,
+    showPublished,
   }
 }

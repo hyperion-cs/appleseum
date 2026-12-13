@@ -45,12 +45,8 @@ func TestShareLimitAcrossBrowsersAndAtomicStop(t *testing.T) {
 	same.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{shares[0].Id, shares[1].Id}}, 204, nil)
 	same.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{shares[0].Id}}, 204, nil)
 	root.login("root@appleseum", app.ServicePassword())
-	// Other users' shares do not consume the service account's own quota.
-	for i := 1; i <= 8; i++ {
-		root.request("POST", "/api/shares", wire.Selection{Ids: []string{ids[0], ids[i]}}, 201, nil)
-	}
-	root.request("POST", "/api/shares", wire.Selection{Ids: ids[:3]}, 409, nil)
-	if root.state().ShareCount != 15 {
+	root.request("POST", "/api/shares", wire.Selection{Ids: ids[:1]}, 404, nil)
+	if root.state().ShareCount != 7 {
 		t.Fatal("root cannot see all accounts' shares")
 	}
 	one.request("POST", "/api/logout", nil, 204, nil)

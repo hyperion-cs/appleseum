@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import type { PageDirection } from '../api/pagination.ts'
+import type { PageAction } from '../api/pagination.ts'
 
 export function useClientPagination<T>(
   items: () => readonly T[],
@@ -28,8 +28,9 @@ export function useClientPagination<T>(
     pageIndex.value = 0
   }
 
-  function navigate(direction: PageDirection) {
-    if (direction === 'previous' && pageIndex.value > 0) pageIndex.value -= 1
+  function navigate(direction: PageAction) {
+    if (direction === 'first') pageIndex.value = 0
+    else if (direction === 'previous' && pageIndex.value > 0) pageIndex.value -= 1
     else if (direction === 'next' && (pageIndex.value + 1) * pageSize.value < items().length) {
       pageIndex.value += 1
     }
@@ -39,6 +40,7 @@ export function useClientPagination<T>(
     return {
       size: pageSize.value,
       total: items().length,
+      first: pageIndex.value >= 2,
       previous: pageIndex.value > 0,
       next: (pageIndex.value + 1) * pageSize.value < items().length,
       disabled,

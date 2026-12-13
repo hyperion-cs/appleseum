@@ -186,17 +186,7 @@ func TestHostingPreservesTraceQuery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var doc struct {
-			Items []struct {
-				Assets []struct {
-					Url string `plist:"url"`
-				} `plist:"assets"`
-			} `plist:"items"`
-		}
-		if _, err := plist.Unmarshal(body, &doc); err != nil {
-			t.Fatal(err)
-		}
-		asset, err := url.Parse(doc.Items[0].Assets[0].Url)
+		asset, err := url.Parse(firstManifestAssetUrl(t, body))
 		if err != nil || asset.Path != "/packages/share/file.ipa" || asset.Query().Get("trace_id") != "abc1234" {
 			t.Fatalf("package URL: %v %v", asset, err)
 		}
@@ -334,4 +324,104 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 			t.Fatalf("iSH manifest host = %s, want 7f000001.nip.io", manifest.Hostname())
 		}
 	})
+}
+
+func TestResolverUnmarshalText(t *testing.T) {
+	for _, want := range []hosting.Resolver{hosting.Auto, hosting.Bonjour, hosting.Nip} {
+		var r hosting.Resolver
+		if err := r.UnmarshalText([]byte(want)); err != nil || r != want {
+			t.Fatalf("UnmarshalText(%q) = (%q, %v)", want, r, err)
+		}
+	}
+	for _, bad := range []string{"", "other", "AUTO"} {
+		var r hosting.Resolver
+		if err := r.UnmarshalText([]byte(bad)); err == nil {
+			t.Fatalf("UnmarshalText(%q) unexpectedly succeeded", bad)
+		}
+	}
+}
+
+func TestAutoResolver(t *testing.T) {
+	localHosts := []string{"localhost", "127.0.0.1", "192.168.50.10", "::1"}
+
+	t.Run("uses Bonjour when available", func(t *testing.T) {
+		cfg := hosting.Config{
+			Ish:          true,
+			Resolver:     hosting.Auto,
+			BonjourName:  "phone-example.local",
+			LocalHosts:   localHosts,
+			HttpPort:     "8080",
+			ManifestPort: "8443",
+		}
+		for _, host := range cfg.Hosts() {
+			if strings.HasSuffix(host, ".nip.io") {
+				t.Fatalf("unexpected nip.io host when Bonjour is available: %s", host)
+			}
+		}
+		sameReq := hosting.Request{Host: "127.0.0.1:8080", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}
+		link, _ := url.Parse(cfg.InstallUrl(sameReq, "/manifests/share.plist"))
+		manifest, _ := url.Parse(link.Query().Get("url"))
+		if manifest.Hostname() != "phone-example.local" || cfg.RequiresManifestHostCheck(sameReq) {
+			t.Fatalf("auto with Bonjour = %s, check=%t", manifest, cfg.RequiresManifestHostCheck(sameReq))
+		}
+		otherReq := hosting.Request{Host: "192.168.50.10:8080", ClientIp: net.ParseIP("192.168.50.11"), LocalIp: net.ParseIP("192.168.50.10")}
+		otherLink, _ := url.Parse(cfg.InstallUrl(otherReq, "/manifests/share.plist"))
+		otherManifest, _ := url.Parse(otherLink.Query().Get("url"))
+		if otherManifest.Hostname() != "192.168.50.10" {
+			t.Fatalf("other device host = %s, want 192.168.50.10", otherManifest.Hostname())
+		}
+	})
+
+	t.Run("falls back to nip when Bonjour is empty", func(t *testing.T) {
+		cfg := hosting.Config{
+			Ish:          true,
+			Resolver:     hosting.Auto,
+			LocalHosts:   localHosts,
+			HttpPort:     "8080",
+			ManifestPort: "8443",
+		}
+		if !slices.Contains(cfg.Hosts(), "7f000001.nip.io") {
+			t.Fatalf("missing nip.io alias in Hosts(): %v", cfg.Hosts())
+		}
+		sameReq := hosting.Request{Host: "127.0.0.1:8080", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}
+		link, _ := url.Parse(cfg.InstallUrl(sameReq, "/manifests/share.plist"))
+		manifest, _ := url.Parse(link.Query().Get("url"))
+		if manifest.Hostname() != "7f000001.nip.io" || !cfg.RequiresManifestHostCheck(sameReq) {
+			t.Fatalf("auto fallback = %s, check=%t", manifest, cfg.RequiresManifestHostCheck(sameReq))
+		}
+		body, err := cfg.Manifest(hosting.Request{Host: "7f000001.nip.io:8443", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}, []hosting.App{{
+			Metadata: ipa.Metadata{Bundle: "test.example.app", Name: "Test", Version: "1.0"},
+			Path:     "/packages/share/app.ipa",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := firstManifestAssetUrl(t, body); got != "http://127.0.0.1:8080/packages/share/app.ipa" {
+			t.Fatalf("IPA URL = %q, want numeric HTTP endpoint", got)
+		}
+		otherReq := hosting.Request{Host: "192.168.50.10:8080", ClientIp: net.ParseIP("192.168.50.11"), LocalIp: net.ParseIP("192.168.50.10")}
+		otherLink, _ := url.Parse(cfg.InstallUrl(otherReq, "/manifests/share.plist"))
+		otherManifest, _ := url.Parse(otherLink.Query().Get("url"))
+		if otherManifest.Hostname() != "192.168.50.10" || cfg.RequiresManifestHostCheck(otherReq) {
+			t.Fatalf("other device host = %s, check=%t", otherManifest, cfg.RequiresManifestHostCheck(otherReq))
+		}
+	})
+}
+
+func firstManifestAssetUrl(t *testing.T, body []byte) string {
+	t.Helper()
+	var doc struct {
+		Items []struct {
+			Assets []struct {
+				Url string `plist:"url"`
+			} `plist:"assets"`
+		} `plist:"items"`
+	}
+	if _, err := plist.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Items) == 0 || len(doc.Items[0].Assets) == 0 {
+		t.Fatalf("manifest missing asset URL: %s", body)
+	}
+	return doc.Items[0].Assets[0].Url
 }

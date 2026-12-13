@@ -47,12 +47,12 @@ func TestShortenedCatalogPagesResumeAtVisibleRows(t *testing.T) {
 		}
 	}
 	for _, resource := range []string{"catalog", "library", "shares"} {
-		h.request(t, "GET", "/api/"+resource+"?limit=128", nil, 200, nil)
-		for _, limit := range []int{129, 999} {
+		h.request(t, "GET", fmt.Sprintf("/api/%s?limit=%d", resource, wire.MaxPageSize), nil, 200, nil)
+		for _, limit := range []int{wire.MaxPageSize + 1, 2_000} {
 			h.request(t, "GET", fmt.Sprintf("/api/%s?limit=%d", resource, limit), nil, 400, nil)
 		}
 	}
-	h.request(t, "POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: 129}, 400, nil)
+	h.request(t, "POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.MaxPageSize + 1}, 400, nil)
 }
 
 func TestDeletedCursorBoundaryDoesNotSkipRows(t *testing.T) {

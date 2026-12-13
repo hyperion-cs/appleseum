@@ -22,9 +22,9 @@ const (
 )
 
 type ExportFile struct {
-	Id, Name string
-	Info     os.FileInfo
-	Sinfs    map[string][]byte
+	Id, Name, Path string
+	Info           os.FileInfo
+	Sinfs          map[string][]byte
 }
 
 type ticket struct {
@@ -75,16 +75,17 @@ func (s *Service) exportFiles(ctx context.Context, scope db.Scope, input wire.Se
 	files := make([]ExportFile, len(records))
 	names := map[string]bool{}
 	for i, record := range records {
-		name := ExportName(record.Name, record.Version, record.AppId)
+		name := ExportFilename(record.Name, record.ProductName, record.CustomName, record.Version, record.AppId)
 		if names[name] {
 			name = strings.TrimSuffix(name, ".ipa") + "_" + record.Id + ".ipa"
 		}
 		names[name] = true
-		info, err := os.Stat(s.db.PackagePath(record.Id))
+		path := s.db.PackageFilePath(record.Id, record.BlobSha256)
+		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			return nil, fault.MissingPackage
 		}
-		files[i] = ExportFile{Id: record.Id, Name: name, Info: info}
+		files[i] = ExportFile{Id: record.Id, Name: name, Path: path, Info: info}
 	}
 	return files, nil
 }
@@ -109,8 +110,13 @@ func (s *Service) Prepare(ctx context.Context, exports *Exports, scope db.Scope,
 		targetResolved := false
 		defer target.Clear()
 		s.files.RLock()
+		files, err = s.exportFiles(ctx, scope, wire.Selection{Ids: ids})
+		if err != nil {
+			s.files.RUnlock()
+			return "", err
+		}
 		for _, file := range files {
-			synthesized, hasManifest, synthErr := ipa.ReadAndSynthesizePortableSinfs(s.db.PackagePath(file.Id), &target, &targetResolved, resolveTarget)
+			synthesized, hasManifest, synthErr := ipa.ReadAndSynthesizePortableSinfs(file.Path, &target, &targetResolved, resolveTarget)
 			if synthErr != nil {
 				s.files.RUnlock()
 				if errors.Is(synthErr, ipa.ErrInvalidPortableManifest) {
@@ -167,7 +173,7 @@ func (s *Service) Open(ctx context.Context, exports *Exports, scope db.Scope, id
 	for i := range files {
 		files[i].Sinfs = t.sinfs[files[i].Id]
 		if t.mode == wire.ExportAccount && len(files[i].Sinfs) == 0 {
-			manifest, readErr := ipa.ReadPortableManifest(s.db.PackagePath(files[i].Id))
+			manifest, readErr := ipa.ReadPortableManifest(files[i].Path)
 			if readErr == nil {
 				manifest.Clear()
 				s.files.RUnlock()

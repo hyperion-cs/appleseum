@@ -29,7 +29,7 @@ func (e *ManifestHostError) Error() string {
 func (e *ManifestHostError) Unwrap() error { return e.Err }
 
 func (h Config) manifestHostCheck(r Request) (string, net.IP) {
-	if !h.Ish || h.Public || h.Resolver != Nip {
+	if !h.Ish || h.Public || h.effectiveResolver() != Nip {
 		return "", nil
 	}
 	u, _ := url.Parse(h.url(r, true, "/"))

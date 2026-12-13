@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"io"
+	"mime"
 	"strings"
 	"testing"
 
@@ -203,4 +205,88 @@ func syntheticZeroSignSinf() []byte {
 	outer = append(outer, box("schi", schi)...)
 	outer = append(outer, box("sign", make([]byte, 128))...)
 	return box("sinf", outer)
+}
+
+func TestRenameBundleAndExportFilename(t *testing.T) {
+	dir := t.TempDir()
+	h := launch(t, dir, nil)
+	defer h.close()
+
+	raw, _ := buildStoreFixtureIpa(t, "com.example.rename", "Original App", "1.2.3", "12")
+	id := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "original.ipa", raw), 201)
+
+	var details wire.PackageDetails
+	h.request(t, "GET", "/api/library/details/"+id, nil, 200, &details)
+	if !details.CanRename || details.CustomName != "" {
+		t.Fatalf("expected CanRename=true and empty CustomName initially, got %+v", details)
+	}
+
+	h.request(t, "PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Моё Приложение"}, 200, &details)
+	if details.CustomName != "Моё Приложение" || details.Name != "Original App" {
+		t.Fatalf("unexpected details after rename: %+v", details)
+	}
+
+	var lib wire.LibraryPage
+	h.request(t, "GET", "/api/library?q=приложение", nil, 200, &lib)
+	if len(lib.Items) != 1 || lib.Items[0].Name != "Моё Приложение" {
+		t.Fatalf("expected library search by custom name, got %+v", lib.Items)
+	}
+	h.request(t, "GET", "/api/library?q=Original", nil, 200, &lib)
+	if len(lib.Items) != 1 || lib.Items[0].Name != "Моё Приложение" {
+		t.Fatalf("expected library search by original name, got %+v", lib.Items)
+	}
+
+	var exp wire.FileExport
+	h.request(t, "POST", "/api/library/export", wire.ExportRequest{Ids: []string{id}, Mode: wire.ExportPortable}, 201, &exp)
+	resp, err := h.client.Get(h.http.URL + exp.Url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	_, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if params["filename"] != "Моё Приложение_1.2.3.ipa" {
+		t.Fatalf("unexpected exported filename: %q", params["filename"])
+	}
+
+	var preflight wire.SharePreflight
+	h.request(t, "POST", "/api/shares/preflight", wire.Selection{Ids: []string{id}}, 200, &preflight)
+	if len(preflight.Items) != 1 || preflight.Items[0].Name != "Моё Приложение" {
+		t.Fatalf("expected renamed app in share preflight, got %+v", preflight.Items)
+	}
+
+	var started wire.Share
+	h.request(t, "POST", "/api/shares", wire.ShareRequest{Ids: []string{id}}, 201, &started)
+	mResp, err := h.client.Get(h.dist.URL + "/manifests/" + started.Id + ".plist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBody, err := io.ReadAll(mResp.Body)
+	mResp.Body.Close()
+	if err != nil || mResp.StatusCode != 200 {
+		t.Fatalf("manifest fetch failed: status=%d err=%v", mResp.StatusCode, err)
+	}
+	if !strings.Contains(string(manifestBody), "Моё Приложение") || strings.Contains(string(manifestBody), "Original App") {
+		t.Fatalf("expected renamed title in manifest, got:\n%s", manifestBody)
+	}
+	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{started.Id}}, 204, nil)
+
+	// Saving the original name clears custom_name rather than storing a redundant override.
+	h.request(t, "PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "  Original App  "}, 200, &details)
+	if details.CustomName != "" {
+		t.Fatalf("expected original name save to clear CustomName, got %+v", details)
+	}
+
+	// Re-apply and clear with empty input to confirm whitespace reset too.
+	h.request(t, "PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Моё Приложение"}, 200, &details)
+	h.request(t, "PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "   "}, 200, &details)
+	if details.CustomName != "" {
+		t.Fatalf("expected cleared CustomName, got %+v", details)
+	}
+	h.request(t, "GET", "/api/library", nil, 200, &lib)
+	if len(lib.Items) != 1 || lib.Items[0].Name != "Original App" {
+		t.Fatalf("expected original name after clearing, got %+v", lib.Items)
+	}
 }

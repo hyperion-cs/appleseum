@@ -6,15 +6,18 @@ import (
 	"context"
 	"sync"
 
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
+
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/wire"
 )
 
 type Service struct {
-	db     *db.Db
-	report func(string, error)
-	Icons  *Icons
+	db              *db.Db
+	report          func(string, error)
+	Icons           *Icons
+	InspectPortable PortableInspector
 
 	// Exports read files while deletion waits; publication only adds new files.
 	files sync.RWMutex
@@ -24,6 +27,13 @@ type Service struct {
 	public  bool
 	slots   transferSlots
 	storage storageGuard
+}
+
+func (s *Service) InspectTrustedPortable(path string) (ipa.Details, bool, error) {
+	if s.InspectPortable != nil {
+		return s.InspectPortable(path)
+	}
+	return InspectTrustedPortable(path)
 }
 
 func New(s *db.Db, fetchArtwork func(context.Context, string) ([]byte, error), report func(string, error), public bool) *Service {
@@ -62,6 +72,14 @@ func (s *Service) Running(id string) bool {
 	return s.running[id] != nil
 }
 
+// Busy reports whether any transfer or import slot is currently active or waiting.
+func (s *Service) Busy() bool {
+	s.mu.Lock()
+	running := len(s.running) > 0
+	s.mu.Unlock()
+	return running || s.slots.busy()
+}
+
 // Cancel stops a transfer. One that is already running learns about it from
 // its context and from its row, whichever it checks first.
 func (s *Service) Cancel(ctx context.Context, scope db.Scope, id string) error {
@@ -96,6 +114,12 @@ func (s *Service) Delete(ctx context.Context, scope, shareScope db.Scope, input 
 			ready = append(ready, entry.Id)
 		default:
 			transfers = append(transfers, entry.Id)
+		}
+	}
+	if !all && len(ready) > 0 {
+		ready, err = s.db.ExpandReadyBlobDuplicates(ctx, scope, ready)
+		if err != nil {
+			return err
 		}
 	}
 	// An export streaming one of these files must not lose it midway.

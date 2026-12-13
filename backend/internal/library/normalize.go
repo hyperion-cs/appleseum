@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"os"
+	"path/filepath"
 
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
@@ -31,12 +32,26 @@ func (s *Service) ensureNormalizedIds(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	var dirty []string
+	refs, err := s.db.PackageBlobs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+
+	var dirty []db.PackageBlobRef
+	seen := make(map[string]bool, len(refs))
 	s.files.RLock()
-	for _, id := range ids {
-		needs, err := ipa.NeedsZipNormalization(s.db.PackagePath(id))
+	for _, ref := range refs {
+		path := s.db.PackageFilePath(ref.Id, ref.BlobSha256)
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		needs, err := ipa.NeedsZipNormalization(path)
 		if err == nil && needs {
-			dirty = append(dirty, id)
+			dirty = append(dirty, ref)
 		}
 	}
 	s.files.RUnlock()
@@ -49,32 +64,55 @@ func (s *Service) ensureNormalizedIds(ctx context.Context, ids []string) error {
 	}
 	defer s.files.Unlock()
 
-	for _, id := range dirty {
+	for _, ref := range dirty {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		path := s.db.PackagePath(id)
+		path := s.db.PackageFilePath(ref.Id, ref.BlobSha256)
 		needs, err := ipa.NeedsZipNormalization(path)
 		if err != nil || !needs {
 			continue
 		}
-		changed, err := ipa.RepackIpa(ctx, path, path, ipa.RepackOptions{NormalizeZip: true})
-		if err != nil {
-			if ctx.Err() == nil {
-				s.StorageFailure(err)
-			}
+		if err := s.normalizeOneBlob(ctx, ref, path); err != nil {
 			return err
 		}
-		if changed {
-			stat, err := os.Stat(path)
-			if err != nil {
-				s.StorageFailure(err)
-				return err
-			}
-			if err := s.db.UpdatePackageSize(ctx, id, stat.Size()); err != nil {
-				return err
-			}
-		}
 	}
+	return nil
+}
+
+func (s *Service) normalizeOneBlob(ctx context.Context, ref db.PackageBlobRef, path string) error {
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), "norm-*.tmp")
+	if err != nil {
+		s.StorageFailure(err)
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer func() {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	changed, err := ipa.RepackIpa(ctx, path, tmpPath, ipa.RepackOptions{NormalizeZip: true})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.StorageFailure(err)
+		}
+		return err
+	}
+	if !changed && ref.BlobSha256 != "" {
+		return nil
+	}
+	newSha256, newSize, err := HashFile(tmpPath)
+	if err != nil {
+		s.StorageFailure(err)
+		return err
+	}
+	if err := s.db.ReplaceNormalizedBlob(ctx, ref.BlobSha256, ref.Id, tmpPath, newSha256, newSize); err != nil {
+		s.StorageFailure(err)
+		return err
+	}
+	tmpPath = ""
 	return nil
 }

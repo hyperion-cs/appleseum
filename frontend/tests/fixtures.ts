@@ -98,7 +98,8 @@ export async function fakeApi(
   let signed = signedIn,
     logins = 0,
     signedInAt = ''
-  let activeShare: { id: string; url: string; count: number; icon: string } | null = null
+  let activeShare: { id: string; url: string; qrUrl: string; count: number; icon: string } | null =
+    null
   let drmKeys: DrmKeySummary[] = [
     {
       dsid: account.id,
@@ -344,6 +345,7 @@ export async function fakeApi(
           bundle: 'com.example.app',
           developer: 'Example Developer',
           developerUrl: 'https://apps.apple.com/developer/id123456',
+          description: {},
           source: 'appstore',
           sourceStore: '',
           version: '1.0',
@@ -402,6 +404,7 @@ export async function fakeApi(
           bundle: 'com.example.app',
           developer: 'Example Developer',
           developerUrl: 'https://apps.apple.com/developer/id123456',
+          description: {},
           source: 'appstore',
           sourceStore: '',
           version: '1.0',
@@ -507,17 +510,6 @@ export async function fakeApi(
       )
       return
     }
-    if (/^\/api\/shares\/[^/]+\/qr$/.test(path) && request.method() === 'GET') {
-      await route.fulfill(
-        activeShare
-          ? {
-              contentType: 'image/svg+xml; charset=utf-8',
-              body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><rect width="25" height="25" fill="#fff"/><path fill="#000" d="M2 2h7v7H2z"/></svg>',
-            }
-          : { status: 404, json: { code: 'not_found' } },
-      )
-      return
-    }
     if (path === '/api/shares/test-share' && request.method() === 'GET') {
       await route.fulfill(
         activeShare ? { json: activeShare } : { status: 404, json: { code: 'not_found' } },
@@ -557,6 +549,8 @@ export async function fakeApi(
       activeShare = {
         id: 'test-share',
         url: 'itms-services://localhost/?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
+        qrUrl:
+          'itms-services://?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
         count: 1,
         icon: '',
       }
@@ -638,7 +632,13 @@ export async function fakeApi(
           total: 0,
           next: false,
           previous: false,
-          facets: { countries: [], hasNoCountry: false, categories: [], tags: [] },
+          facets: {
+            countries: [],
+            countryCounts: {},
+            hasNoCountry: false,
+            categories: [],
+            tags: [],
+          },
         },
       })
       return

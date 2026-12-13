@@ -57,7 +57,7 @@ func shutdownSignals(timeout time.Duration, exit func(int)) (context.Context, fu
 				request = nil
 				start()
 			case <-deadline:
-				fmt.Fprintln(os.Stdout, "Shutdown timed out; exiting.")
+				fmt.Fprintln(os.Stdout, styleText(supportsAnsiColor(os.Stdout), ansiBoldRed, "Shutdown timed out; exiting."))
 				exit(1)
 				return
 			case <-finished:

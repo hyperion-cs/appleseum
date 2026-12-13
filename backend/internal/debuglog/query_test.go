@@ -3,6 +3,7 @@ package debuglog
 import (
 	"net/url"
 	"slices"
+	"strconv"
 	"testing"
 
 	"appleseum/backend/internal/wire"
@@ -131,7 +132,7 @@ func TestDebugPageMultipleSources(t *testing.T) {
 
 func TestDebugShortenedPageAndSizeLimit(t *testing.T) {
 	events := []wire.DebugEvent{{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4}}
-	query := url.Values{"limit": {"128"}}
+	query := url.Values{"limit": {strconv.Itoa(wire.MaxPageSize)}}
 	page, _, next, _, err := debugPage(events, query)
 	if err != nil || len(page) != 4 || next {
 		t.Fatal("missing last-page continuations", err)
@@ -142,8 +143,8 @@ func TestDebugShortenedPageAndSizeLimit(t *testing.T) {
 	if err != nil || len(page) != 1 || page[0].Id != 2 {
 		t.Fatal("shortened page skipped events", page, err)
 	}
-	query = url.Values{"limit": {"129"}}
+	query = url.Values{"limit": {strconv.Itoa(wire.MaxPageSize + 1)}}
 	if _, _, _, _, err = debugPage(events, query); err == nil {
-		t.Fatal("accepted more than 128 rows")
+		t.Fatal("accepted more than MaxPageSize rows")
 	}
 }

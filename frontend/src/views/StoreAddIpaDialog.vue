@@ -2,7 +2,6 @@
 import { computed, ref, useId, useTemplateRef, watch } from 'vue'
 import type { Category } from '../api/types.ts'
 import { countrySelectOptions } from '../i18n/countries.ts'
-import { formatCountry } from '../i18n/format.ts'
 import { errorText, language, t } from '../i18n/index.ts'
 import { useFileDrop } from '../composables/useFileDrop.ts'
 import { useStoreAddBatch } from '../composables/useStoreAddBatch.ts'
@@ -15,6 +14,7 @@ import { formatStoreProgress } from './storeAdminHelpers.ts'
 import StoreAddBatchTable from './StoreAddBatchTable.vue'
 import StoreAddInspectDialog from './StoreAddInspectDialog.vue'
 import StoreAddLibrarySource from './StoreAddLibrarySource.vue'
+import StoreBundleProductPickerDialog from './StoreBundleProductPickerDialog.vue'
 import StoreCategoryPickerDialog from './StoreCategoryPickerDialog.vue'
 import StorePickerField from './StorePickerField.vue'
 import StoreTagPickerDialog from './StoreTagPickerDialog.vue'
@@ -36,6 +36,7 @@ const metaTargetKey = ref('')
 const metaCountryDraft = ref('')
 const metaProductDraft = ref('')
 const metaCategoriesDraft = ref<string[]>([])
+const metaProductPickerOpen = ref(false)
 const metaCatPickerOpen = ref(false)
 
 const batch = useStoreAddBatch({
@@ -96,16 +97,17 @@ const resolvedMetaCategories = computed(() =>
     .filter((item): item is Category => Boolean(item)),
 )
 
-const productOptions = computed(() => [
-  { value: '', label: t.value.storeBundleProductNone },
-  ...store.products.value.map((p) => ({
-    value: p.id,
-    label: p.country ? `${p.name} (${formatCountry(p.country)})` : p.name,
-  })),
-])
+const selectedMetaProduct = computed(() =>
+  metaProductDraft.value ? (store.productById.value.get(metaProductDraft.value) ?? null) : null,
+)
 
 const countryOptions = computed(() =>
-  countrySelectOptions(language.value, t.value.storeCountryUnspecified, metaCountryDraft.value),
+  countrySelectOptions(
+    language.value,
+    t.value.storeCountryUnspecified,
+    metaCountryDraft.value,
+    store.countryUsageCounts.value,
+  ),
 )
 
 const hasAddedItems = computed(() => batch.items.value.some((item) => item.status === 'added'))
@@ -136,6 +138,7 @@ watch(
     if (pickerTargetKey.value && !keys.has(pickerTargetKey.value)) pickerTargetKey.value = ''
     if (metaTargetKey.value && !keys.has(metaTargetKey.value)) {
       metaTargetKey.value = ''
+      metaProductPickerOpen.value = false
       metaCatPickerOpen.value = false
     }
   },
@@ -163,21 +166,36 @@ function openMetaEditor(key: string) {
   if (!item) return
   metaTargetKey.value = key
   metaProductDraft.value = item.productId
-  metaCountryDraft.value = (item.country ?? '').trim().toLowerCase()
-  metaCategoriesDraft.value = [...item.categoryIds]
+  metaCountryDraft.value = item.productId ? '' : (item.country ?? '').trim().toLowerCase()
+  metaCategoriesDraft.value = item.productId ? [] : [...item.categoryIds]
+  metaProductPickerOpen.value = false
   metaCatPickerOpen.value = false
 }
 
 function closeMetaEditor() {
   metaTargetKey.value = ''
+  metaProductPickerOpen.value = false
   metaCatPickerOpen.value = false
+}
+
+function onMetaProductPicked(nextId: string) {
+  metaProductDraft.value = nextId
+  metaProductPickerOpen.value = false
+  if (nextId) {
+    metaCountryDraft.value = ''
+    metaCategoriesDraft.value = []
+  }
 }
 
 function saveMetaEditor() {
   if (!metaTargetKey.value) return
+  const hasProd = Boolean(metaProductDraft.value)
   batch.setItemProduct(metaTargetKey.value, metaProductDraft.value)
-  batch.setItemCountry(metaTargetKey.value, metaCountryDraft.value.trim().toLowerCase())
-  batch.setItemCategories(metaTargetKey.value, metaCategoriesDraft.value)
+  batch.setItemCountry(
+    metaTargetKey.value,
+    hasProd ? '' : metaCountryDraft.value.trim().toLowerCase(),
+  )
+  batch.setItemCategories(metaTargetKey.value, hasProd ? [] : metaCategoriesDraft.value)
   closeMetaEditor()
 }
 
@@ -302,38 +320,41 @@ async function submit() {
       @close="closeMetaEditor"
     >
       <form class="store-admin-dialog" @submit.prevent="saveMetaEditor">
-        <div class="store-admin-field">
-          <label :for="formId + '-product'">{{ t.storeBundleProductLabel }}</label>
-          <ChoiceSelect
-            :id="formId + '-product'"
-            v-model="metaProductDraft"
-            :label="t.storeBundleProductLabel"
-            :options="productOptions"
-            :summary="productOptions.find((opt) => opt.value === metaProductDraft)?.label ?? ''"
-            :disabled="controlsLocked"
-          />
-        </div>
-        <div class="store-admin-field">
-          <label :for="formId + '-country'">{{ t.storeBundleCountryLabel }}</label>
-          <ChoiceSelect
-            :id="formId + '-country'"
-            v-model="metaCountryDraft"
-            :label="t.storeBundleCountryLabel"
-            :options="countryOptions"
-            clear-value=""
-            :width="320"
-            :disabled="controlsLocked"
-          />
-        </div>
         <StorePickerField
-          :label="t.storeBundleCategoriesLabel"
-          kind="categories"
-          :items="resolvedMetaCategories"
-          :disabled="
-            controlsLocked || (!store.categories.value.length && !metaCategoriesDraft.length)
-          "
-          @open="metaCatPickerOpen = true"
+          :label="t.storeBundleProductLabel"
+          kind="product"
+          :product="selectedMetaProduct"
+          :owner="owner"
+          :repo="repo"
+          :disabled="controlsLocked"
+          @open="metaProductPickerOpen = true"
         />
+        <p v-if="metaProductDraft" class="muted store-admin-field-hint">
+          {{ t.storeBundleProductNote }}
+        </p>
+        <template v-else>
+          <div class="store-admin-field">
+            <label :for="formId + '-country'">{{ t.storeBundleCountryLabel }}</label>
+            <ChoiceSelect
+              :id="formId + '-country'"
+              v-model="metaCountryDraft"
+              :label="t.storeBundleCountryLabel"
+              :options="countryOptions"
+              clear-value=""
+              :width="320"
+              :disabled="controlsLocked"
+            />
+          </div>
+          <StorePickerField
+            :label="t.storeBundleCategoriesLabel"
+            kind="categories"
+            :items="resolvedMetaCategories"
+            :disabled="
+              controlsLocked || (!store.categories.value.length && !metaCategoriesDraft.length)
+            "
+            @open="metaCatPickerOpen = true"
+          />
+        </template>
         <div class="modal-actions store-admin-dialog-actions">
           <button type="button" :disabled="controlsLocked" @click="closeMetaEditor">
             {{ t.cancel }}
@@ -345,6 +366,15 @@ async function submit() {
         </div>
       </form>
     </Modal>
+
+    <StoreBundleProductPickerDialog
+      v-if="metaProductPickerOpen && metaTargetItem"
+      :selected-product-id="metaProductDraft"
+      :has-conflicting-fields="Boolean(metaCountryDraft || metaCategoriesDraft.length)"
+      :busy="controlsLocked"
+      @close="metaProductPickerOpen = false"
+      @confirm="onMetaProductPicked"
+    />
 
     <StoreCategoryPickerDialog
       v-if="metaCatPickerOpen && metaTargetItem"

@@ -1,5 +1,6 @@
 import { ApiError } from './errors.ts'
 import { api, request } from './http.ts'
+import { withBase } from '../platform/basePath.ts'
 import { matchesSearch, prepareSearchQuery } from './searchNorm.ts'
 import {
   type LibraryItem,
@@ -54,7 +55,7 @@ function uploadQuery(opts: Partial<StoreAddOptions>): string {
 }
 
 export function storeIconUrl(owner: string, repo: string, name: string): string {
-  return `/api${storeBase(owner, repo)}/icons/${encodeURIComponent(name)}`
+  return withBase(`/api${storeBase(owner, repo)}/icons/${encodeURIComponent(name)}`)
 }
 
 export function listStores(signal?: AbortSignal): Promise<StoreList> {
@@ -512,6 +513,10 @@ export function deleteBundle(
 
 export function publishStore(owner: string, repo: string): Promise<StorePublishResult> {
   return api.post<StorePublishResult>(storeBase(owner, repo) + '/publish')
+}
+
+export function discardDraft(owner: string, repo: string): Promise<StoreOverview> {
+  return api.delete<StoreOverview>(storeBase(owner, repo) + '/draft')
 }
 
 export async function listReadyLibraryItems(

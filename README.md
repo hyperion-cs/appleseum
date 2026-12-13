@@ -65,7 +65,9 @@ Any device running Windows, macOS, Linux, iOS/iPadOS (via [iSH](https://github.c
 When available, Appleseum prints `http://appleseum.local:8080` (via [mDNS](https://en.wikipedia.org/wiki/Multicast_DNS)) and a QR code in the terminal; scan the QR code or open that link in Safari first. Otherwise, choose a link with an address in your wireless network's [subnet](https://en.wikipedia.org/wiki/Subnetwork) and open it in Safari. The printed list is only a hint — especially in containers or multi-interface setups, it may omit reachable addresses or include addresses unavailable from your device, so try the listed links one by one if needed. For the next steps, see [how to use Appleseum after launch](#4-usage).
 
 ### <a name="2.1.2-on-device"></a> [2.1.2.](#2.1.2-on-device) Local mode: one device
-The server component runs on the same iPhone/iPad where you need the apps. Install [iSH from the App Store](https://apps.apple.com/us/app/ish-shell/id1436902243) on it. Within iSH, [install](#3.2-unix) and start Appleseum. Then open any link from the terminal output in Safari; e.g., the first one. Keep the [conditions for running iSH in the background](#2.1-ish-notes) in mind. For the next steps, see [how to use Appleseum after launch](#4-usage).
+The server component runs on the same iPhone/iPad where you need the apps. Install [iSH from the App Store](https://apps.apple.com/us/app/ish-shell/id1436902243) and [install Appleseum](#3.2-unix) inside it.
+
+For one-tap launch, tap the "TAP HERE" link in the installer output, add the suggested shortcut in the Shortcuts app and pin it to your Home Screen (press and hold the shortcut → Share → Add to Home Screen). You can also start the utility manually in the terminal and open the first link from its output in Safari. Keep the [conditions for running iSH in the background](#2.1-ish-notes) in mind; for the next steps, see [section 4](#4-usage).
 
 ### <a name="2.2-public-server"></a> [2.2.](#2.2-public-server) Public server
 This mode is for a group of people you trust (family, friends or colleagues) and for your own access "from anywhere". For secure operation, access is available only over [https](https://en.wikipedia.org/wiki/HTTPS) (a valid [https certificate](https://en.wikipedia.org/wiki/Public_key_certificate) is required).
@@ -124,6 +126,7 @@ Alternatively, you can "install" the utility from the command line or use Docker
 | -------- | -------- | ------- | ----------- |
 | `APPLESEUM_INSTALL_DIR` | Windows, Unix | Windows: `%LOCALAPPDATA%\Appleseum`<br>macOS, Linux, iSH: `~/.local/bin`<br>Android (Termux): `$PREFIX/bin` | Target directory for the executable. |
 | `APPLESEUM_ADD_PATH` | Windows | `1` | Set to `0` to skip adding the installation directory to `PATH` (the Unix installer never modifies `PATH`). |
+| `APPLESEUM_ISH_LAUNCHER` | Unix (iSH) | `1` | Set to `0` to disable one-tap launch setup in iSH (on reinstall, stops and removes an existing one). |
 
 Examples:
 - **Windows (PowerShell):**
@@ -153,7 +156,12 @@ Open the terminal and run:
 u=https://raw.githubusercontent.com/hyperion-cs/appleseum/main/install/unix.sh; (curl -fsSL $u || wget -qO- $u) | sh
 ```
 
-The installer will show the command for future launches.
+The installer will show how to launch Appleseum.
+<br>
+<details>
+<summary>iSH: extra options in one-tap launch mode</summary>
+Put the options in `~/.config/appleseum/launcher.args` (respects `XDG_CONFIG_HOME`; `--http` cannot be overridden).
+</details>
 
 ### <a name="3.3-docker"></a> [3.3.](#3.3-docker) Docker
 #### <a name="3.3.1-docker-run"></a> [3.3.1.](#3.3.1-docker-run) Run with `docker run`
@@ -210,10 +218,10 @@ You can now continue:
 
 1. On first use, you will probably need to sign in to an Apple account. In either local mode, you can skip this step if you plan to upload existing `.ipa` files to the library for installation. Enter a [two-factor authentication (2FA)](https://en.wikipedia.org/wiki/Multi-factor_authentication) code if prompted during sign-in;
 2. Add the apps you need to the local library in one of the following ways:
-   - **From the App Store catalog:** in "Available", select the apps you want (including hidden ones) and choose "Download";
-   - **From [Appleseum Store](https://github.com/hyperion-cs/appleseum-store):** switch the catalog source to Appleseum Store, select the apps you want and choose "Download" (see the [Appleseum Store README](https://github.com/hyperion-cs/appleseum-store#2-usage));
+   - **From [Appleseum Store](https://github.com/hyperion-cs/appleseum-store):** in "Available", select the apps you want and choose "Download";
+   - **From the App Store catalog:** switch the catalog source to App Store (requires signing in to an Apple account; shows apps from the account's "purchase" history, including hidden ones), select the apps you want and choose "Download";
    - <a name="4-ipa-import"></a> **Manually:** upload `.ipa` files in "Downloads" (choose "More" => "Import .ipa" => "Choose files", or use [drag and drop](https://en.wikipedia.org/wiki/Drag_and_drop)).
-3. In "Downloads", select the apps to install and choose "Start hosting";
+3. In "Downloads", wait for the downloads to finish, then select the apps to install and choose "Start hosting";
 4. In the "Prepare for hosting" window, select the target Apple account (the one signed in on your iPhone/iPad) and choose "Start hosting";
 5. Start the installation on the target iPhone/iPad and confirm when the system prompts you:
    - **If you were already in Safari on the target iPhone/iPad:** simply tap "Install" in the corresponding window;
@@ -229,11 +237,13 @@ You can now continue:
 | ----------------------- | ------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <code>--http port&#124;ip:port</code>  | <code>int&#124;string</code> | `8080`                           | http listener for frontend, our [API](https://en.wikipedia.org/wiki/API) and `.ipa` files. If only a port is specified, the server listens on all network interfaces.                                                                                                                                                                                      |
 | <code>--https port&#124;ip:port</code> | <code>int&#124;string</code> | `8443`; disabled with `--public` | https listener for [installation manifests](https://en.wikipedia.org/wiki/Manifest_file), using a [self-signed certificate](https://en.wikipedia.org/wiki/Self-signed_certificate). If only a port is specified, the server listens on all network interfaces. Cannot be specified with `--public`.                                                     |
-| <code>--localhost-resolver bonjour&#124;nip</code> | `string` | `bonjour` | Hostname resolver for same-device installation in iSH.<br>`bonjour`: use the device's local [Bonjour](https://en.wikipedia.org/wiki/Bonjour_%28software%29) service (default).<br>`nip`: resolve the local ip via nip.io.<br>Warning: `nip` uses third-party DNS outside this device and Apple; no http requests are sent to nip.io. |
+| <code>--localhost-resolver auto&#124;bonjour&#124;nip</code> | `string` | `auto` | Hostname resolver for same-device installation in iSH.<br>`auto`: try the device's local [Bonjour](https://en.wikipedia.org/wiki/Bonjour_%28software%29) service, then fall back to `nip` (default).<br>`bonjour`: use only the device's local Bonjour service.<br>`nip`: resolve the local ip via nip.io.<br>Warning: `nip` uses third-party DNS outside this device and Apple; no http requests are sent to nip.io. |
 | `--public`              | `bool`        | `false`                          | Use separate browser sessions. Disable the built-in https listener and serve everything on `--http`. Requires a reverse proxy with a valid https certificate for the entire utility. Cannot be combined with `--debug=web` or `--https`. See [section 2.2](#2.2-public-server). |
 | `--shared-library`      | `bool`        | `false`                          | Share the local library among all users; otherwise, show only the current account’s apps. Requires `--public`. Other accounts’ apps remain read-only.                                                                                                                                                                                                                                     |
+| `--url-prefix prefix`   | `string`      | —                                | URL path prefix when serving behind a reverse proxy (for example, `/appleseum`). Requires `--public`. The reverse proxy must forward requests with the prefix intact.                                                                                                                                                                                                                 |
 | `--data path` | `string` | Windows: `%LOCALAPPDATA%\Appleseum\data`<br>macOS: `~/Library/Application Support/Appleseum`<br>Linux, Android (Termux), iOS/iPadOS (iSH): `~/.local/share/appleseum` | Runtime data directory. Linux, Android (Termux) and iOS/iPadOS (iSH) respect an absolute `XDG_DATA_HOME`. The selected absolute path is printed at startup. |
 | `--settings`            | `bool`        | `false`                          | Enable the settings tab and its API.                                                                                                                                                                                                                                                                                         |
+| `--idle-timeout duration` | `duration`  | `0` (disabled)                   | Automatically stop the server after the specified period of inactivity ([Go duration](https://pkg.go.dev/time#ParseDuration) format, e.g., `5m`, `30m`, `1h`). `0` disables the timeout. |
 | <code>--debug[=web&#124;raw]</code>    | `string`      | —                                | `--debug` or `--debug=web`: enable the debug tab, http logs and internal errors. Web logs are stored in `logs/` inside the data directory. `--debug=raw`: write process, network and database diagnostics to `logs/debug.log` inside the data directory, without the debug tab. Only web mode is incompatible with `--public`. |
 | `-h, --help`            | —             | —                                | Show this help and exit.                                                                                                                                                                                                                                                                                                                 |
 

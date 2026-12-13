@@ -21,6 +21,7 @@ type Share struct {
 	Icon          string      `json:"icon"`
 	Id            string      `json:"id"`
 	Url           string      `json:"url"`
+	QrUrl         string      `json:"qrUrl,omitempty"`
 	Count         int         `json:"count"`
 	Items         []ShareItem `json:"items"`
 }

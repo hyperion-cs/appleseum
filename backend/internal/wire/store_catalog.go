@@ -43,10 +43,11 @@ type StoreTag struct {
 
 // StoreFacets describes available filter facets computed from the store catalog index.
 type StoreFacets struct {
-	Countries    []string        `json:"countries"`
-	HasNoCountry bool            `json:"hasNoCountry"`
-	Categories   []StoreCategory `json:"categories"`
-	Tags         []StoreTag      `json:"tags"`
+	Countries     []string        `json:"countries"`
+	CountryCounts map[string]int  `json:"countryCounts"`
+	HasNoCountry  bool            `json:"hasNoCountry"`
+	Categories    []StoreCategory `json:"categories"`
+	Tags          []StoreTag      `json:"tags"`
 }
 
 // StoreCatalogItem describes one product or standalone bundle row in a store catalog page.
@@ -66,6 +67,7 @@ type StoreCatalogItem struct {
 	Build        string          `json:"build"`
 	MinimumOs    string          `json:"minimumOs"`
 	ReleasedAt   string          `json:"releasedAt"`
+	PublishedAt  string          `json:"publishedAt"`
 	Size         int64           `json:"size"`
 	VersionCount int             `json:"versionCount"`
 	InLibrary    bool            `json:"inLibrary"`
@@ -115,6 +117,7 @@ type StoreAppVersions struct {
 	Categories   []StoreCategory      `json:"categories"`
 	Tags         []StoreTag           `json:"tags"`
 	Aliases      []string             `json:"aliases"`
+	Downloads    uint64               `json:"downloads,omitempty"`
 	Versions     []StoreVersionOption `json:"versions"`
 }
 

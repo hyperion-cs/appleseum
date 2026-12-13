@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, useId, useTemplateRef, watch } from 'vue'
+import { apiErrorFields } from '../api/errors.ts'
 import { encodeIconPng } from '../platform/image.ts'
 import {
+  bundleHasOwnFields,
   mergeAliases,
   sameStringList,
   sameStringSet,
@@ -52,9 +54,11 @@ const selectedCategories = ref<string[]>([])
 const selectedTags = ref<string[]>([])
 const selectedBundles = ref<string[]>([])
 const iconError = ref('')
+const missingFields = ref<Set<string>>(new Set())
 const categoryPickerOpen = ref(false)
 const tagPickerOpen = ref(false)
 const bundlePickerOpen = ref(false)
+const pendingPickedBundles = ref<string[] | null>(null)
 const deleteConfirmOpen = ref(false)
 
 const isEdit = computed(() => props.product !== null)
@@ -91,13 +95,18 @@ watch(
     }
     aliasDraft.value = ''
     iconError.value = ''
+    missingFields.value = new Set()
+    pendingPickedBundles.value = null
   },
   { immediate: true },
 )
 
 const pickerCandidates = computed(() => {
   const chosen = new Set(selectedBundles.value)
-  return store.bundles.value.filter((bundle) => !chosen.has(bundle.id))
+  const selfId = props.product?.id ?? ''
+  return store.bundles.value.filter(
+    (bundle) => !chosen.has(bundle.id) && (!bundle.productId || bundle.productId === selfId),
+  )
 })
 
 const resolvedCategories = computed(() =>
@@ -122,7 +131,13 @@ const resolvedBundles = computed(() =>
 )
 
 const countryOptions = computed(() =>
-  countrySelectOptions(language.value, t.value.storeCountryUnspecified, country.value),
+  countrySelectOptions(
+    language.value,
+    t.value.storeCountryUnspecified,
+    country.value,
+    store.countryUsageCounts.value,
+    !country.value,
+  ),
 )
 
 const mergedAliases = computed(() => mergeAliases(aliases.value, aliasDraft.value))
@@ -145,7 +160,29 @@ const hasChanges = computed(() => {
   )
 })
 
-const canSave = computed(() => Boolean(!busy.value && name.value.trim() && hasChanges.value))
+const canSave = computed(() => Boolean(!busy.value && hasChanges.value))
+
+const initialAttachedBundleSet = computed(() => new Set(attachedBundles.value.map((b) => b.id)))
+
+const conflictingAttachCount = computed(() => {
+  if (!pendingPickedBundles.value?.length) return 0
+  return pendingPickedBundles.value.filter((id) => {
+    if (initialAttachedBundleSet.value.has(id)) return false
+    return bundleHasOwnFields(store.bundleById.value.get(id))
+  }).length
+})
+
+function clearMissingField(field: string) {
+  if (!missingFields.value.has(field)) return
+  const next = new Set(missingFields.value)
+  next.delete(field)
+  missingFields.value = next
+}
+
+watch(name, () => clearMissingField('name'))
+watch([icon, pendingIconBlob], () => clearMissingField('icon'))
+watch(country, () => clearMissingField('country'))
+watch(selectedCategories, () => clearMissingField('categories'))
 
 function removeBundles(bundleIds: string[]) {
   const drop = new Set(bundleIds)
@@ -153,9 +190,28 @@ function removeBundles(bundleIds: string[]) {
 }
 
 function onPickedBundles(bundleIds: string[]) {
+  if (!bundleIds.length) {
+    bundlePickerOpen.value = false
+    return
+  }
+  const hasConflicting = bundleIds.some((id) => {
+    if (initialAttachedBundleSet.value.has(id)) return false
+    return bundleHasOwnFields(store.bundleById.value.get(id))
+  })
+  if (hasConflicting) {
+    pendingPickedBundles.value = bundleIds
+    return
+  }
   bundlePickerOpen.value = false
-  if (!bundleIds.length) return
   selectedBundles.value = [...new Set([...selectedBundles.value, ...bundleIds])]
+}
+
+function confirmPickedBundles() {
+  const ids = pendingPickedBundles.value
+  pendingPickedBundles.value = null
+  bundlePickerOpen.value = false
+  if (!ids?.length) return
+  selectedBundles.value = [...new Set([...selectedBundles.value, ...ids])]
 }
 
 async function onIconFileSelected(event: Event) {
@@ -175,14 +231,9 @@ async function onIconFileSelected(event: Event) {
   }
 }
 
-function clearIcon() {
-  clearPendingIcon()
-  icon.value = ''
-  iconError.value = ''
-}
-
 async function submit() {
   if (!canSave.value) return
+  missingFields.value = new Set()
   let nextIcon = icon.value
   if (pendingIconBlob.value) {
     const uploaded = await store.uploadIcon(pendingIconBlob.value)
@@ -191,8 +242,8 @@ async function submit() {
     icon.value = uploaded.icon
     clearPendingIcon()
   }
-  if (
-    await store.saveProduct({
+  const saved = await store.saveProduct(
+    {
       id: props.product?.id ?? '',
       name: name.value.trim(),
       aliases: [...mergedAliases.value],
@@ -201,10 +252,20 @@ async function submit() {
       categories: [...selectedCategories.value],
       tags: [...selectedTags.value],
       bundles: [...selectedBundles.value],
-    })
-  ) {
-    emit('close')
-  }
+    },
+    {
+      onError(err, code) {
+        if (code === 'store_invalid_product') {
+          const fields = apiErrorFields(err)
+          if (fields.length) {
+            missingFields.value = new Set(fields)
+            return true
+          }
+        }
+      },
+    },
+  )
+  if (saved) emit('close')
 }
 
 async function confirmDelete() {
@@ -224,7 +285,7 @@ async function confirmDelete() {
     @close="$emit('close')"
   >
     <div class="store-admin-dialog">
-      <div class="product-head-card">
+      <div class="product-head-card" :class="{ 'store-field-invalid': missingFields.has('icon') }">
         <StoreEntityIcon
           :owner="owner"
           :repo="repo"
@@ -233,6 +294,10 @@ async function confirmDelete() {
           size="lg"
         />
         <div class="product-head-meta">
+          <span class="store-admin-field-label store-admin-field-label-required">
+            {{ t.storeProductIconLabel }}
+            <span class="store-required-mark" aria-hidden="true">*</span>
+          </span>
           <div class="icon-actions">
             <input
               ref="iconInput"
@@ -244,9 +309,6 @@ async function confirmDelete() {
             <button type="button" :disabled="busy" @click="iconInput?.click()">
               <Icon name="upload" :size="16" />
               {{ t.storeProductIconUpload }}
-            </button>
-            <button v-if="pendingIconUrl || icon" type="button" :disabled="busy" @click="clearIcon">
-              {{ t.storeProductIconClear }}
             </button>
           </div>
           <span v-if="isEdit" class="muted product-head-sub">
@@ -269,18 +331,29 @@ async function confirmDelete() {
       <section class="store-admin-meta-card">
         <div class="product-top-grid">
           <div class="store-admin-field">
-            <label :for="formId + '-name'">{{ t.storeProductNameLabel }}</label>
+            <label class="store-admin-field-label-required" :for="formId + '-name'">
+              {{ t.storeProductNameLabel }}
+              <span class="store-required-mark" aria-hidden="true">*</span>
+            </label>
             <input
               :id="formId + '-name'"
               v-model="name"
               type="text"
+              :class="{ 'store-field-invalid': missingFields.has('name') }"
+              :aria-invalid="missingFields.has('name') || undefined"
               :placeholder="t.storeProductNamePlaceholder"
               :disabled="busy"
               @keydown.enter.prevent="submit"
             />
           </div>
-          <div class="store-admin-field">
-            <label :for="formId + '-country'">{{ t.storeProductCountryLabel }}</label>
+          <div
+            class="store-admin-field"
+            :class="{ 'product-country-invalid': missingFields.has('country') }"
+          >
+            <label class="store-admin-field-label-required" :for="formId + '-country'">
+              {{ t.storeProductCountryLabel }}
+              <span class="store-required-mark" aria-hidden="true">*</span>
+            </label>
             <ChoiceSelect
               :id="formId + '-country'"
               v-model="country"
@@ -294,13 +367,19 @@ async function confirmDelete() {
         </div>
 
         <div class="meta-pickers-grid">
-          <StorePickerField
-            :label="t.storeProductCategoriesLabel"
-            kind="categories"
-            :items="resolvedCategories"
-            :disabled="busy || (!store.categories.value.length && !selectedCategories.length)"
-            @open="categoryPickerOpen = true"
-          />
+          <div
+            class="product-picker-slot"
+            :class="{ 'product-picker-invalid': missingFields.has('categories') }"
+          >
+            <StorePickerField
+              :label="t.storeProductCategoriesLabel"
+              kind="categories"
+              :items="resolvedCategories"
+              required
+              :disabled="busy || (!store.categories.value.length && !selectedCategories.length)"
+              @open="categoryPickerOpen = true"
+            />
+          </div>
           <StorePickerField
             :label="t.storeProductTagsLabel"
             kind="tags"
@@ -368,6 +447,17 @@ async function confirmDelete() {
     />
 
     <ConfirmDialog
+      v-if="pendingPickedBundles"
+      :title="t.storeProductAttachOverwriteTitle"
+      :action="t.storeBundleProductOverwriteConfirm"
+      :busy="busy"
+      @close="pendingPickedBundles = null"
+      @confirm="confirmPickedBundles"
+    >
+      <p>{{ t.storeProductAttachOverwriteText(conflictingAttachCount) }}</p>
+    </ConfirmDialog>
+
+    <ConfirmDialog
       v-if="deleteConfirmOpen && product"
       :title="t.storeDeleteProductsConfirmTitle(1)"
       :action="t.storeDeleteProduct"
@@ -419,8 +509,17 @@ async function confirmDelete() {
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: var(--s2) var(--s3);
 }
-.store-admin-field :deep(.select-trigger) {
-  width: 100%;
+.product-picker-slot {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.product-picker-slot > :deep(.store-admin-field) {
+  flex: 1;
+}
+.product-country-invalid :deep(.choice-trigger),
+.product-picker-invalid :deep(.meta-picker-trigger) {
+  border-color: var(--danger);
 }
 @media (max-width: 600px) {
   .product-top-grid {

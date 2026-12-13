@@ -88,6 +88,7 @@ async function confirmDelete() {
       :sort-by="sortBy"
       :default-sort="defaultSort"
       :default-direction="defaultDirection"
+      persist-sort
       :disabled="busy"
       activatable
       @activate="emit('edit', getId($event))"
