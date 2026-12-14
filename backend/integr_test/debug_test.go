@@ -57,15 +57,15 @@ func TestDebugDisabled(t *testing.T) {
 	h.request(t, "DELETE", "/api/debug", nil, 404, nil)
 }
 
-func TestDebugSharingUsesHttpEvents(t *testing.T) {
+func TestDebugHostingUsesHttpEvents(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "packages"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	cfg := server.Config{DataDir: dir, Debug: true, DebugLogDir: filepath.Join(dir, "logs"),
 		Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
-			return &fakeApple{owner: "share-log"}, nil
-		}, open: func(db.Identity) (account.Session, error) { return &fakeApple{owner: "share-log"}, nil }},
+			return &fakeApple{owner: "hosting-log"}, nil
+		}, open: func(db.Identity) (account.Session, error) { return &fakeApple{owner: "hosting-log"}, nil }},
 	}
 
 	open := func() *harness {
@@ -89,11 +89,11 @@ func TestDebugSharingUsesHttpEvents(t *testing.T) {
 	var library wire.LibraryPage
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	selection := wire.Selection{Ids: []string{library.Items[0].Id, library.Items[1].Id}}
-	var share wire.Share
-	h.request(t, "POST", "/api/shares", selection, 201, &share)
-	h.request(t, "POST", "/api/shares", wire.Selection{}, 400, nil)
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{"00000000-0000-4000-8000-000000000001"}}, 204, nil)
-	for _, path := range []string{"/manifests/" + share.Id + ".plist", "/packages/" + share.Id + "/" + selection.Ids[0] + ".ipa"} {
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", selection, 201, &hosting)
+	h.request(t, "POST", "/api/hostings", wire.Selection{}, 400, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{"00000000-0000-4000-8000-000000000001"}}, 204, nil)
+	for _, path := range []string{"/manifests/" + hosting.Id + ".plist", "/packages/" + hosting.Id + "/" + selection.Ids[0] + ".ipa"} {
 		base := h.dist.URL
 		if strings.HasPrefix(path, "/packages/") {
 			base = h.http.URL
@@ -115,40 +115,40 @@ func TestDebugSharingUsesHttpEvents(t *testing.T) {
 	}
 	h.request(t, "GET", "/api/debug?source=Hosting", nil, 200, &page)
 	if page.Total != 5 {
-		t.Fatal("hosting filter missed share requests", page.Items)
+		t.Fatal("hosting filter missed hosting requests", page.Items)
 	}
 	for _, event := range page.Items {
-		if !event.HasResponse || (event.Source != "Hosting" && !(event.Source == "API" && strings.HasPrefix(event.Target, "/api/shares"))) {
-			t.Fatal("share filter lost HTTP exchange", event)
+		if !event.HasResponse || (event.Source != "Hosting" && !(event.Source == "API" && strings.HasPrefix(event.Target, "/api/hostings"))) {
+			t.Fatal("hosting filter lost HTTP exchange", event)
 		}
 	}
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 	// Restart retains the HTTP journal without adding lifecycle events.
 	h.close()
 	h = open()
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 	h.request(t, "GET", "/api/debug?limit=100", nil, 200, &page)
 	starts, stops := 0, 0
 	for _, event := range page.Items {
-		if event.Source == "Auth" || event.Target == "sharing_started" || event.Target == "sharing_stopped" {
+		if event.Source == "Auth" || event.Target == "hosting_started" || event.Target == "hosting_stopped" {
 			t.Fatal("redundant lifecycle event", event)
 		}
-		if event.Source == "API" && event.Target == "/api/shares" && event.Status == 201 {
+		if event.Source == "API" && event.Target == "/api/hostings" && event.Status == 201 {
 			starts++
 		}
-		if event.Source == "API" && event.Target == "/api/shares/stop" && event.Status == 204 {
+		if event.Source == "API" && event.Target == "/api/hostings/stop" && event.Status == 204 {
 			stops++
 		}
 	}
 	if starts != 1 || stops != 3 {
-		t.Fatal("successful share HTTP requests missing", starts, stops)
+		t.Fatal("successful hosting HTTP requests missing", starts, stops)
 	}
 	h.request(t, "GET", "/api/debug?source=Hosting&limit=100", nil, 200, &page)
 	if page.Total != 7 {
-		t.Fatal("share filter lost events after restart", page.Items)
+		t.Fatal("hosting filter lost events after restart", page.Items)
 	}
 	for _, event := range page.Items {
-		if event.Source != "Hosting" && !strings.HasPrefix(event.Target, "/api/shares") {
+		if event.Source != "Hosting" && !strings.HasPrefix(event.Target, "/api/hostings") {
 			t.Fatal("unrelated request in hosting filter", event)
 		}
 	}
@@ -189,7 +189,7 @@ func TestDebugJournalPrivacyAndAccess(t *testing.T) {
 		if event.Source == "API" && event.Target == "/api/login" && event.Method != "POST" {
 			t.Fatal("API method lost")
 		}
-		if event.Source == "Hosting" && event.Target != "/packages/{share}/{file}.ipa" {
+		if event.Source == "Hosting" && event.Target != "/packages/{hosting}/{file}.ipa" {
 			t.Fatal("distribution values leaked")
 		}
 		if event.Source == "API" && event.Target == "/api/login" && !strings.Contains(event.Detail, "bad_login_configurator") {

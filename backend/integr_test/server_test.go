@@ -406,12 +406,12 @@ func TestCompleteFlowAndPersistence(t *testing.T) {
 			t.Fatalf("wrong ownership or size: %+v", item)
 		}
 	}
-	var shared wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[0].Id, library.Items[1].Id}}, 201, &shared)
-	if shared.Count != 2 {
-		t.Fatal("wrong share count")
+	var hosted wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{library.Items[0].Id, library.Items[1].Id}}, 201, &hosted)
+	if hosted.Count != 2 {
+		t.Fatal("wrong hosting count")
 	}
-	install, err := url.Parse(shared.Url)
+	install, err := url.Parse(hosted.Url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +456,7 @@ func TestCompleteFlowAndPersistence(t *testing.T) {
 	if resp.StatusCode != 206 || len(part) != 10 {
 		t.Fatal("package byte ranges unsupported")
 	}
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[0].Id, "00000000-0000-0000-0000-000000000000"}}, 404, nil)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{library.Items[0].Id, "00000000-0000-0000-0000-000000000000"}}, 404, nil)
 	client := h.client
 	h.close()
 	h = nil
@@ -479,9 +479,9 @@ func TestCompleteFlowAndPersistence(t *testing.T) {
 	if len(library.Items) != 4 {
 		t.Fatalf("shared library missing files: %+v", library)
 	}
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[0].Id}}, 201, &shared)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{library.Items[0].Id}}, 201, &hosted)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Filter: &wire.Filter{}}, 409, nil)
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{shared.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosted.Id}}, 204, nil)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Filter: &wire.Filter{}}, 204, nil)
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	if len(library.Items) != 0 {
@@ -518,7 +518,7 @@ func TestValidationAndIsolation(t *testing.T) {
 		h.request(t, "GET", path, nil, 400, nil)
 	}
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1"}}}, 404, nil)
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{"../../data/session.json"}}, 400, nil)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{"../../data/session.json"}}, 400, nil)
 	req, _ := http.NewRequest("POST", h.http.URL+"/api/logout", nil)
 	resp, err := h.client.Do(req)
 	if err != nil {
@@ -756,7 +756,7 @@ func TestCancelTransferAndPreparation(t *testing.T) {
 					h.request(t, "POST", "/api/downloads/"+entry.Id+"/cancel", nil, 202, nil)
 				}
 			}
-			h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 409, nil)
+			h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 409, nil)
 			h.request(t, "POST", "/api/downloads/"+item.Id+"/cancel", nil, 202, nil)
 			deadline = time.Now().Add(time.Second)
 			for time.Now().Before(deadline) {
@@ -925,8 +925,8 @@ func TestLibrarySelectionReadiness(t *testing.T) {
 	if len(selected.Ids) != 2 || len(selected.ReadyIds) != 1 {
 		t.Fatalf("incorrect selection readiness: %+v", selected)
 	}
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: selected.ReadyIds}, 201, nil)
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: selected.Ids}, 409, nil)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: selected.ReadyIds}, 201, nil)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: selected.Ids}, 409, nil)
 	h.request(t, "POST", "/api/library/selection", wire.Selection{Ids: selected.ReadyIds}, 200, &selected)
 	if len(selected.Ids) != 1 || len(selected.ReadyIds) != 1 {
 		t.Fatal("explicit selection includes another file")
@@ -1179,7 +1179,7 @@ func TestCatalogProgressIncludesArtworkAndCompletion(t *testing.T) {
 	}
 }
 
-func TestMultipleSharesStopAcrossRestart(t *testing.T) {
+func TestMultipleHostingsStopAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	h := launch(t, dir, nil)
 	defer func() {
@@ -1187,7 +1187,7 @@ func TestMultipleSharesStopAcrossRestart(t *testing.T) {
 			h.close()
 		}
 	}()
-	h.login(t, "single-share")
+	h.login(t, "single-hosting")
 	h.refresh(t)
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1", "2"}}}, 202, nil)
 	h.waitDone(t, 2)
@@ -1195,14 +1195,14 @@ func TestMultipleSharesStopAcrossRestart(t *testing.T) {
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	input := wire.Selection{Ids: []string{library.Items[0].Id, library.Items[1].Id}}
 	type result struct {
-		share wire.Share
-		err   error
+		hosting wire.Hosting
+		err     error
 	}
 	results := make(chan result, 2)
 	for i := range 2 {
 		data, _ := json.Marshal(wire.Selection{Ids: input.Ids[:i+1]})
 		go func() {
-			req, _ := http.NewRequest("POST", h.http.URL+"/api/shares", bytes.NewReader(data))
+			req, _ := http.NewRequest("POST", h.http.URL+"/api/hostings", bytes.NewReader(data))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-CSRF-Token", h.csrf)
 			response, err := h.client.Do(req)
@@ -1211,13 +1211,13 @@ func TestMultipleSharesStopAcrossRestart(t *testing.T) {
 				return
 			}
 			defer response.Body.Close()
-			var share wire.Share
+			var hosting wire.Hosting
 			if response.StatusCode != 201 {
-				err = fmt.Errorf("unexpected share status %d", response.StatusCode)
+				err = fmt.Errorf("unexpected hosting status %d", response.StatusCode)
 			} else {
-				err = json.NewDecoder(response.Body).Decode(&share)
+				err = json.NewDecoder(response.Body).Decode(&hosting)
 			}
-			results <- result{share, err}
+			results <- result{hosting, err}
 		}()
 	}
 	ids := map[string]int{}
@@ -1226,22 +1226,22 @@ func TestMultipleSharesStopAcrossRestart(t *testing.T) {
 		if r.err != nil {
 			t.Fatal(r.err)
 		}
-		ids[r.share.Id] = r.share.Count
+		ids[r.hosting.Id] = r.hosting.Count
 	}
 	if len(ids) != 2 {
-		t.Fatal("concurrent share IDs collide")
+		t.Fatal("concurrent hosting IDs collide")
 	}
 	h.close()
 	h = nil
 	h = launch(t, dir, nil)
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.ShareCount != 0 {
-		t.Fatal("restart restored shares")
+	if state.HostingCount != 0 {
+		t.Fatal("restart restored hostings")
 	}
 	for id := range ids {
-		// Stopping a share that already ended is not an error.
-		h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{id}}, 204, nil)
+		// Stopping a hosting session that already ended is not an error.
+		h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{id}}, 204, nil)
 		h.request(t, "GET", "/packages/"+id+"/"+input.Ids[0]+".ipa", nil, 404, nil)
 		response, err := h.client.Get(h.dist.URL + "/manifests/" + id + ".plist")
 		if err != nil {
@@ -1253,14 +1253,14 @@ func TestMultipleSharesStopAcrossRestart(t *testing.T) {
 		}
 	}
 
-	var shared wire.Share
-	h.request(t, "POST", "/api/shares", input, 201, &shared)
+	var hosted wire.Hosting
+	h.request(t, "POST", "/api/hostings", input, 201, &hosted)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Filter: &wire.Filter{}}, 409, nil)
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{shared.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosted.Id}}, 204, nil)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Filter: &wire.Filter{}}, 204, nil)
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.ShareCount > 0 {
-		t.Fatal("empty share retained after deleting last file")
+	if state.HostingCount > 0 {
+		t.Fatal("empty hosting retained after deleting last file")
 	}
 }
 
@@ -1356,8 +1356,8 @@ func TestClearCatalogCachePreservesLibraryAndOtherAccount(t *testing.T) {
 	h.waitDone(t, 1)
 	var library wire.LibraryPage
 	h.request(t, "GET", "/api/library", nil, 200, &library)
-	var share wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[0].Id}}, 201, &share)
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{library.Items[0].Id}}, 201, &hosting)
 	h.request(t, "PUT", "/api/table-settings/catalog", wire.CatalogView{Sort: "size", Direction: "desc", Delisted: true}, 200, nil)
 	beforeCalls := h.artworkCalls.Load()
 	h.request(t, "DELETE", "/api/catalog", nil, 204, nil)
@@ -1367,8 +1367,8 @@ func TestClearCatalogCachePreservesLibraryAndOtherAccount(t *testing.T) {
 	}
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.Account == nil || state.Catalog.Cached || state.Catalog.Status != "idle" || state.Catalog.Progress != 0 || state.ShareCount == 0 || h.shares(t)[0].Id != share.Id || state.Tables.Catalog.Value.Sort != "size" || !state.Tables.Catalog.Value.Delisted {
-		t.Fatal("clearing changed account, share, settings or left catalog state")
+	if state.Account == nil || state.Catalog.Cached || state.Catalog.Status != "idle" || state.Catalog.Progress != 0 || state.HostingCount == 0 || h.hostings(t)[0].Id != hosting.Id || state.Tables.Catalog.Value.Sort != "size" || !state.Tables.Catalog.Value.Delisted {
+		t.Fatal("clearing changed account, hosting, settings or left catalog state")
 	}
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	if len(library.Items) != 1 || library.Items[0].Icon == "" {
@@ -1512,8 +1512,8 @@ func TestExportSelectedIpaAndZip(t *testing.T) {
 	}
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.ShareCount > 0 {
-		t.Fatal("file export started OTA sharing")
+	if state.HostingCount > 0 {
+		t.Fatal("file export started OTA hosting")
 	}
 	h.request(t, "POST", "/api/library/export", wire.Selection{}, 400, nil)
 	h.request(t, "POST", "/api/library/export", wire.Selection{Ids: []string{ids[0], ids[0]}}, 400, nil)
@@ -1548,18 +1548,18 @@ func TestExportRejectsUnfinishedApps(t *testing.T) {
 	h.request(t, "POST", "/api/library/export", wire.Selection{Ids: []string{jobs.Items[0].Id}}, 409, nil)
 }
 
-func TestDeleteSharedSelectionKeepsWholeGroup(t *testing.T) {
+func TestDeleteHostedSelectionKeepsWholeGroup(t *testing.T) {
 	dir := t.TempDir()
 	h := launch(t, dir, nil)
 	defer h.close()
-	h.login(t, "shared-delete")
+	h.login(t, "hosted-delete")
 	h.refresh(t)
 	h.request(t, "POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"1", "2", "3"}}}, 202, nil)
 	h.waitDone(t, 3)
 	var library wire.LibraryPage
 	h.request(t, "GET", "/api/library", nil, 200, &library)
-	var shared wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[1].Id}}, 201, &shared)
+	var hosted wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{library.Items[1].Id}}, 201, &hosted)
 	original := make(map[string][]byte)
 	for _, item := range library.Items {
 		data, err := os.ReadFile(packageDiskPath(t, dir, item.Id))
@@ -1571,7 +1571,7 @@ func TestDeleteSharedSelectionKeepsWholeGroup(t *testing.T) {
 	for _, selected := range []wire.Selection{{Ids: []string{library.Items[0].Id, library.Items[1].Id, library.Items[2].Id}}, {Filter: &wire.Filter{}}} {
 		var failure wire.Error
 		h.request(t, "POST", "/api/library/delete", selected, 409, &failure)
-		if failure.Code != "shared_files" {
+		if failure.Code != "hosted_files" {
 			t.Fatalf("unexpected rejection: %s", failure.Code)
 		}
 		var remaining wire.LibraryPage
@@ -1587,21 +1587,21 @@ func TestDeleteSharedSelectionKeepsWholeGroup(t *testing.T) {
 		}
 		var state wire.State
 		h.request(t, "GET", "/api/state", nil, 200, &state)
-		if state.ShareCount == 0 || h.shares(t)[0].Id != shared.Id || h.shares(t)[0].Count != 1 {
-			t.Fatal("rejected deletion changed sharing")
+		if state.HostingCount == 0 || h.hostings(t)[0].Id != hosted.Id || h.hostings(t)[0].Count != 1 {
+			t.Fatal("rejected deletion changed hosting")
 		}
 	}
-	// Unrelated files remain deletable while sharing is active.
+	// Unrelated files remain deletable while hosting is active.
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Ids: []string{library.Items[0].Id}}, 204, nil)
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{shared.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosted.Id}}, 204, nil)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Filter: &wire.Filter{}}, 204, nil)
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	if len(library.Items) != 0 {
-		t.Fatal("files cannot be deleted after stopping sharing")
+		t.Fatal("files cannot be deleted after stopping hosting")
 	}
 }
 
-func TestForceDeleteStopsReferencingShares(t *testing.T) {
+func TestForceDeleteStopsReferencingHostings(t *testing.T) {
 	dir := t.TempDir()
 	h := launch(t, dir, nil)
 	defer h.close()
@@ -1615,21 +1615,21 @@ func TestForceDeleteStopsReferencingShares(t *testing.T) {
 	if len(library.Items) != 3 {
 		t.Fatalf("expected 3 items, got %d", len(library.Items))
 	}
-	var targetShare, unrelatedShare wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[0].Id}}, 201, &targetShare)
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{library.Items[2].Id}}, 201, &unrelatedShare)
+	var targetHosting, unrelatedHosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{library.Items[0].Id}}, 201, &targetHosting)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{library.Items[2].Id}}, 201, &unrelatedHosting)
 
 	deletedIds := []string{library.Items[0].Id, library.Items[1].Id}
 	deletedPaths := []string{packageDiskPath(t, dir, deletedIds[0]), packageDiskPath(t, dir, deletedIds[1])}
 	keptId := library.Items[2].Id
 	keptPath := packageDiskPath(t, dir, keptId)
 	h.request(t, "POST", "/api/library/delete", wire.LibraryDeleteRequest{
-		Ids:        deletedIds,
-		StopShares: true,
+		Ids:          deletedIds,
+		StopHostings: true,
 	}, 204, nil)
 
-	h.request(t, "GET", "/api/shares/"+targetShare.Id, nil, 404, nil)
-	h.request(t, "GET", "/api/shares/"+unrelatedShare.Id, nil, 200, nil)
+	h.request(t, "GET", "/api/hostings/"+targetHosting.Id, nil, 404, nil)
+	h.request(t, "GET", "/api/hostings/"+unrelatedHosting.Id, nil, 200, nil)
 
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	if len(library.Items) != 1 || library.Items[0].Id != keptId {
@@ -1653,13 +1653,13 @@ func TestForceDeleteStopsReferencingShares(t *testing.T) {
 	two.login("two@example.test", "fixture")
 	itemOne := one.download("1")
 	itemTwo := two.download("2")
-	var peerShare wire.Share
-	two.request("POST", "/api/shares", wire.Selection{Ids: []string{itemOne.Id, itemTwo.Id}}, 201, &peerShare)
+	var peerHosting wire.Hosting
+	two.request("POST", "/api/hostings", wire.Selection{Ids: []string{itemOne.Id, itemTwo.Id}}, 201, &peerHosting)
 	one.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{
-		Ids:        []string{itemOne.Id},
-		StopShares: true,
+		Ids:          []string{itemOne.Id},
+		StopHostings: true,
 	}, 403, nil)
-	two.request("GET", "/api/shares/"+peerShare.Id, nil, 200, nil)
+	two.request("GET", "/api/hostings/"+peerHosting.Id, nil, 200, nil)
 }
 
 func TestDelistedSettingsNormalizeStatusSorting(t *testing.T) {
@@ -1775,14 +1775,14 @@ func TestLibraryAcrossAccounts(t *testing.T) {
 	if len(selection.ReadyIds) != 2 {
 		t.Fatal("all-account selection failed", selection)
 	}
-	var shared wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{foreign}}, 201, &shared)
+	var hosted wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{foreign}}, 201, &hosted)
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.ShareCount == 0 || h.shares(t)[0].Id != shared.Id {
-		t.Fatal("foreign share cannot be restored")
+	if state.HostingCount == 0 || h.hostings(t)[0].Id != hosted.Id {
+		t.Fatal("foreign hosting cannot be restored")
 	}
-	response, err := h.client.Get(h.dist.URL + "/manifests/" + shared.Id + ".plist")
+	response, err := h.client.Get(h.dist.URL + "/manifests/" + hosted.Id + ".plist")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1799,10 +1799,10 @@ func TestLibraryAcrossAccounts(t *testing.T) {
 		t.Fatal("shared library did not survive restart")
 	}
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.ShareCount != 0 {
+	if state.HostingCount != 0 {
 		t.Fatal("shared hosting survived restart")
 	}
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{shared.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosted.Id}}, 204, nil)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Ids: []string{foreign}}, 204, nil)
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	if len(library.Items) != 1 || library.Items[0].Id == foreign {
@@ -1879,9 +1879,9 @@ func TestCatalogPurchaseDatesAndFilteredTotals(t *testing.T) {
 	}
 }
 
-func (h *harness) shares(t *testing.T) []wire.Share {
+func (h *harness) hostings(t *testing.T) []wire.Hosting {
 	t.Helper()
-	var page wire.SharePage
-	h.request(t, "GET", "/api/shares?limit=128", nil, 200, &page)
+	var page wire.HostingPage
+	h.request(t, "GET", "/api/hostings?limit=128", nil, 200, &page)
 	return page.Items
 }

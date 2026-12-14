@@ -66,8 +66,8 @@ type Config struct {
 	StoreSources         []storeclient.StoreConfig
 	StoreHttpClient      *http.Client
 	StoreSyncInterval    time.Duration
-	ShareIdleTimeout     time.Duration
-	ShareSweepInterval   time.Duration
+	HostingIdleTimeout   time.Duration
+	HostingSweepInterval time.Duration
 	UpdateDisabled       bool
 	UpdateReleaseUrl     string
 	UpdateCurrentVersion string
@@ -155,8 +155,8 @@ func New(cfg Config) (app *App, err error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
-	// Shares belong to one run; drop what an interrupted shutdown left.
-	if err = a.db.ClearShares(ctx); err != nil {
+	// Hosting sessions belong to one run; drop what an interrupted shutdown left.
+	if err = a.db.ClearHostings(ctx); err != nil {
 		return nil, err
 	}
 	logs := cfg.DebugLogDir
@@ -251,7 +251,7 @@ func New(cfg Config) (app *App, err error) {
 		rawlog.Log("sqlite open=%d in_use=%d idle=%d wait_count=%d wait_duration=%s max_open=%d", stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration, stats.MaxOpenConnections)
 	})
 	if cfg.Public {
-		a.wg.Go(func() { a.api.RunShareSweeper(ctx, cfg.ShareIdleTimeout, cfg.ShareSweepInterval) })
+		a.wg.Go(func() { a.api.RunHostingSweeper(ctx, cfg.HostingIdleTimeout, cfg.HostingSweepInterval) })
 	}
 	return a, nil
 }
@@ -270,7 +270,7 @@ func (a *App) trace(ctx context.Context) context.Context {
 
 func (a *App) Handler() http.Handler { return a.api.Handler() }
 
-// Distribution serves installation manifests and shared files over HTTPS.
+// Distribution serves installation manifests and hosted files over HTTPS.
 func (a *App) Distribution() http.Handler { return a.api.Distribution() }
 
 // ServicePassword is the startup password of the service account in public mode.
@@ -327,7 +327,7 @@ func (a *App) release() error {
 	}
 	a.wg.Wait()
 	if a.db != nil {
-		errs = append(errs, a.db.ClearShares(context.Background()), a.db.Close())
+		errs = append(errs, a.db.ClearHostings(context.Background()), a.db.Close())
 	}
 	if a.debug != nil {
 		a.debug.Close()

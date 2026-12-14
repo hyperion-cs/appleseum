@@ -12,56 +12,56 @@ import (
 	"appleseum/backend/internal/wire"
 )
 
-func TestShareLimitAcrossBrowsersAndAtomicStop(t *testing.T) {
+func TestHostingLimitAcrossBrowsersAndAtomicStop(t *testing.T) {
 	app, ts, _ := publicApp(t)
 	one, same, other, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
 	one.login("quota@example.test", "fixture")
 	same.login("quota@example.test", "fixture")
 	other.login("other@example.test", "fixture")
 	ids := []string{}
-	shares := []wire.Share{}
+	hostings := []wire.Hosting{}
 	for i := 1; i <= 9; i++ {
 		ids = append(ids, one.download(fmt.Sprint(i)).Id)
 	}
 	for _, id := range ids[:8] {
-		var share wire.Share
-		one.request("POST", "/api/shares", wire.Selection{Ids: []string{id}}, 201, &share)
-		shares = append(shares, share)
+		var hosting wire.Hosting
+		one.request("POST", "/api/hostings", wire.Selection{Ids: []string{id}}, 201, &hosting)
+		hostings = append(hostings, hosting)
 	}
-	raw := same.request("POST", "/api/shares", wire.Selection{Ids: ids[8:]}, 409, nil)
-	if !strings.Contains(string(raw), "sharing_limit") {
+	raw := same.request("POST", "/api/hostings", wire.Selection{Ids: ids[8:]}, 409, nil)
+	if !strings.Contains(string(raw), "hosting_limit") {
 		t.Fatal("missing quota error")
 	}
-	if same.state().ShareCount != 8 {
-		t.Fatal("account shares are scoped to a browser")
+	if same.state().HostingCount != 8 {
+		t.Fatal("account hostings are scoped to a browser")
 	}
 	foreign := other.download("1")
-	var foreignShare wire.Share
-	other.request("POST", "/api/shares", wire.Selection{Ids: []string{foreign.Id}}, 201, &foreignShare)
-	one.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{shares[0].Id, foreignShare.Id}}, 404, nil)
-	if one.state().ShareCount != 8 || other.state().ShareCount != 1 {
-		t.Fatal("foreign selection partially stopped shares")
+	var foreignHosting wire.Hosting
+	other.request("POST", "/api/hostings", wire.Selection{Ids: []string{foreign.Id}}, 201, &foreignHosting)
+	one.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hostings[0].Id, foreignHosting.Id}}, 404, nil)
+	if one.state().HostingCount != 8 || other.state().HostingCount != 1 {
+		t.Fatal("foreign selection partially stopped hostings")
 	}
-	same.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{shares[0].Id, shares[1].Id}}, 204, nil)
-	same.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{shares[0].Id}}, 204, nil)
+	same.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hostings[0].Id, hostings[1].Id}}, 204, nil)
+	same.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hostings[0].Id}}, 204, nil)
 	root.login("root@appleseum", app.ServicePassword())
-	root.request("POST", "/api/shares", wire.Selection{Ids: ids[:1]}, 404, nil)
-	if root.state().ShareCount != 7 {
-		t.Fatal("root cannot see all accounts' shares")
+	root.request("POST", "/api/hostings", wire.Selection{Ids: ids[:1]}, 404, nil)
+	if root.state().HostingCount != 7 {
+		t.Fatal("root cannot see all accounts' hostings")
 	}
 	one.request("POST", "/api/logout", nil, 204, nil)
 	one.state()
 	one.login("quota@example.test", "fixture")
-	if one.state().ShareCount != 6 {
-		t.Fatal("logout detached share ownership")
+	if one.state().HostingCount != 6 {
+		t.Fatal("logout detached hosting ownership")
 	}
-	root.request("POST", "/api/shares/stop", wire.Selection{Filter: &wire.Filter{}}, 204, nil)
-	if root.state().ShareCount != 0 {
-		t.Fatal("root failed to stop all shares")
+	root.request("POST", "/api/hostings/stop", wire.Selection{Filter: &wire.Filter{}}, 204, nil)
+	if root.state().HostingCount != 0 {
+		t.Fatal("root failed to stop all hostings")
 	}
 }
 
-func TestShareLimitConcurrentCreation(t *testing.T) {
+func TestHostingLimitConcurrentCreation(t *testing.T) {
 	_, ts, _ := publicApp(t)
 	one, two := newBrowser(t, ts), newBrowser(t, ts)
 	one.login("concurrent-quota@example.test", "fixture")
@@ -71,7 +71,7 @@ func TestShareLimitConcurrentCreation(t *testing.T) {
 		ids = append(ids, one.download(fmt.Sprint(i)).Id)
 	}
 	for _, id := range ids[:7] {
-		one.request("POST", "/api/shares", wire.Selection{Ids: []string{id}}, 201, nil)
+		one.request("POST", "/api/hostings", wire.Selection{Ids: []string{id}}, 201, nil)
 	}
 	var wg sync.WaitGroup
 	codes := make(chan int, 2)
@@ -80,7 +80,7 @@ func TestShareLimitConcurrentCreation(t *testing.T) {
 		go func(i int, b *browser) {
 			defer wg.Done()
 			body := fmt.Sprintf(`{"ids":[%q]}`, ids[7+i])
-			req, err := newJsonRequest(b, "POST", "/api/shares", body)
+			req, err := newJsonRequest(b, "POST", "/api/hostings", body)
 			if err != nil {
 				t.Error(err)
 				return
@@ -100,12 +100,12 @@ func TestShareLimitConcurrentCreation(t *testing.T) {
 	for code := range codes {
 		counts[code]++
 	}
-	if counts[201] != 1 || counts[409] != 1 || one.state().ShareCount != 8 {
+	if counts[201] != 1 || counts[409] != 1 || one.state().HostingCount != 8 {
 		t.Fatal("concurrent requests bypassed quota", counts)
 	}
 }
 
-func TestSharePagesSearchScopeAndStableCursors(t *testing.T) {
+func TestHostingPagesSearchScopeAndStableCursors(t *testing.T) {
 	app, ts, dir := publicApp(t)
 	owner, root, guest := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
 	owner.login("pages@example.test", "fixture")
@@ -113,29 +113,29 @@ func TestSharePagesSearchScopeAndStableCursors(t *testing.T) {
 	db := deviceDb(t, dir)
 	for i := 0; i < 23; i++ {
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
-		if _, err := db.Exec("INSERT INTO shares(id,created_at,owner_id,owner_name) VALUES(?,'2026-11-10T12:00:00Z',?,?)", id, fmt.Sprintf("account:user%d", i/8), fmt.Sprintf("user%d@example.test", i/8)); err != nil {
+		if _, err := db.Exec("INSERT INTO hostings(id,created_at,owner_id,owner_name) VALUES(?,'2026-11-10T12:00:00Z',?,?)", id, fmt.Sprintf("account:user%d", i/8), fmt.Sprintf("user%d@example.test", i/8)); err != nil {
 			t.Fatal(err)
 		}
 		for _, file := range []string{first.Id, second.Id} {
-			if _, err := db.Exec("INSERT INTO share_packages(share_id,package_id) VALUES(?,?)", id, file); err != nil {
+			if _, err := db.Exec("INSERT INTO hosting_packages(hosting_id,package_id) VALUES(?,?)", id, file); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	root.login("root@appleseum", app.ServicePassword())
-	guest.request("GET", "/api/shares", nil, 401, nil)
-	owner.request("GET", "/api/shares?sort=owner", nil, 400, nil)
-	var hidden wire.SharePage
-	owner.request("GET", "/api/shares", nil, 200, &hidden)
+	guest.request("GET", "/api/hostings", nil, 401, nil)
+	owner.request("GET", "/api/hostings?sort=owner", nil, 400, nil)
+	var hidden wire.HostingPage
+	owner.request("GET", "/api/hostings", nil, 200, &hidden)
 	if hidden.Total != 0 {
-		t.Fatal("foreign shares leaked")
+		t.Fatal("foreign hostings leaked")
 	}
 	seen := map[string]bool{}
 	cursor := ""
-	var firstPage wire.SharePage
+	var firstPage wire.HostingPage
 	for {
-		var page wire.SharePage
-		root.request("GET", "/api/shares?limit=5&sort=name&direction=asc&cursor="+url.QueryEscape(cursor), nil, 200, &page)
+		var page wire.HostingPage
+		root.request("GET", "/api/hostings?limit=5&sort=name&direction=asc&cursor="+url.QueryEscape(cursor), nil, 200, &page)
 		if cursor == "" {
 			firstPage = page
 		}
@@ -152,8 +152,8 @@ func TestSharePagesSearchScopeAndStableCursors(t *testing.T) {
 			}
 		}
 		if page.Previous {
-			var previous wire.SharePage
-			root.request("GET", "/api/shares?limit=5&sort=name&direction=asc&cursor="+url.QueryEscape(page.Items[0].Cursor)+"&move=prev", nil, 200, &previous)
+			var previous wire.HostingPage
+			root.request("GET", "/api/hostings?limit=5&sort=name&direction=asc&cursor="+url.QueryEscape(page.Items[0].Cursor)+"&move=prev", nil, 200, &previous)
 			if len(seen) == 10 && previous.Items[0].Id != firstPage.Items[0].Id {
 				t.Fatal("backwards cursor skipped tied values")
 			}
@@ -166,25 +166,25 @@ func TestSharePagesSearchScopeAndStableCursors(t *testing.T) {
 	if len(seen) != 23 {
 		t.Fatal("keyset pagination missed rows", len(seen))
 	}
-	var found wire.SharePage
-	root.request("GET", "/api/shares?q=App%2002", nil, 200, &found)
+	var found wire.HostingPage
+	root.request("GET", "/api/hostings?q=App%2002", nil, 200, &found)
 	if found.Total != 23 {
 		t.Fatal("search ignored a non-leading app")
 	}
-	root.request("GET", "/api/shares?q=user2", nil, 200, &found)
+	root.request("GET", "/api/hostings?q=user2", nil, 200, &found)
 	if found.Total != 7 {
 		t.Fatal("owner search failed", found.Total)
 	}
-	root.request("GET", "/api/shares?q=changed&cursor="+url.QueryEscape(firstPage.Items[len(firstPage.Items)-1].Cursor), nil, 200, nil)
-	root.request("GET", "/api/shares?offset=5", nil, 400, nil)
+	root.request("GET", "/api/hostings?q=changed&cursor="+url.QueryEscape(firstPage.Items[len(firstPage.Items)-1].Cursor), nil, 200, nil)
+	root.request("GET", "/api/hostings?offset=5", nil, 400, nil)
 	raw := root.request("GET", "/api/state", nil, 200, nil)
 	var state map[string]json.RawMessage
 	json.Unmarshal(raw, &state)
-	if _, ok := state["shares"]; ok {
-		t.Fatal("state still carries the full share list")
+	if _, ok := state["hostings"]; ok {
+		t.Fatal("state still carries the full hosting list")
 	}
-	root.request("POST", "/api/shares/stop", wire.Selection{Filter: &wire.Filter{Query: "user2"}}, 204, nil)
-	if root.state().ShareCount != 16 {
+	root.request("POST", "/api/hostings/stop", wire.Selection{Filter: &wire.Filter{Query: "user2"}}, 204, nil)
+	if root.state().HostingCount != 16 {
 		t.Fatal("filtered batch stop ignored search")
 	}
 }

@@ -13,7 +13,7 @@ defineEmits<{ close: [] }>()
 
 <template>
   <Modal
-    :title="code === 'sharing_duplicate' ? t.shareAlreadyStarted : t.actionFailed"
+    :title="code === 'hosting_duplicate' ? t.hostingAlreadyStarted : t.actionFailed"
     @close="$emit('close')"
   >
     <MessageContent :code="code" :message="message" :details="details" @close="$emit('close')" />

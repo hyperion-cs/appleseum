@@ -202,9 +202,9 @@ func TestCacheHitAndCowBlobReplace(t *testing.T) {
 		t.Fatalf("PublishStoreCacheHit: %v", err)
 	}
 
-	// CoW ReplacePackageBlob on pkgA with share SINF snapshot preserves blobSha for pkgB and pkgC.
-	shareId := NewId()
-	if err := s.CreateShare(ctx, NewShare{Id: shareId, SessionId: "s-a", Owner: "acc-a", Packages: []string{pkgA}, Limit: 8}); err != nil {
+	// CoW ReplacePackageBlob on pkgA with hosting SINF snapshot preserves blobSha for pkgB and pkgC.
+	hostingId := NewId()
+	if err := s.CreateHosting(ctx, NewHosting{Id: hostingId, SessionId: "s-a", Owner: "acc-a", Packages: []string{pkgA}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	newSha := strings.Repeat("2", 64)
@@ -223,9 +223,9 @@ func TestCacheHitAndCowBlobReplace(t *testing.T) {
 	if _, err := os.Stat(s.BlobPath(newSha)); err != nil {
 		t.Fatalf("new CoW blob missing: %v", err)
 	}
-	gotSinfs, err := s.SharePackageSinfs(ctx, shareId, pkgA)
+	gotSinfs, err := s.HostingPackageSinfs(ctx, hostingId, pkgA)
 	if err != nil || string(gotSinfs["Payload/Demo.app/SC_Info/Demo.sinf"]) != "sinf" {
-		t.Fatalf("share SINF snapshot missing: %+v err=%v", gotSinfs, err)
+		t.Fatalf("hosting SINF snapshot missing: %+v err=%v", gotSinfs, err)
 	}
 
 	// ReplaceNormalizedBlob switches both pkgB and pkgC together and drops blobSha.

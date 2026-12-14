@@ -129,7 +129,7 @@ func TestShutdownDrainsAcceptedRequestBeforeClosingStorage(t *testing.T) {
 	}
 }
 
-func seedShares(t *testing.T, conn *sql.DB, dir string) []string {
+func seedHostings(t *testing.T, conn *sql.DB, dir string) []string {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "packages", lifecyclePackage+".ipa"), []byte(lifecyclePayload), 0o600); err != nil {
 		t.Fatal(err)
@@ -145,36 +145,36 @@ func seedShares(t *testing.T, conn *sql.DB, dir string) []string {
 	}
 	ids := []string{db.NewId(), db.NewId()}
 	for i, session := range []string{"first", "second"} {
-		if _, err := conn.Exec("INSERT INTO shares(id,created_at,creator_session_id) VALUES(?,'2026-11-09',?)", ids[i], session); err != nil {
+		if _, err := conn.Exec("INSERT INTO hostings(id,created_at,creator_session_id) VALUES(?,'2026-11-09',?)", ids[i], session); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.Exec("INSERT INTO share_packages(share_id,package_id) VALUES(?,?)", ids[i], lifecyclePackage); err != nil {
+		if _, err := conn.Exec("INSERT INTO hosting_packages(hosting_id,package_id) VALUES(?,?)", ids[i], lifecyclePackage); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return ids
 }
 
-func checkStorage(t *testing.T, conn *sql.DB, dir string, shares int) {
+func checkStorage(t *testing.T, conn *sql.DB, dir string, hostings int) {
 	t.Helper()
-	for table, want := range map[string]int{"shares": shares, "share_packages": shares, "packages": 1, "accounts": 1} {
+	for table, want := range map[string]int{"hostings": hostings, "hosting_packages": hostings, "packages": 1, "accounts": 1} {
 		var got int
 		if err := conn.QueryRow("SELECT count(*) FROM " + table).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s: got %d, want %d; error=%v", table, got, want, err)
 		}
 	}
 	if body, err := os.ReadFile(filepath.Join(dir, "packages", lifecyclePackage+".ipa")); err != nil || string(body) != lifecyclePayload {
-		t.Fatalf("share cleanup damaged the IPA: %q, %v", body, err)
+		t.Fatalf("hosting cleanup damaged the IPA: %q, %v", body, err)
 	}
 }
 
-func TestCloseStopsAllShares(t *testing.T) {
+func TestCloseStopsAllHostings(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		t.Run(fmt.Sprintf("public=%t", public), func(t *testing.T) {
 			dir := dataDir(t)
 			a := newApp(t, dir, public)
 			conn := database(t, dir)
-			seedShares(t, conn, dir)
+			seedHostings(t, conn, dir)
 			if err := a.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -184,7 +184,7 @@ func TestCloseStopsAllShares(t *testing.T) {
 	}
 }
 
-func TestStartupDiscardsSharesLeftByInterruptedShutdown(t *testing.T) {
+func TestStartupDiscardsHostingsLeftByInterruptedShutdown(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		t.Run(fmt.Sprintf("public=%t", public), func(t *testing.T) {
 			dir := dataDir(t)
@@ -193,7 +193,7 @@ func TestStartupDiscardsSharesLeftByInterruptedShutdown(t *testing.T) {
 				t.Fatal(err)
 			}
 			conn := database(t, dir)
-			ids := seedShares(t, conn, dir)
+			ids := seedHostings(t, conn, dir)
 			checkStorage(t, conn, dir, 2)
 			// The state a crashed process leaves: no Close of the server.
 			if err = s.Close(); err != nil {
@@ -206,7 +206,7 @@ func TestStartupDiscardsSharesLeftByInterruptedShutdown(t *testing.T) {
 					out := httptest.NewRecorder()
 					a.Distribution().ServeHTTP(out, httptest.NewRequest("GET", "http://localhost"+path, nil))
 					if out.Code != http.StatusNotFound {
-						t.Fatalf("stale share accessible: %s returned %d", path, out.Code)
+						t.Fatalf("stale hosting accessible: %s returned %d", path, out.Code)
 					}
 				}
 			}
@@ -214,15 +214,15 @@ func TestStartupDiscardsSharesLeftByInterruptedShutdown(t *testing.T) {
 	}
 }
 
-func TestShutdownRemovesSharesCreatedByAcceptedRequest(t *testing.T) {
+func TestShutdownRemovesHostingsCreatedByAcceptedRequest(t *testing.T) {
 	dir := dataDir(t)
 	a := newApp(t, dir, false)
 	conn := database(t, dir)
-	seedShares(t, conn, dir)
+	seedHostings(t, conn, dir)
 	body := newPausedBody(`{"ids":["` + lifecyclePackage + `"]}`)
-	out, served := paused(t, a, "POST", "/api/shares", body)
-	// Let the accepted request create its share while Close waits for it.
-	if _, err := conn.Exec("DELETE FROM shares"); err != nil {
+	out, served := paused(t, a, "POST", "/api/hostings", body)
+	// Let the accepted request create its hosting while Close waits for it.
+	if _, err := conn.Exec("DELETE FROM hostings"); err != nil {
 		close(body.release)
 		<-served
 		t.Fatal(err)
@@ -236,7 +236,7 @@ func TestShutdownRemovesSharesCreatedByAcceptedRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out.Code != http.StatusCreated {
-		t.Fatalf("accepted share request failed: %d %s", out.Code, out.Body.String())
+		t.Fatalf("accepted hosting request failed: %d %s", out.Code, out.Body.String())
 	}
 	checkStorage(t, conn, dir, 0)
 }

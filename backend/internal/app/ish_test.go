@@ -19,8 +19,8 @@ import (
 
 func TestIshLocalInstallationHttpFlow(t *testing.T) {
 	const (
-		share = "00000000-0000-4000-8000-000000000001"
-		file  = "00000000-0000-4000-8000-000000000002"
+		hostingId = "00000000-0000-4000-8000-000000000001"
+		file      = "00000000-0000-4000-8000-000000000002"
 	)
 
 	for _, tc := range []struct {
@@ -53,8 +53,8 @@ func TestIshLocalInstallationHttpFlow(t *testing.T) {
 			for _, query := range []string{
 				"INSERT INTO accounts(id) VALUES('fixture')",
 				fmt.Sprintf("INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,size) VALUES('%s','fixture',1,'Synthetic app','2026-01-01','test.example.app','1',%d)", file, len(payload)),
-				fmt.Sprintf("INSERT INTO shares(id,created_at) VALUES('%s','2026-01-01')", share),
-				fmt.Sprintf("INSERT INTO share_packages(share_id,package_id) VALUES('%s','%s')", share, file),
+				fmt.Sprintf("INSERT INTO hostings(id,created_at) VALUES('%s','2026-01-01')", hostingId),
+				fmt.Sprintf("INSERT INTO hosting_packages(hosting_id,package_id) VALUES('%s','%s')", hostingId, file),
 			} {
 				if _, err := db.Exec(query); err != nil {
 					t.Fatal(err)
@@ -80,7 +80,7 @@ func TestIshLocalInstallationHttpFlow(t *testing.T) {
 			defer tlsServer.Close()
 			client := tlsServer.Client()
 			client.Transport.(*http.Transport).TLSClientConfig.ServerName = alias
-			r, _ := http.NewRequest("GET", tlsServer.URL+"/manifests/"+share+".plist", nil)
+			r, _ := http.NewRequest("GET", tlsServer.URL+"/manifests/"+hostingId+".plist", nil)
 			r.Host = net.JoinHostPort(alias, "8443")
 			response, err := client.Do(r)
 			if err != nil {
@@ -116,7 +116,7 @@ func TestIshLocalInstallationHttpFlow(t *testing.T) {
 				}
 			}
 			for _, host := range []string{alias, net.JoinHostPort(alias, httpPort), strings.ToUpper(alias) + ".", net.JoinHostPort(strings.ToUpper(alias)+".", "8443")} {
-				for _, path := range []string{"/", "/api/state", "/api/library", "/api/library/export", "/api/shares", "/packages/" + share + "/" + file + ".ipa", "/manifests/" + share + ".plist"} {
+				for _, path := range []string{"/", "/api/state", "/api/library", "/api/library/export", "/api/hostings", "/packages/" + hostingId + "/" + file + ".ipa", "/manifests/" + hostingId + ".plist"} {
 					for _, method := range []string{"GET", "HEAD", "POST"} {
 						r, _ := http.NewRequest(method, front.URL+path, strings.NewReader("{}"))
 						r.Host = host
@@ -138,7 +138,7 @@ func TestIshLocalInstallationHttpFlow(t *testing.T) {
 						}
 					}
 				}
-				for _, path := range []string{"/manifests/" + share + ".plist", "/packages/" + share + "/" + file + ".ipa", "/api/state", "/"} {
+				for _, path := range []string{"/manifests/" + hostingId + ".plist", "/packages/" + hostingId + "/" + file + ".ipa", "/api/state", "/"} {
 					for _, method := range []string{"GET", "HEAD"} {
 						r, _ := http.NewRequest(method, tlsServer.URL+path, nil)
 						r.Host = host
@@ -158,7 +158,7 @@ func TestIshLocalInstallationHttpFlow(t *testing.T) {
 				}
 			}
 			// The distribution handler must require actual TLS, not a forwarded scheme.
-			r = httptest.NewRequest("GET", "http://"+alias+"/manifests/"+share+".plist", nil)
+			r = httptest.NewRequest("GET", "http://"+alias+"/manifests/"+hostingId+".plist", nil)
 			r.Header.Set("X-Forwarded-Proto", "https")
 			w := httptest.NewRecorder()
 			s.Distribution().ServeHTTP(w, r)
@@ -166,7 +166,7 @@ func TestIshLocalInstallationHttpFlow(t *testing.T) {
 				t.Fatalf("plain HTTP distribution accepted alias: %d", w.Code)
 			}
 			for _, host := range []string{"7f000002.nip.io", "attacker." + alias, alias + ".attacker.example.test"} {
-				r, _ := http.NewRequest("GET", tlsServer.URL+"/manifests/"+share+".plist", nil)
+				r, _ := http.NewRequest("GET", tlsServer.URL+"/manifests/"+hostingId+".plist", nil)
 				r.Host = host
 				response, err := client.Do(r)
 				if err != nil {

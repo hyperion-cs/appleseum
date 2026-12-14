@@ -36,13 +36,13 @@ var dependencies = map[string][]string{
 	"debuglog":     {"fault", "wire", "paging", "rawlog", "product"},
 	"account":      {"fault", "wire", "db"},
 	"library":      {"fault", "wire", "db", "artwork"},
-	"sharing":      {"fault", "wire", "db"},
+	"hosting":      {"fault", "wire", "db"},
 	"catalog":      {"fault", "wire", "paging", "db", "account", "library"},
-	"session":      {"fault", "wire", "db", "account", "library", "catalog", "sharing", "rawlog"},
+	"session":      {"fault", "wire", "db", "account", "library", "catalog", "hosting", "rawlog"},
 	"storeadmin":   {"fault", "wire", "db", "account", "storeindex", "rawlog", "fsutil"},
 	"storeclient":  {"fault", "wire", "paging", "db", "library", "searchnorm", "storeindex", "rawlog", "fsutil"},
 	"updatecheck":  {"wire", "product"},
-	"api":          {"fault", "wire", "paging", "db", "account", "library", "sharing", "session", "debuglog", "artwork", "rawlog", "storeadmin", "storeclient", "updatecheck"},
+	"api":          {"fault", "wire", "paging", "db", "account", "library", "hosting", "session", "debuglog", "artwork", "rawlog", "storeadmin", "storeclient", "updatecheck"},
 	"app":          {"api", "session", "library", "db", "account", "debuglog", "product", "rawlog", "storeadmin", "storeclient", "updatecheck"},
 }
 

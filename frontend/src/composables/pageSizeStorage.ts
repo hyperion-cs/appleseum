@@ -23,7 +23,7 @@ export type PageSizeResource =
   | 'versions'
   | 'storeDownloadVersions'
   | 'storeDetailsVersions'
-  | 'shares'
+  | 'hosting'
   | 'drmKeys'
   | 'storeApps'
   | 'storeProducts'
@@ -43,6 +43,8 @@ export type PageSizeResource =
 // The current key first, then the names this preference had before.
 function storageKeys(resource: PageSizeResource) {
   const key = productName + '.pageSize.' + resource
+  if (resource === 'hosting')
+    return [key, productName + '.pageSize.shares', 'illbeback.pageSize.shares']
   return resource === 'versions'
     ? [key + '.v2', key, 'illbeback.pageSize.' + resource]
     : [key, 'illbeback.pageSize.' + resource]

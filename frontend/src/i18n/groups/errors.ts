@@ -63,11 +63,11 @@ export const ru = {
       'Не найден сохранённый DRM-ключ для этого аккаунта. Получите или импортируйте ключ в Настройках.',
     server_unavailable: 'Сервер останавливается или перегружен. Попробуйте чуть позже.',
     busy: 'Дождитесь завершения текущего действия.',
-    sharing_limit: 'Можно запустить не больше 8 раздач. Остановите одну из активных.',
-    sharing_duplicate: 'Раздача с таким набором файлов уже запущена.',
+    hosting_limit: 'Можно запустить не больше 8 раздач. Остановите одну из активных.',
+    hosting_duplicate: 'Раздача с таким набором файлов уже запущена.',
     delivery_verification_failed:
       'Не удалось подтвердить подлинность элемента доставки. Используйте два устройства: одно для раздачи, другое для установки.',
-    shared_files:
+    hosted_files:
       'Некоторые выбранные файлы используются в раздачах. Сначала остановите эти раздачи.',
     rate_limited: 'Слишком много попыток. Повторите немного позже.',
     version_unavailable: 'Версия недоступна',
@@ -173,11 +173,11 @@ export const en: typeof ru = {
     drm_key_missing: 'No saved DRM key found for this account. Fetch or import a key in Settings.',
     server_unavailable: 'The server is shutting down or busy. Try again shortly.',
     busy: 'Wait for the current action to finish.',
-    sharing_limit: 'You can host up to 8 sets of files. Stop an existing session first.',
-    sharing_duplicate: 'The same set of files is already being hosted.',
+    hosting_limit: 'You can host up to 8 sets of files. Stop an existing session first.',
+    hosting_duplicate: 'The same set of files is already being hosted.',
     delivery_verification_failed:
       'A delivery component could not be authenticated. Use two devices: one to host apps and another to install them.',
-    shared_files: 'Some selected files are being hosted. Stop those hosting sessions first.',
+    hosted_files: 'Some selected files are being hosted. Stop those hosting sessions first.',
     rate_limited: 'Too many attempts. Try again shortly.',
     version_unavailable: 'Version unavailable',
     versions_changed: 'The version list has changed. Load it again.',

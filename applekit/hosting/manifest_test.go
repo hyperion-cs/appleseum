@@ -12,7 +12,7 @@ import (
 
 func TestInstallationManifestAndLink(t *testing.T) {
 	items := []hosting.ManifestItem{
-		{Metadata: ipa.Metadata{Bundle: "test.example.first", Version: "17", Name: "Приложение <one> & two"}, Url: "http://[::1]:8080/a%20b.ipa?ticket=one&other=two", IconUrl: "http://[::1]:8080/packages/share/first.png"},
+		{Metadata: ipa.Metadata{Bundle: "test.example.first", Version: "17", Name: "Приложение <one> & two"}, Url: "http://[::1]:8080/a%20b.ipa?ticket=one&other=two", IconUrl: "http://[::1]:8080/packages/hosting/first.png"},
 		{Metadata: ipa.Metadata{Bundle: "test.example.second", Version: "2.3", Name: "Second"}, Url: "https://apps.example.test/second.ipa"},
 	}
 	body, err := hosting.Manifest(items)

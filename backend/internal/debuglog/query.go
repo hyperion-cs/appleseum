@@ -45,14 +45,14 @@ func NewFilter(sources []string, search string) (Filter, error) {
 	return Filter{sources: sources, search: strings.ToLower(search)}, nil
 }
 
-// from reports whether an event counts as coming from a source: share
+// from reports whether an event counts as coming from a source: hosting
 // requests are hosting activity, and sign-in events belong to the system.
 func from(event wire.DebugEvent, source string) bool {
 	switch {
 	case event.Source == source:
 		return true
 	case source == "Hosting":
-		return event.Source == "API" && (event.Target == "/api/shares" || strings.HasPrefix(event.Target, "/api/shares/"))
+		return event.Source == "API" && (event.Target == "/api/hostings" || strings.HasPrefix(event.Target, "/api/hostings/"))
 	case source == "System":
 		return event.Source == "Auth"
 	}

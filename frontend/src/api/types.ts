@@ -14,7 +14,7 @@ export type DownloadStatus = "queued" | "downloading" | "preparing" | "canceling
 export type CatalogStatus = "idle" | "loading" | "ready" | "failed"
 export type Language = "en" | "ru"
 export type Theme = "light" | "dark"
-export type Table = "catalog" | "store" | "library" | "shares"
+export type Table = "catalog" | "store" | "library" | "hosting"
 export type Direction = "asc" | "desc"
 export type AuthState = "ready" | "password" | "code"
 export type InstallationStage = "waiting" | "manifest" | "waitingIpa" | "transferring" | "interrupted" | "failed" | "complete"
@@ -91,7 +91,7 @@ export interface LibraryView {
   direction: Direction
   mine: boolean
 }
-export interface ShareView {
+export interface HostingView {
   sort: string
   direction: Direction
 }
@@ -99,7 +99,7 @@ export interface Tables {
   catalog: Saved<CatalogView>
   store: Saved<StoreView>
   library: Saved<LibraryView>
-  shares: Saved<ShareView>
+  hosting: Saved<HostingView>
 }
 export interface Preferences {
   language: Language
@@ -114,7 +114,7 @@ export interface State {
   catalog: Catalog
   storageError: string
   downloadsActive: boolean
-  shareCount: number
+  hostingCount: number
   tables: Tables
   preferences: Preferences
 }
@@ -526,7 +526,7 @@ export interface Created {
 export interface LibraryDeleteRequest {
   ids: string[]
   filter: Filter | null
-  stopShares: boolean
+  stopHostings: boolean
 }
 export interface ExportRequest {
   ids: string[]
@@ -537,7 +537,7 @@ export interface ExportRequest {
 export interface FileExport {
   url: string
 }
-export interface ShareItem {
+export interface HostingItem {
   id: string
   name: string
   icon: string
@@ -548,7 +548,7 @@ export interface ShareItem {
   minimumOs: string
   releasedAt: string
 }
-export interface Share {
+export interface Hosting {
   cursor: string
   owner: string
   targetAccount: string
@@ -559,14 +559,14 @@ export interface Share {
   url: string
   qrUrl: string
   count: number
-  items: ShareItem[]
+  items: HostingItem[]
 }
 export interface InstallationProgress {
   stage: InstallationStage
   percent: number
   skipped: number
 }
-export interface SharePreflightItem {
+export interface HostingPreflightItem {
   id: string
   name: string
   icon: string
@@ -586,12 +586,12 @@ export interface SharePreflightItem {
   profileExpired: boolean
   certExpired: boolean
 }
-export interface SharePreflight {
-  items: SharePreflightItem[]
+export interface HostingPreflight {
+  items: HostingPreflightItem[]
   keys: DrmKeySummary[]
   currentAccountUserHex: string
 }
-export interface ShareRequest {
+export interface HostingRequest {
   ids: string[]
   filter: Filter | null
   targetDsid: string
@@ -886,5 +886,5 @@ export interface StorePublishResult {
 }
 export type CatalogPage = Page<CatalogItem>
 export type LibraryPage = Page<LibraryItem>
-export type SharePage = Page<Share>
+export type HostingPage = Page<Hosting>
 export type DebugPage = Page<DebugEvent>

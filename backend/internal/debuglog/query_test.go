@@ -21,14 +21,14 @@ func TestDebugPageEventTypes(t *testing.T) {
 	events := []wire.DebugEvent{
 		{Id: 1, Source: "Apple", Target: "example.test /download"},
 		{Id: 2, Source: "API", Target: "/api/login"},
-		{Id: 3, Source: "API", Target: "/api/shares", Status: 201},
-		{Id: 4, Source: "API", Target: "/api/shares/{id}", Status: 204},
-		{Id: 5, Source: "Hosting", Target: "/manifests/{share}.plist"},
-		{Id: 6, Source: "Hosting", Target: "/packages/{share}/{file}.ipa"},
+		{Id: 3, Source: "API", Target: "/api/hostings", Status: 201},
+		{Id: 4, Source: "API", Target: "/api/hostings/{id}", Status: 204},
+		{Id: 5, Source: "Hosting", Target: "/manifests/{hosting}.plist"},
+		{Id: 6, Source: "Hosting", Target: "/packages/{hosting}/{file}.ipa"},
 		{Id: 7, Source: "System", Target: "storage", Detail: "write_failed"},
 		{Id: 8, Source: "Auth", Target: "sign_in", Detail: "legacy_error"},
-		{Id: 9, Source: "API", Target: "/api/shares-other"},
-		{Id: 10, Source: "Apple", Target: "example.test /api/shares"},
+		{Id: 9, Source: "API", Target: "/api/hostings-other"},
+		{Id: 10, Source: "Apple", Target: "example.test /api/hostings"},
 	}
 	for _, test := range []struct {
 		name    string

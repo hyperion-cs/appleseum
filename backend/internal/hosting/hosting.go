@@ -1,6 +1,6 @@
-// Package sharing decides what a share holds: it starts and stops shares and
-// lists the files an installation manifest offers.
-package sharing
+// Package hosting decides what a hosting session holds: it starts and stops
+// hosting sessions and lists the files an installation manifest offers.
+package hosting
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hyperion-cs/appleseum/applekit/hosting"
+	applehosting "github.com/hyperion-cs/appleseum/applekit/hosting"
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/db"
@@ -19,10 +19,10 @@ import (
 )
 
 const (
-	maxSharesPerOwner = 8
+	maxHostingsPerOwner = 8
 )
 
-// Owner is who a share belongs to; it outlives the browser session that started it.
+// Owner is who a hosting session belongs to; it outlives the browser session that started it.
 type Owner struct{ Id, Name string }
 
 func formatTargetAccount(label string, dsid uint64, user uint32) string {
@@ -37,29 +37,29 @@ func formatTargetAccount(label string, dsid uint64, user uint32) string {
 	return name + "; " + hexUser
 }
 
-// Start shares the selected published files under one link, synthesizing
+// Start hosts the selected published files under one link, synthesizing
 // account-bound .sinf blobs for any portable files in the selection.
-// Only one version per app may be included in a share.
-func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId string, input wire.Selection, resolveTarget func() (ipa.TargetKey, error)) (wire.Share, error) {
+// Only one version per app may be included in a hosting session.
+func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId string, input wire.Selection, resolveTarget func() (ipa.TargetKey, error)) (wire.Hosting, error) {
 	entries, err := s.SelectReadyEntries(ctx, scope, input)
 	if err != nil {
-		return wire.Share{}, err
+		return wire.Hosting{}, err
 	}
 	if len(entries) == 0 {
-		return wire.Share{}, fault.InvalidSelection
+		return wire.Hosting{}, fault.InvalidSelection
 	}
 	seenGroups := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if entry.Status == wire.Done && entry.GroupKey != "" {
 			if seenGroups[entry.GroupKey] {
-				return wire.Share{}, fault.InvalidSelection
+				return wire.Hosting{}, fault.InvalidSelection
 			}
 			seenGroups[entry.GroupKey] = true
 		}
 	}
 
 	ids := make([]string, len(entries))
-	var shareSinfs map[string]map[string][]byte
+	var hostingSinfs map[string]map[string][]byte
 	var target ipa.TargetKey
 	targetResolved := false
 	defer target.Clear()
@@ -68,20 +68,20 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 
 	for i, entry := range entries {
 		if entry.Status != wire.Done {
-			return wire.Share{}, fault.ActionUnavailable
+			return wire.Hosting{}, fault.ActionUnavailable
 		}
 		path := s.PackageFilePath(entry.Id, entry.BlobSha256)
 		if _, err := os.Stat(path); err != nil {
-			return wire.Share{}, fault.MissingPackage
+			return wire.Hosting{}, fault.MissingPackage
 		}
 		ids[i] = entry.Id
 
 		synthesized, hasManifest, synthErr := ipa.ReadAndSynthesizePortableSinfs(path, &target, &targetResolved, resolveTarget)
 		if synthErr != nil {
 			if errors.Is(synthErr, ipa.ErrInvalidPortableManifest) {
-				return wire.Share{}, fault.InvalidIpa
+				return wire.Hosting{}, fault.InvalidIpa
 			}
-			return wire.Share{}, synthErr
+			return wire.Hosting{}, synthErr
 		}
 		if !hasManifest {
 			if !boundConflict {
@@ -95,10 +95,10 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 			}
 			continue
 		}
-		if shareSinfs == nil {
-			shareSinfs = make(map[string]map[string][]byte)
+		if hostingSinfs == nil {
+			hostingSinfs = make(map[string]map[string][]byte)
 		}
-		shareSinfs[entry.Id] = synthesized
+		hostingSinfs[entry.Id] = synthesized
 	}
 
 	var targetDsid, targetAccount string
@@ -109,7 +109,7 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 		targetAccount = boundHint
 	}
 
-	share := db.NewShare{
+	h := db.NewHosting{
 		Id:            db.NewId(),
 		SessionId:     sessionId,
 		Owner:         owner.Id,
@@ -117,29 +117,29 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 		TargetDsid:    targetDsid,
 		TargetAccount: targetAccount,
 		Packages:      ids,
-		Limit:         maxSharesPerOwner,
-		Sinfs:         shareSinfs,
+		Limit:         maxHostingsPerOwner,
+		Sinfs:         hostingSinfs,
 	}
-	if err := s.CreateShare(ctx, share); err != nil {
-		return wire.Share{}, err
+	if err := s.CreateHosting(ctx, h); err != nil {
+		return wire.Hosting{}, err
 	}
-	return wire.Share{Id: share.Id, Count: len(ids), TargetAccount: targetAccount}, nil
+	return wire.Hosting{Id: h.Id, Count: len(ids), TargetAccount: targetAccount}, nil
 }
 
-// Manifest lists the share's apps with the paths of their files.
-func Manifest(ctx context.Context, s *db.Db, shareId string) ([]hosting.App, []db.HostedFile, []Package, error) {
-	files, err := s.HostedFiles(ctx, shareId)
+// ManifestApps lists the hosting session's apps with the paths of their files.
+func ManifestApps(ctx context.Context, s *db.Db, hostingId string) ([]applehosting.App, []db.HostedFile, []Package, error) {
+	files, err := s.HostedFiles(ctx, hostingId)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if len(files) == 0 {
 		return nil, nil, nil, fault.NotFound
 	}
-	apps := make([]hosting.App, len(files))
+	apps := make([]applehosting.App, len(files))
 	packages := make([]Package, len(files))
 	for i, file := range files {
 		size := file.Size
-		sinfs, err := s.SharePackageSinfs(ctx, shareId, file.Id)
+		sinfs, err := s.HostingPackageSinfs(ctx, hostingId, file.Id)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -152,24 +152,28 @@ func Manifest(ctx context.Context, s *db.Db, shareId string) ([]hosting.App, []d
 			overlay.Close()
 		}
 		packages[i] = Package{Id: file.Id, Size: size}
-		apps[i] = hosting.App{Metadata: ipa.Metadata{Bundle: file.Bundle, Version: file.Version, Name: file.Name}, Path: FilePath(shareId, file.Id)}
+		apps[i] = applehosting.App{Metadata: ipa.Metadata{Bundle: file.Bundle, Version: file.Version, Name: file.Name}, Path: FilePath(hostingId, file.Id)}
 	}
 	return apps, files, packages, nil
 }
 
-func FilePath(shareId, fileId string) string { return "/packages/" + shareId + "/" + fileId + ".ipa" }
+func FilePath(hostingId, fileId string) string {
+	return "/packages/" + hostingId + "/" + fileId + ".ipa"
+}
 
-func IconPath(shareId, fileId string) string { return "/packages/" + shareId + "/" + fileId + ".png" }
+func IconPath(hostingId, fileId string) string {
+	return "/packages/" + hostingId + "/" + fileId + ".png"
+}
 
-func ManifestPath(shareId string) string { return "/manifests/" + shareId + ".plist" }
+func ManifestPath(hostingId string) string { return "/manifests/" + hostingId + ".plist" }
 
-// File returns the path and any overlay SINF entries for a file in an active share.
-func File(ctx context.Context, s *db.Db, shareId, fileId string) (string, map[string][]byte, error) {
-	blobSha256, err := s.HostedPackageBlob(ctx, shareId, fileId)
+// File returns the path and any overlay SINF entries for a file in an active hosting session.
+func File(ctx context.Context, s *db.Db, hostingId, fileId string) (string, map[string][]byte, error) {
+	blobSha256, err := s.HostedPackageBlob(ctx, hostingId, fileId)
 	if err != nil {
 		return "", nil, err
 	}
-	sinfs, err := s.SharePackageSinfs(ctx, shareId, fileId)
+	sinfs, err := s.HostingPackageSinfs(ctx, hostingId, fileId)
 	if err != nil {
 		return "", nil, err
 	}

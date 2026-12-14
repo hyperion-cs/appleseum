@@ -119,7 +119,7 @@ func TestHandlerLogsRoutePatternAndStatusWithoutValues(t *testing.T) {
 	mux.HandleFunc("DELETE /api/drm-keys/{dsid}", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /packages/{share}/{file}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /packages/{hosting}/{file}", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
 
@@ -148,7 +148,7 @@ func TestHandlerLogsRoutePatternAndStatusWithoutValues(t *testing.T) {
 	for _, want := range []string{
 		"HTTP POST /api/library/unbind/{id} status=409",
 		"HTTP DELETE /api/drm-keys/{dsid} status=204",
-		"HTTP GET /packages/{share}/{file} status=200",
+		"HTTP GET /packages/{hosting}/{file} status=200",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %s", want, text)

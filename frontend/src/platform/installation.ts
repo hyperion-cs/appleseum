@@ -1,4 +1,4 @@
-// Trace one explicit installation without changing the reusable sharing link.
+// Trace one explicit installation without changing the reusable hosting link.
 export function installationLink(source: string, trace: string, lang?: string) {
   const link = new URL(source)
   const address = link.searchParams.get('url')

@@ -204,7 +204,7 @@ func main() {
 	for _, alias := range []struct {
 		name string
 		t    reflect.Type
-	}{{"CatalogPage", reflect.TypeFor[wire.CatalogPage]()}, {"LibraryPage", reflect.TypeFor[wire.LibraryPage]()}, {"SharePage", reflect.TypeFor[wire.SharePage]()}, {"DebugPage", reflect.TypeFor[wire.DebugPage]()}} {
+	}{{"CatalogPage", reflect.TypeFor[wire.CatalogPage]()}, {"LibraryPage", reflect.TypeFor[wire.LibraryPage]()}, {"HostingPage", reflect.TypeFor[wire.HostingPage]()}, {"DebugPage", reflect.TypeFor[wire.DebugPage]()}} {
 		fmt.Fprintf(out, "export type %s = %s\n", alias.name, g.ts(alias.t))
 	}
 	if *check {

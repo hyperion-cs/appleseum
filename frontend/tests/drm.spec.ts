@@ -218,12 +218,12 @@ test('package details dialog displays live DRM verification result on priv box',
 })
 
 for (const width of [390, 1_280]) {
-  test(`share prepare shows current keyless account for matching bound app at ${width}px`, async ({
+  test(`hosting prepare shows current keyless account for matching bound app at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 })
     await fakeApi(page)
-    await page.route('**/api/shares/preflight', (route) =>
+    await page.route('**/api/hostings/preflight', (route) =>
       route.fulfill({
         json: {
           items: [
@@ -252,7 +252,7 @@ for (const width of [390, 1_280]) {
       }),
     )
     let sentTargetDsid: string | undefined
-    await page.route('**/api/shares', async (route) => {
+    await page.route('**/api/hostings', async (route) => {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataJSON() as { targetDsid?: string }
         sentTargetDsid = body.targetDsid
@@ -296,12 +296,12 @@ for (const width of [390, 1_280]) {
     ).toBeVisible()
   })
 
-  test(`share prepare proposes sinf accounts and switches between two bound apps at ${width}px`, async ({
+  test(`hosting prepare proposes sinf accounts and switches between two bound apps at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 })
     await fakeApi(page)
-    await page.route('**/api/shares/preflight', (route) =>
+    await page.route('**/api/hostings/preflight', (route) =>
       route.fulfill({
         json: {
           items: [
@@ -382,13 +382,13 @@ for (const width of [390, 1_280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 
-  test(`share prepare shows target selector and blocks portable share without matching DRM key at ${width}px`, async ({
+  test(`hosting prepare shows target selector and blocks portable hosting without matching DRM key at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 })
     await fakeApi(page)
     let currentAccountUserHex = ''
-    await page.route('**/api/shares/preflight', (route) =>
+    await page.route('**/api/hostings/preflight', (route) =>
       route.fulfill({
         json: {
           items: [
@@ -468,7 +468,7 @@ for (const width of [375, 1_280]) {
   }) => {
     await page.setViewportSize({ width, height: 844 })
     await fakeApi(page)
-    await page.route('**/api/shares/preflight', (route) =>
+    await page.route('**/api/hostings/preflight', (route) =>
       route.fulfill({
         json: {
           items: [
@@ -551,7 +551,7 @@ for (const width of [375, 1_280]) {
   }) => {
     await page.setViewportSize({ width, height: 844 })
     await fakeApi(page)
-    await page.route('**/api/shares/preflight', (route) =>
+    await page.route('**/api/hostings/preflight', (route) =>
       route.fulfill({
         json: {
           items: [

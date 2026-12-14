@@ -42,7 +42,7 @@ for (const key of [
   "--selected",
   "--danger",
   "--danger-bg",
-  "--sharing",
+  "--hosting",
   "--warning",
   "--warning-bg",
   "--success",
@@ -72,7 +72,7 @@ for (const [i, theme] of blocks.entries()) {
     "--muted",
     "--accent",
     "--danger",
-    "--sharing",
+    "--hosting",
   ])
     for (const bg of ["--bg", "--surface", "--soft", "--selected"])
       assert(

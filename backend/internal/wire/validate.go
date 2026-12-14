@@ -165,7 +165,7 @@ func validStoreFilter(f *Filter) bool {
 }
 
 // For checks a selection of a table's rows: catalog apps by App Store id,
-// store items by product:<uuid> or bundle id, library files and shares by UUID, each list with only its own filter.
+// store items by product:<uuid> or bundle id, library files and hostings by UUID, each list with only its own filter.
 func (s Selection) For(table Table) error {
 	if err := s.Validate(); err != nil {
 		return err
@@ -232,7 +232,7 @@ func (v StoreView) Validate() error { return order(v.Sort, v.Direction) }
 
 func (v LibraryView) Validate() error { return order(v.Sort, v.Direction) }
 
-func (v ShareView) Validate() error { return order(v.Sort, v.Direction) }
+func (v HostingView) Validate() error { return order(v.Sort, v.Direction) }
 
 func (d DeviceSettings) Validate() error {
 	ok := Text(d.Model, maxNameLength) && Text(d.OsVersion, maxNameLength) &&
@@ -273,7 +273,7 @@ func (r OneTimeDrmLoginRequest) Validate() error {
 	return validateCredentials(r.Email, r.Password, r.Code)
 }
 
-func (r ShareRequest) Validate() error {
+func (r HostingRequest) Validate() error {
 	if err := r.Selection().For(LibraryTable); err != nil {
 		return err
 	}

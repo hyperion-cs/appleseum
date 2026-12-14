@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CodeSignDetails, SharePreflightItem } from '../src/api/types.ts'
+import type { CodeSignDetails, HostingPreflightItem } from '../src/api/types.ts'
 import {
   codeSignDetailsBadge,
   codeSignDetailsMetaParts,
   codeSignDetailsText,
-  shareSignatureReason,
-  shareSignatureTone,
+  hostingSignatureReason,
+  hostingSignatureTone,
 } from '../src/composables/useCodeSignFormat.ts'
 import { en, ru } from '../src/i18n/strings.ts'
 
@@ -32,7 +32,7 @@ function makeDetails(overrides: Partial<CodeSignDetails> = {}): CodeSignDetails 
   }
 }
 
-function makePreflightItem(overrides: Partial<SharePreflightItem> = {}): SharePreflightItem {
+function makePreflightItem(overrides: Partial<HostingPreflightItem> = {}): HostingPreflightItem {
   return {
     id: '01900000-0000-7000-8000-000000000001',
     name: 'Example App',
@@ -237,25 +237,25 @@ test('codeSignDetailsMetaParts includes expiry metadata for developer builds', (
   ])
 })
 
-test('shareSignatureReason prioritizes broken integrity and formats developer warnings', () => {
+test('hostingSignatureReason prioritizes broken integrity and formats developer warnings', () => {
   const brokenDev = makePreflightItem({
     signature: 'invalid',
     codeSignStatus: 'apple_developer',
     codeSignIntegrity: 'executable_mismatch',
     profileType: 'enterprise',
   })
-  assert.equal(shareSignatureReason(brokenDev, ru), 'Нарушена целостность кода')
-  assert.equal(shareSignatureTone(brokenDev), 'danger')
+  assert.equal(hostingSignatureReason(brokenDev, ru), 'Нарушена целостность кода')
+  assert.equal(hostingSignatureTone(brokenDev), 'danger')
 
   const upload = makePreflightItem({
     signature: 'invalid',
     profileType: 'app_store_upload',
   })
   assert.equal(
-    shareSignatureReason(upload, ru),
+    hostingSignatureReason(upload, ru),
     'Сборка для App Store Connect — напрямую не установится',
   )
-  assert.equal(shareSignatureTone(upload), 'danger')
+  assert.equal(hostingSignatureTone(upload), 'danger')
 
   const expiredAdHoc = makePreflightItem({
     signature: 'invalid',
@@ -265,18 +265,18 @@ test('shareSignatureReason prioritizes broken integrity and formats developer wa
     certExpired: true,
   })
   assert.equal(
-    shareSignatureReason(expiredAdHoc, ru),
+    hostingSignatureReason(expiredAdHoc, ru),
     'Сборка Ad Hoc (только для 5 устройств из профиля); профиль и сертификат истекли',
   )
-  assert.equal(shareSignatureTone(expiredAdHoc), 'danger')
+  assert.equal(hostingSignatureTone(expiredAdHoc), 'danger')
 
   const enterprise = makePreflightItem({
     signature: 'warning',
     profileType: 'enterprise',
   })
   assert.equal(
-    shareSignatureReason(enterprise, en),
+    hostingSignatureReason(enterprise, en),
     'Enterprise certificate (requires trusting profile)',
   )
-  assert.equal(shareSignatureTone(enterprise), 'warning')
+  assert.equal(hostingSignatureTone(enterprise), 'warning')
 })

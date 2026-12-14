@@ -40,7 +40,7 @@ func (v *verification) setLookup(look func(context.Context, string) ([]net.IPAdd
 	v.mu.Unlock()
 }
 
-// verificationServer runs in iSH, where a share created on the installing
+// verificationServer runs in iSH, where a hosting session created on the installing
 // device needs its manifest host to resolve to the device itself.
 func verificationServer(t *testing.T, debug bool) *verification {
 	t.Helper()
@@ -57,8 +57,8 @@ func verificationServer(t *testing.T, debug bool) *verification {
 	})
 	v.app = a
 	db := database(t, v.dir)
-	seedShares(t, db, v.dir)
-	if _, err = db.Exec("DELETE FROM shares"); err != nil {
+	seedHostings(t, db, v.dir)
+	if _, err = db.Exec("DELETE FROM hostings"); err != nil {
 		t.Fatal(err)
 	}
 	v.token = csrf(t, a)
@@ -76,7 +76,7 @@ func (v *verification) request(method, path, peer string) *httptest.ResponseReco
 	return out
 }
 
-func TestShareDnsFailureBlocksCreationAndReportsDiagnostics(t *testing.T) {
+func TestHostingDnsFailureBlocksCreationAndReportsDiagnostics(t *testing.T) {
 	for _, mode := range []string{"web", "raw"} {
 		t.Run(mode, func(t *testing.T) {
 			var path string
@@ -106,7 +106,7 @@ func TestShareDnsFailureBlocksCreationAndReportsDiagnostics(t *testing.T) {
 					}
 					return test.ips, test.err
 				})
-				out := v.request("POST", "/api/shares", "127.0.0.1")
+				out := v.request("POST", "/api/hostings", "127.0.0.1")
 				if out.Code != 502 || !strings.Contains(out.Body.String(), `"code":"delivery_verification_failed"`) || strings.Contains(out.Body.String(), "nip.io") {
 					t.Fatalf("wrong user error: %d %s", out.Code, out.Body.String())
 				}
@@ -139,46 +139,46 @@ func TestShareDnsFailureBlocksCreationAndReportsDiagnostics(t *testing.T) {
 	}
 }
 
-func TestShareDnsCheckRunsOnlyOnSameDeviceCreation(t *testing.T) {
+func TestHostingDnsCheckRunsOnlyOnSameDeviceCreation(t *testing.T) {
 	v := verificationServer(t, true)
 	calls := 0
 	v.setLookup(func(context.Context, string) ([]net.IPAddr, error) {
 		calls++
 		return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
 	})
-	out := v.request("POST", "/api/shares", "127.0.0.1")
-	var share wire.Share
-	if err := json.Unmarshal(out.Body.Bytes(), &share); err != nil || out.Code != 201 || !strings.Contains(share.Url, "7f000001.nip.io") || calls != 1 {
-		t.Fatalf("share was not verified: status=%d calls=%d share=%+v err=%v", out.Code, calls, share, err)
+	out := v.request("POST", "/api/hostings", "127.0.0.1")
+	var item wire.Hosting
+	if err := json.Unmarshal(out.Body.Bytes(), &item); err != nil || out.Code != 201 || !strings.Contains(item.Url, "7f000001.nip.io") || calls != 1 {
+		t.Fatalf("hosting was not verified: status=%d calls=%d hosting=%+v err=%v", out.Code, calls, item, err)
 	}
 	for range 3 {
 		out = v.request("GET", "/api/state", "127.0.0.1")
 		var state wire.State
-		if err := json.Unmarshal(out.Body.Bytes(), &state); err != nil || state.ShareCount != 1 {
-			t.Fatal("polling lost the share link", err, out.Body.String())
+		if err := json.Unmarshal(out.Body.Bytes(), &state); err != nil || state.HostingCount != 1 {
+			t.Fatal("polling lost the hosting link", err, out.Body.String())
 		}
 	}
-	out = v.request("GET", "/api/shares/"+share.Id, "127.0.0.1")
-	var current wire.Share
-	if err := json.Unmarshal(out.Body.Bytes(), &current); err != nil || current.Url != share.Url {
-		t.Fatal("share detail lost link")
+	out = v.request("GET", "/api/hostings/"+item.Id, "127.0.0.1")
+	var current wire.Hosting
+	if err := json.Unmarshal(out.Body.Bytes(), &current); err != nil || current.Url != item.Url {
+		t.Fatal("hosting detail lost link")
 	}
 	if calls != 1 {
 		t.Fatal("background polling repeated the DNS check", calls)
 	}
-	if _, err := database(t, v.dir).Exec("DELETE FROM shares"); err != nil {
+	if _, err := database(t, v.dir).Exec("DELETE FROM hostings"); err != nil {
 		t.Fatal(err)
 	}
 	v.setLookup(func(context.Context, string) ([]net.IPAddr, error) {
-		t.Error("two-device sharing must not depend on alias DNS")
+		t.Error("two-device hosting must not depend on alias DNS")
 		return nil, nil
 	})
-	if out = v.request("POST", "/api/shares", "192.168.50.11"); out.Code != 201 || strings.Contains(out.Body.String(), "nip.io") {
-		t.Fatal("two-device sharing failed", out.Code, out.Body.String())
+	if out = v.request("POST", "/api/hostings", "192.168.50.11"); out.Code != 201 || strings.Contains(out.Body.String(), "nip.io") {
+		t.Fatal("two-device hosting failed", out.Code, out.Body.String())
 	}
 }
 
-func TestShareDnsLookupDoesNotBlockState(t *testing.T) {
+func TestHostingDnsLookupDoesNotBlockState(t *testing.T) {
 	v := verificationServer(t, false)
 	entered, release := make(chan struct{}), make(chan struct{})
 	v.setLookup(func(ctx context.Context, _ string) ([]net.IPAddr, error) {
@@ -191,7 +191,7 @@ func TestShareDnsLookupDoesNotBlockState(t *testing.T) {
 		}
 	})
 	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- v.request("POST", "/api/shares", "127.0.0.1") }()
+	go func() { done <- v.request("POST", "/api/hostings", "127.0.0.1") }()
 	<-entered
 	state := make(chan *httptest.ResponseRecorder, 1)
 	go func() { state <- v.request("GET", "/api/state", "127.0.0.1") }()
@@ -205,6 +205,6 @@ func TestShareDnsLookupDoesNotBlockState(t *testing.T) {
 	}
 	close(release)
 	if out := <-done; out.Code != 201 {
-		t.Fatal("share failed after DNS check", out.Code, out.Body.String())
+		t.Fatal("hosting failed after DNS check", out.Code, out.Body.String())
 	}
 }

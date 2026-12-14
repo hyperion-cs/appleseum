@@ -69,15 +69,15 @@ test('selection actions stay gray and disabled until apps are selected', async (
   await expect(download).toBeEnabled()
   await page.getByRole('link', { name: 'Загрузки', exact: true }).click()
   const remove = page.getByRole('button', { name: 'Удалить', exact: true }),
-    share = page.getByRole('button', { name: /^Раздать/ })
+    host = page.getByRole('button', { name: /^Раздать/ })
   await expect(remove).toBeDisabled()
-  await expect(share).toBeDisabled()
+  await expect(host).toBeDisabled()
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
   await expect(remove).toBeEnabled()
-  await expect(share).toBeEnabled()
+  await expect(host).toBeEnabled()
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
   await expect(remove).toBeDisabled()
-  await expect(share).toBeDisabled()
+  await expect(host).toBeDisabled()
 })
 
 test.describe('touch selection', () => {
@@ -112,7 +112,7 @@ test.describe('touch selection', () => {
   })
 })
 
-test('sharing waits for selected unfinished apps, including other pages', async ({ page }) => {
+test('hosting waits for selected unfinished apps, including other pages', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 })
   const control = await fakeApi(page)
   control.setState({ downloadsActive: true })
@@ -136,21 +136,21 @@ test('sharing waits for selected unfinished apps, including other pages', async 
   })
   await page.goto('/')
   await page.getByRole('link', { name: 'Загрузки', exact: true }).click()
-  const share = page.getByRole('button', { name: /^Раздать/ })
+  const host = page.getByRole('button', { name: /^Раздать/ })
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
-  await expect(share).toBeEnabled()
+  await expect(host).toBeEnabled()
   await page.getByRole('button', { name: 'Ещё', exact: true }).click()
   await page.getByRole('button', { name: 'Отметить все', exact: true }).click()
-  await expect(share).toContainText('(1 шт.)')
-  await expect(share).toBeEnabled()
+  await expect(host).toContainText('(1 шт.)')
+  await expect(host).toBeEnabled()
   await expect(page.getByRole('table').locator('tbody').getByRole('checkbox')).toHaveCount(1)
   finished = true
-  await expect(share).toContainText('(2 шт.)')
-  await expect(share).toBeEnabled()
+  await expect(host).toContainText('(2 шт.)')
+  await expect(host).toBeEnabled()
   expect(selectionChecks).toContainEqual([queuedId])
 })
 
-test('share becomes available when the selected transfer finishes', async ({ page }) => {
+test('hosting becomes available when the selected transfer finishes', async ({ page }) => {
   await fakeApi(page)
   let ready = false
   await page.route('**/api/library?**', (route) =>
@@ -185,10 +185,10 @@ test('share becomes available when the selected transfer finishes', async ({ pag
   await page.goto('/')
   await page.getByRole('link', { name: 'Загрузки', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
-  const share = page.getByRole('button', { name: /^Раздать/ })
-  await expect(share).toBeDisabled()
+  const host = page.getByRole('button', { name: /^Раздать/ })
+  await expect(host).toBeDisabled()
   ready = true
-  await expect(share).toBeEnabled()
+  await expect(host).toBeEnabled()
 })
 
 test('download starts empty before the total size is known', async ({ page }) => {
@@ -699,18 +699,18 @@ for (const state of [
 }
 
 for (const width of [375, 1_280]) {
-  for (const resource of ['catalog', 'library', 'shares', 'debug'] as const) {
+  for (const resource of ['catalog', 'library', 'hosting', 'debug'] as const) {
     test(`${resource} selects all filtered IDs across pages without fetching rows at ${width}px`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.clock.install()
       await page.addInitScript(() => {
-        for (const resource of ['catalog', 'library', 'shares', 'debug'])
+        for (const resource of ['catalog', 'library', 'hosting', 'debug'])
           localStorage.setItem('appleseum.pageSize.' + resource, '2')
       })
       const control = await fakeApi(page, true, resource === 'debug')
-      if (resource === 'shares') control.setState({ shareCount: 27, mode: { service: true } })
+      if (resource === 'hosting') control.setState({ hostingCount: 27, mode: { service: true } })
       const items = Array.from({ length: 27 }, (_, i) => ({
         id:
           resource === 'debug'
@@ -817,7 +817,7 @@ for (const width of [375, 1_280]) {
       await page.goto(
         resource === 'catalog' ? '/available' : resource === 'debug' ? '/debug' : '/downloads',
       )
-      if (resource === 'shares') await page.getByRole('button', { name: /^Раздачи/ }).click()
+      if (resource === 'hosting') await page.getByRole('button', { name: /^Раздачи/ }).click()
       const table =
         resource === 'catalog'
           ? page.locator('.data-table').first()
@@ -827,14 +827,14 @@ for (const width of [375, 1_280]) {
                 has: page.locator(
                   resource === 'library'
                     ? '.downloads-table'
-                    : resource === 'shares'
-                      ? '.shares-table'
+                    : resource === 'hosting'
+                      ? '.hostings-table'
                       : '.debug-table',
                 ),
               })
               .first()
       const searchLabel =
-        resource === 'shares'
+        resource === 'hosting'
           ? 'Поиск раздач'
           : resource === 'debug'
             ? 'Поиск событий'
@@ -870,7 +870,7 @@ for (const width of [375, 1_280]) {
         expect(selections[0]).toMatchObject({
           filter: {
             query: 'App',
-            ...(resource === 'shares'
+            ...(resource === 'hosting'
               ? {}
               : { delisted: resource === 'catalog', mine: resource === 'library' }),
           },
@@ -878,11 +878,11 @@ for (const width of [375, 1_280]) {
       const action =
         resource === 'debug'
           ? table.getByRole('button', { name: /^Скачать HAR/ })
-          : resource === 'shares'
+          : resource === 'hosting'
             ? table.getByRole('button', { name: 'Остановить', exact: true })
             : table.getByRole('button', { name: resource === 'catalog' ? /^Скачать/ : /^Раздать/ })
       await expect(action).toBeEnabled()
-      if (resource !== 'shares') await expect(action).toContainText(`(${eligible.length} шт.)`)
+      if (resource !== 'hosting') await expect(action).toContainText(`(${eligible.length} шт.)`)
       // All records fit many pages, but selection reads only IDs and no distant page.
       expect(reads.every((cursor) => cursor === '' || cursor === '2')).toBe(true)
       await table.locator('tbody [role=checkbox]').first().click()
@@ -1080,7 +1080,7 @@ test('grouped library rows show count and release date, details switches version
     },
   ]
   const detailsRequested: string[] = []
-  let sharedBody: { ids: string[] } | null = null
+  let hostedBody: { ids: string[] } | null = null
   let exportedBody: { ids: string[] } | null = null
   let deletedBody: { ids: string[] } | null = null
 
@@ -1177,7 +1177,7 @@ test('grouped library rows show count and release date, details switches version
       },
     }),
   )
-  await page.route('**/api/shares/preflight', (route) =>
+  await page.route('**/api/hostings/preflight', (route) =>
     route.fulfill({
       json: {
         items: (route.request().postDataJSON().ids as string[]).map((id) => ({
@@ -1203,13 +1203,13 @@ test('grouped library rows show count and release date, details switches version
       },
     }),
   )
-  await page.route('**/api/shares', (route) => {
+  await page.route('**/api/hostings', (route) => {
     if (route.request().method() !== 'POST') return route.fallback()
-    sharedBody = route.request().postDataJSON()
+    hostedBody = route.request().postDataJSON()
     return route.fulfill({
       status: 201,
       json: {
-        id: 'share-1',
+        id: 'hosting-1',
         url: 'itms-services://localhost/?action=download-manifest&url=test',
         count: 1,
         icon: '',
@@ -1274,19 +1274,19 @@ test('grouped library rows show count and release date, details switches version
   await expect(deletePicker).toHaveCount(0)
   await expect.poll(() => deletedBody?.ids).toEqual([v1Id])
 
-  // Share: choose 1.0 in single-version share picker -> shares only v1Id.
+  // Host: choose 1.0 in single-version hosting picker -> hosts only v1Id.
   await expect(row).toBeVisible()
   await row.getByRole('checkbox', { name: 'Multi App', exact: true }).click()
   await page
     .locator('.toolbar .actions')
     .getByRole('button', { name: /^Раздать/ })
     .click()
-  const sharePicker = page.getByRole('dialog', { name: 'Выбор версии', exact: true })
-  await expect(sharePicker).toContainText('Новейшая из скачанных')
-  await expect(sharePicker).not.toContainText('Последняя доступная')
-  await expect(sharePicker).toContainText('Всего: 2 шт.')
-  await sharePicker.getByRole('radio', { name: /1\.0 \(14\.0\+\)/ }).click()
-  await sharePicker.getByRole('button', { name: 'Далее (1 шт.)', exact: true }).click()
-  await expect(sharePicker).toHaveCount(0)
-  await expect.poll(() => sharedBody?.ids).toEqual([v1Id])
+  const hostingPicker = page.getByRole('dialog', { name: 'Выбор версии', exact: true })
+  await expect(hostingPicker).toContainText('Новейшая из скачанных')
+  await expect(hostingPicker).not.toContainText('Последняя доступная')
+  await expect(hostingPicker).toContainText('Всего: 2 шт.')
+  await hostingPicker.getByRole('radio', { name: /1\.0 \(14\.0\+\)/ }).click()
+  await hostingPicker.getByRole('button', { name: 'Далее (1 шт.)', exact: true }).click()
+  await expect(hostingPicker).toHaveCount(0)
+  await expect.poll(() => hostedBody?.ids).toEqual([v1Id])
 })

@@ -3,18 +3,18 @@ import { test } from 'node:test'
 import type {
   Account,
   DrmKeySummary,
-  SharePreflight,
-  SharePreflightItem,
+  HostingPreflight,
+  HostingPreflightItem,
 } from '../src/api/types.ts'
 import {
-  buildShareTargets,
-  defaultShareTargetValue,
+  buildHostingTargets,
+  defaultHostingTargetValue,
   formatSinfTargetLabel,
   otherAccountOption,
-  shareTargetSelectOptions,
+  hostingTargetSelectOptions,
 } from '../src/composables/useDrmTargets.ts'
 
-function makeItem(overrides: Partial<SharePreflightItem> = {}): SharePreflightItem {
+function makeItem(overrides: Partial<HostingPreflightItem> = {}): HostingPreflightItem {
   return {
     id: '01900000-0000-7000-8000-000000000001',
     name: 'Example App',
@@ -71,8 +71,8 @@ test('formatSinfTargetLabel extracts concise name without duplicating userHex', 
   assert.equal(formatSinfTargetLabel('', 'AABBCCDD'), '0xaabbccdd')
 })
 
-test('buildShareTargets includes current keyless account without duplicating matching sinf', () => {
-  const preflight: SharePreflight = {
+test('buildHostingTargets includes current keyless account without duplicating matching sinf', () => {
+  const preflight: HostingPreflight = {
     items: [
       makeItem({
         fairPlay: 'bound',
@@ -84,7 +84,7 @@ test('buildShareTargets includes current keyless account without duplicating mat
     currentAccountUserHex: '12345678',
   }
 
-  const candidates = buildShareTargets(preflight, sampleAccount)
+  const candidates = buildHostingTargets(preflight, sampleAccount)
   assert.equal(candidates.length, 1)
   assert.deepEqual(candidates[0], {
     value: 'current:12345678',
@@ -94,11 +94,11 @@ test('buildShareTargets includes current keyless account without duplicating mat
     dsid: '',
     hint: 'signedin@example.test; 0x12345678',
   })
-  assert.equal(defaultShareTargetValue(candidates, preflight.keys), 'current:12345678')
+  assert.equal(defaultHostingTargetValue(candidates, preflight.keys), 'current:12345678')
 })
 
-test('buildShareTargets proposes unique sinf accounts when signed out with no keys', () => {
-  const preflight: SharePreflight = {
+test('buildHostingTargets proposes unique sinf accounts when signed out with no keys', () => {
+  const preflight: HostingPreflight = {
     items: [
       makeItem({
         id: 'app-1',
@@ -123,7 +123,7 @@ test('buildShareTargets proposes unique sinf accounts when signed out with no ke
     currentAccountUserHex: '',
   }
 
-  const candidates = buildShareTargets(preflight, null)
+  const candidates = buildHostingTargets(preflight, null)
   assert.equal(candidates.length, 2)
   assert.equal(candidates[0]?.value, 'sinf:aaaaaaaa')
   assert.equal(candidates[0]?.label, 'alpha@example.test (0xaaaaaaaa)')
@@ -131,27 +131,27 @@ test('buildShareTargets proposes unique sinf accounts when signed out with no ke
   assert.equal(candidates[0]?.dsid, '')
   assert.equal(candidates[1]?.value, 'sinf:bbbbbbbb')
   assert.equal(candidates[1]?.label, 'beta@example.test (0xbbbbbbbb)')
-  assert.equal(defaultShareTargetValue(candidates, preflight.keys), 'sinf:aaaaaaaa')
+  assert.equal(defaultHostingTargetValue(candidates, preflight.keys), 'sinf:aaaaaaaa')
 })
 
-test('buildShareTargets returns empty candidates and other-account option for keyless portable only', () => {
-  const preflight: SharePreflight = {
+test('buildHostingTargets returns empty candidates and other-account option for keyless portable only', () => {
+  const preflight: HostingPreflight = {
     items: [makeItem({ fairPlay: 'portable' })],
     keys: [],
     currentAccountUserHex: '',
   }
 
-  const candidates = buildShareTargets(preflight, null)
+  const candidates = buildHostingTargets(preflight, null)
   assert.equal(candidates.length, 0)
-  assert.equal(defaultShareTargetValue(candidates, preflight.keys), '')
-  assert.deepEqual(shareTargetSelectOptions(candidates), [
+  assert.equal(defaultHostingTargetValue(candidates, preflight.keys), '')
+  assert.deepEqual(hostingTargetSelectOptions(candidates), [
     { value: otherAccountOption, label: 'Another account' },
   ])
 })
 
-test('buildShareTargets prefers keyring entry and appends foreign sinf without duplicates', () => {
+test('buildHostingTargets prefers keyring entry and appends foreign sinf without duplicates', () => {
   const keys = [makeKey({ dsid: '12345', userHex: '12345678', current: true })]
-  const preflight: SharePreflight = {
+  const preflight: HostingPreflight = {
     items: [
       makeItem({
         id: 'app-1',
@@ -170,11 +170,11 @@ test('buildShareTargets prefers keyring entry and appends foreign sinf without d
     currentAccountUserHex: '12345678',
   }
 
-  const candidates = buildShareTargets(preflight, sampleAccount)
+  const candidates = buildHostingTargets(preflight, sampleAccount)
   assert.equal(candidates.length, 2)
   assert.equal(candidates[0]?.value, 'key:12345')
   assert.equal(candidates[0]?.dsid, '12345')
   assert.equal(candidates[1]?.value, 'sinf:deadbeef')
   assert.equal(candidates[1]?.detail, 'From file; no DRM key')
-  assert.equal(defaultShareTargetValue(candidates, keys), 'key:12345')
+  assert.equal(defaultHostingTargetValue(candidates, keys), 'key:12345')
 })

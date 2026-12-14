@@ -11,7 +11,7 @@ import (
 	"appleseum/backend/internal/wire"
 )
 
-func TestBundleMetaRenameSearchSharesAndExportRecords(t *testing.T) {
+func TestBundleMetaRenameSearchHostingsAndExportRecords(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('local')"); err != nil {
@@ -93,16 +93,16 @@ func TestBundleMetaRenameSearchSharesAndExportRecords(t *testing.T) {
 		}
 	}
 
-	// Share creation, search, SharePackages, and HostedFiles use the custom name.
-	shareId := NewId()
-	if err := s.CreateShare(ctx, NewShare{Id: shareId, SessionId: "s1", Owner: "local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
+	// Hosting creation, search, HostingPackages, and HostedFiles use the custom name.
+	hostingId := NewId()
+	if err := s.CreateHosting(ctx, NewHosting{Id: hostingId, SessionId: "s1", Owner: "local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
-	shares, err := s.Shares(ctx, localScope, Query{Sort: "name", Search: "админ", Page: paging.Page{Limit: 10}})
-	if err != nil || len(shares.Items) != 1 || shares.Items[0].Name != "VK Админ" {
-		t.Fatalf("unexpected share search result: %+v err=%v", shares.Items, err)
+	hostings, err := s.Hostings(ctx, localScope, Query{Sort: "name", Search: "админ", Page: paging.Page{Limit: 10}})
+	if err != nil || len(hostings.Items) != 1 || hostings.Items[0].Name != "VK Админ" {
+		t.Fatalf("unexpected hosting search result: %+v err=%v", hostings.Items, err)
 	}
-	hosted, err := s.HostedFiles(ctx, shareId)
+	hosted, err := s.HostedFiles(ctx, hostingId)
 	if err != nil || len(hosted) != 1 || hosted[0].DisplayName != "VK Админ" {
 		t.Fatalf("unexpected hosted file display name: %+v err=%v", hosted, err)
 	}

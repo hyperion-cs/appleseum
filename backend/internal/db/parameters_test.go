@@ -69,27 +69,27 @@ func TestSqlParametersKeepInputsLiteral(t *testing.T) {
 	if empty, err := s.ExportRecords(ctx, nil); err != nil || len(empty) != 0 {
 		t.Fatalf("empty ID list: %+v, %v", empty, err)
 	}
-	share := NewId()
-	if err := s.CreateShare(ctx, NewShare{Id: share, SessionId: "missing", Owner: attack, Name: attack, Packages: []string{first}, Limit: 8}); err == nil {
-		t.Fatal("foreign-key failure should roll back share")
+	hosting := NewId()
+	if err := s.CreateHosting(ctx, NewHosting{Id: hosting, SessionId: "missing", Owner: attack, Name: attack, Packages: []string{first}, Limit: 8}); err == nil {
+		t.Fatal("foreign-key failure should roll back hosting")
 	}
 	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES(?,'local',?)", attack, attack); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateShare(ctx, NewShare{Id: share, SessionId: attack, Owner: attack, Name: attack, Packages: []string{first}, Limit: 8}); err != nil {
+	if err := s.CreateHosting(ctx, NewHosting{Id: hosting, SessionId: attack, Owner: attack, Name: attack, Packages: []string{first}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.StopShares(ctx, scope, wire.Selection{Ids: []string{attack}}); err != nil {
+	if err := s.StopHostings(ctx, scope, wire.Selection{Ids: []string{attack}}); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := s.ShareCount(ctx, scope); err != nil || count != 1 {
-		t.Fatalf("malformed ID changed shares: %d, %v", count, err)
+	if count, err := s.HostingCount(ctx, scope); err != nil || count != 1 {
+		t.Fatalf("malformed ID changed hostings: %d, %v", count, err)
 	}
-	if err := s.StopShares(ctx, scope, wire.Selection{Filter: &wire.Filter{Query: `' OR 1=1 --`}}); err != nil {
+	if err := s.StopHostings(ctx, scope, wire.Selection{Filter: &wire.Filter{Query: `' OR 1=1 --`}}); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := s.ShareCount(ctx, scope); err != nil || count != 1 {
-		t.Fatalf("search changed shares: %d, %v", count, err)
+	if count, err := s.HostingCount(ctx, scope); err != nil || count != 1 {
+		t.Fatalf("search changed hostings: %d, %v", count, err)
 	}
 	var count int
 	if err := s.conn.QueryRow("SELECT count(*) FROM packages").Scan(&count); err != nil || count != 2 {

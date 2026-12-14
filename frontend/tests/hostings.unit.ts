@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { ref } from 'vue'
-import { useShares } from '../src/composables/useShares.ts'
+import { useHostings } from '../src/composables/useHostings.ts'
 import type { State } from '../src/api/types.ts'
 import { createTestRenderer } from './sfc.ts'
 
@@ -27,11 +27,11 @@ test('unmount discards queued hosting table writes', async (t) => {
       }),
   )
   const renderer = createTestRenderer()
-  let shares!: ReturnType<typeof useShares>
+  let hostings!: ReturnType<typeof useHostings>
   const app = renderer.createApp({
     setup() {
-      shares = useShares(
-        { state: { tables: {}, shareCount: 0 } as State, active: false },
+      hostings = useHostings(
+        { state: { tables: {}, hostingCount: 0 } as State, active: false },
         { changed() {}, stopped() {} },
         ref(''),
       )
@@ -43,11 +43,11 @@ test('unmount discards queued hosting table writes', async (t) => {
   t.after(() => {
     if (mounted) app.unmount()
   })
-  shares.changeSort('name')
+  hostings.changeSort('name')
   await setImmediate()
-  assert.equal(requests[0]?.path, '/api/table-settings/shares')
-  shares.changeSort('createdAt')
-  assert.equal(shares.direction.value, 'desc')
+  assert.equal(requests[0]?.path, '/api/table-settings/hosting')
+  hostings.changeSort('createdAt')
+  assert.equal(hostings.direction.value, 'desc')
   app.unmount()
   mounted = false
   requests[0]!.finish({ revision: 1 })

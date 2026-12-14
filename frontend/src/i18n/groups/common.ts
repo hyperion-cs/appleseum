@@ -1,10 +1,10 @@
 // Shared by the shell, tables, dialogs and several screens.
 export const ru = {
   searchPlaceholder: 'Поиск',
-  activeShares: 'Раздачи',
+  activeHostings: 'Раздачи',
   gotIt: 'Понятно',
   actionFailed: 'Действие не выполнено',
-  shareAlreadyStarted: 'Раздача уже запущена',
+  hostingAlreadyStarted: 'Раздача уже запущена',
   choiceSearch: (label: string) => `Поиск: ${label}`,
   choiceSearchPlaceholder: 'Поиск…',
   settings: 'Настройки',
@@ -71,10 +71,10 @@ export const ru = {
 
 export const en: typeof ru = {
   searchPlaceholder: 'Search',
-  activeShares: 'Hosting',
+  activeHostings: 'Hosting',
   gotIt: 'Got it',
   actionFailed: 'Action could not be completed',
-  shareAlreadyStarted: 'Hosting is already active',
+  hostingAlreadyStarted: 'Hosting is already active',
   choiceSearch: (label: string) => `Search: ${label}`,
   choiceSearchPlaceholder: 'Search…',
   settings: 'Settings',

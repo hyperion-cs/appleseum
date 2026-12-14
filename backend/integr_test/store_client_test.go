@@ -622,8 +622,8 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 		t.Fatal("mimic store download did not finish")
 	}
 
-	var mimicShare wire.Share
-	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/shares", wire.Selection{Ids: []string{mimicPkgId}}, http.StatusCreated, &mimicShare)
+	var mimicHosting wire.Hosting
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/hostings", wire.Selection{Ids: []string{mimicPkgId}}, http.StatusCreated, &mimicHosting)
 
 	type parsedManifest struct {
 		Items []struct {
@@ -640,7 +640,7 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 
 	fetchManifest := func(query, acceptLang string) parsedManifest {
 		t.Helper()
-		req, reqErr := http.NewRequest(http.MethodGet, distSrv.URL+"/manifests/"+mimicShare.Id+".plist"+query, nil)
+		req, reqErr := http.NewRequest(http.MethodGet, distSrv.URL+"/manifests/"+mimicHosting.Id+".plist"+query, nil)
 		if reqErr != nil {
 			t.Fatal(reqErr)
 		}
@@ -684,7 +684,7 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantIconPath := "/packages/" + mimicShare.Id + "/" + mimicPkgId + ".png"
+	wantIconPath := "/packages/" + mimicHosting.Id + "/" + mimicPkgId + ".png"
 	if iconParsed.Path != wantIconPath || iconParsed.RawQuery != "" {
 		t.Fatalf("unexpected icon URL %q (want path %q without query)", ruDoc.Items[0].Assets[1].Url, wantIconPath)
 	}
@@ -717,8 +717,8 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 		t.Fatalf("icon response status=%d ct=%q len=%d want len=%d", iconResp.StatusCode, iconResp.Header.Get("Content-Type"), len(iconBody), len(prodIconBytes))
 	}
 
-	// Stopping the share invalidates the shared icon URL.
-	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/shares/stop", wire.Selection{Ids: []string{mimicShare.Id}}, http.StatusNoContent, nil)
+	// Stopping hosting invalidates the hosted icon URL.
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/hostings/stop", wire.Selection{Ids: []string{mimicHosting.Id}}, http.StatusNoContent, nil)
 	stoppedResp, err := plainClient.Get(httpSrv.URL + wantIconPath)
 	if err != nil {
 		t.Fatal(err)
@@ -731,10 +731,10 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 	// Imported app without an icon keeps plain title and omits image assets.
 	plainIpa, _ := buildStoreFixtureIpa(t, "test.plain.noicon", "No Icon App", "1.0", "10")
 	noIconPkgId := doImport(t, client, importRequest(t, httpSrv.URL, state.Csrf, "plain.ipa", plainIpa), http.StatusCreated)
-	var plainShare wire.Share
-	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/shares", wire.Selection{Ids: []string{noIconPkgId}}, http.StatusCreated, &plainShare)
+	var plainHosting wire.Hosting
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/hostings", wire.Selection{Ids: []string{noIconPkgId}}, http.StatusCreated, &plainHosting)
 
-	plainResp, err := distClient.Get(distSrv.URL + "/manifests/" + plainShare.Id + ".plist?lang=ru")
+	plainResp, err := distClient.Get(distSrv.URL + "/manifests/" + plainHosting.Id + ".plist?lang=ru")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -754,13 +754,13 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 		t.Fatalf("unexpected plain manifest: %+v", plainDoc)
 	}
 
-	// Multi-app manifest keeps the same display-name order as Share.Items even when newer IDs sort later.
-	var multiShare wire.Share
-	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/shares", wire.Selection{Ids: []string{mimicPkgId, noIconPkgId}}, http.StatusCreated, &multiShare)
-	if len(multiShare.Items) != 2 || multiShare.Items[0].Name != "No Icon App" || multiShare.Items[1].Name != "ВТБ-Инвестиции" {
-		t.Fatalf("unexpected share item order: %+v", multiShare.Items)
+	// Multi-app manifest keeps the same display-name order as Hosting.Items even when newer IDs sort later.
+	var multiHosting wire.Hosting
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/hostings", wire.Selection{Ids: []string{mimicPkgId, noIconPkgId}}, http.StatusCreated, &multiHosting)
+	if len(multiHosting.Items) != 2 || multiHosting.Items[0].Name != "No Icon App" || multiHosting.Items[1].Name != "ВТБ-Инвестиции" {
+		t.Fatalf("unexpected hosting item order: %+v", multiHosting.Items)
 	}
-	multiResp, err := distClient.Get(distSrv.URL + "/manifests/" + multiShare.Id + ".plist?lang=ru")
+	multiResp, err := distClient.Get(distSrv.URL + "/manifests/" + multiHosting.Id + ".plist?lang=ru")
 	if err != nil {
 		t.Fatal(err)
 	}

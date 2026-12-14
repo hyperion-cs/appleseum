@@ -219,9 +219,9 @@ func TestBasePathApiUrlsAndDeliveryManifest(t *testing.T) {
 	}
 	b.request("GET", exported.Url, nil, http.StatusOK, nil)
 
-	var share wire.Share
-	b.request("POST", testBasePath+"/api/shares", wire.Selection{Ids: []string{item.Id}}, http.StatusCreated, &share)
-	link, err := url.Parse(share.Url)
+	var hosting wire.Hosting
+	b.request("POST", testBasePath+"/api/hostings", wire.Selection{Ids: []string{item.Id}}, http.StatusCreated, &hosting)
+	link, err := url.Parse(hosting.Url)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,8 +10,8 @@ const appleActions = new Set([
   '/drm-keys/retry',
   '/drm-keys/import',
   '/drm-keys/one-time-login',
-  '/shares/preflight',
-  '/shares',
+  '/hostings/preflight',
+  '/hostings',
   '/library/export',
 ])
 

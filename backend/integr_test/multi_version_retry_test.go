@@ -231,14 +231,14 @@ func TestMultiVersionDownloadsReleaseDatesAndWorkerDedup(t *testing.T) {
 		t.Fatalf("unexpected library/versions result: %+v", vers)
 	}
 
-	// Sharing two versions of the same app is rejected; sharing one chosen version works.
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{v102Id, v103Id}}, 400, nil)
-	var share wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{v102Id}}, 201, &share)
-	if share.Count != 1 {
-		t.Fatalf("unexpected share count: %+v", share)
+	// Hosting two versions of the same app is rejected; hosting one chosen version works.
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{v102Id, v103Id}}, 400, nil)
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{v102Id}}, 201, &hosting)
+	if hosting.Count != 1 {
+		t.Fatalf("unexpected hosting count: %+v", hosting)
 	}
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 
 	// Deleting a single non-latest version removes only that version; latest stays.
 	v101Id := details.Versions[2].Id

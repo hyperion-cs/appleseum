@@ -36,7 +36,7 @@ type LibraryView struct {
 	Mine      bool      `json:"mine"`
 }
 
-type ShareView struct {
+type HostingView struct {
 	Sort      string    `json:"sort"`
 	Direction Direction `json:"direction"`
 }
@@ -45,7 +45,7 @@ type Tables struct {
 	Catalog Saved[CatalogView] `json:"catalog"`
 	Store   Saved[StoreView]   `json:"store"`
 	Library Saved[LibraryView] `json:"library"`
-	Shares  Saved[ShareView]   `json:"shares"`
+	Hosting Saved[HostingView] `json:"hosting"`
 }
 
 // Mode is how the server runs; it does not change while it runs.
@@ -81,7 +81,7 @@ type State struct {
 	Catalog         Catalog     `json:"catalog"`
 	StorageError    fault.Code  `json:"storageError"`
 	DownloadsActive bool        `json:"downloadsActive"`
-	ShareCount      int64       `json:"shareCount"`
+	HostingCount    int64       `json:"hostingCount"`
 	Tables          Tables      `json:"tables"`
 	Preferences     Preferences `json:"preferences"`
 }

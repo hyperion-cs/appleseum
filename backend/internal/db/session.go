@@ -289,7 +289,7 @@ func (d *Db) EnsurePreferences(ctx context.Context, id string) error {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO table_preferences(session_id,resource,sort,direction,delisted,mine) VALUES
- (?1,'catalog','purchasedAt','desc',1,0),(?1,'store','name','asc',0,0),(?1,'library','createdAt','desc',0,1),(?1,'shares','createdAt','desc',0,0)
+ (?1,'catalog','purchasedAt','desc',1,0),(?1,'store','name','asc',0,0),(?1,'library','createdAt','desc',0,1),(?1,'hosting','createdAt','desc',0,0)
  ON CONFLICT(session_id,resource) DO NOTHING`, id)
 		return err
 	})

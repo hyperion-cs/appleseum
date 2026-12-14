@@ -21,7 +21,7 @@ func TestMassLibraryActionsRejectOverLimitWithoutTruncating(t *testing.T) {
 		body any
 	}{
 		{"/api/library/selection", wire.Selection{Filter: &wire.Filter{}}},
-		{"/api/shares", wire.Selection{Filter: &wire.Filter{}}},
+		{"/api/hostings", wire.Selection{Filter: &wire.Filter{}}},
 		{"/api/library/export", wire.Selection{Filter: &wire.Filter{}}},
 	} {
 		var result wire.Error
@@ -31,7 +31,7 @@ func TestMassLibraryActionsRejectOverLimitWithoutTruncating(t *testing.T) {
 		}
 	}
 	var count int
-	if err := deviceDb(t, dir).QueryRow("SELECT count(*) FROM shares").Scan(&count); err != nil || count != 0 {
-		t.Fatal("rejected action created a share", count, err)
+	if err := deviceDb(t, dir).QueryRow("SELECT count(*) FROM hostings").Scan(&count); err != nil || count != 0 {
+		t.Fatal("rejected action created a hosting", count, err)
 	}
 }

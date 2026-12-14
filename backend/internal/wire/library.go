@@ -15,7 +15,7 @@ type Page[T any] struct {
 
 // Filter matches every row a list shows with these settings. Delisted
 // applies to the catalog, Mine to the library, and Countries/Categories/Tags
-// to the store catalog; shares match by text only.
+// to the store catalog; hostings match by text only.
 type Filter struct {
 	Query      string   `json:"query"`
 	Delisted   bool     `json:"delisted"`
@@ -191,9 +191,9 @@ func (r ExportRequest) Selection() Selection {
 }
 
 type LibraryDeleteRequest struct {
-	Ids        []string `json:"ids"`
-	Filter     *Filter  `json:"filter"`
-	StopShares bool     `json:"stopShares,omitempty"`
+	Ids          []string `json:"ids"`
+	Filter       *Filter  `json:"filter"`
+	StopHostings bool     `json:"stopHostings,omitempty"`
 }
 
 func (r LibraryDeleteRequest) Selection() Selection {

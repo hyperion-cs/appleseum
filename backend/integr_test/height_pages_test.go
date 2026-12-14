@@ -46,7 +46,7 @@ func TestShortenedCatalogPagesResumeAtVisibleRows(t *testing.T) {
 			})
 		}
 	}
-	for _, resource := range []string{"catalog", "library", "shares"} {
+	for _, resource := range []string{"catalog", "library", "hostings"} {
 		h.request(t, "GET", fmt.Sprintf("/api/%s?limit=%d", resource, wire.MaxPageSize), nil, 200, nil)
 		for _, limit := range []int{wire.MaxPageSize + 1, 2_000} {
 			h.request(t, "GET", fmt.Sprintf("/api/%s?limit=%d", resource, limit), nil, 400, nil)

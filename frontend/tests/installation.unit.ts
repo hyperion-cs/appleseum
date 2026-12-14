@@ -9,7 +9,7 @@ import { createTestRenderer } from './sfc.ts'
 
 const source =
   'itms-services://?action=download-manifest&url=' +
-  encodeURIComponent('https://host.test/manifests/share.plist')
+  encodeURIComponent('https://host.test/manifests/hosting.plist')
 const at = (stage: InstallationProgress['stage'], percent = 0): InstallationProgress => ({
   stage,
   percent,
@@ -21,7 +21,7 @@ function mount(t: TestContext) {
   let installation!: ReturnType<typeof useInstallation>
   const app = createTestRenderer().createApp({
     setup() {
-      installation = useInstallation(() => 'share')
+      installation = useInstallation(() => 'hosting')
       return () => null
     },
   })
@@ -44,10 +44,10 @@ test('install links put the trace inside the encoded manifest URL', () => {
   assert.equal(link.searchParams.get('action'), 'download-manifest')
   assert.equal(link.searchParams.has('trace_id'), false)
   const manifest = new URL(link.searchParams.get('url')!)
-  assert.equal(manifest.pathname, '/manifests/share.plist')
+  assert.equal(manifest.pathname, '/manifests/hosting.plist')
   assert.equal(manifest.searchParams.get('trace_id'), 'abc1234')
   assert.equal(manifest.searchParams.has('lang'), false)
-  assert.equal(new URL(source).searchParams.get('url'), 'https://host.test/manifests/share.plist')
+  assert.equal(new URL(source).searchParams.get('url'), 'https://host.test/manifests/hosting.plist')
 
   const localized = new URL(installationLink(source, 'abc1234', 'ru'))
   assert.equal(localized.searchParams.has('lang'), false)
@@ -337,7 +337,7 @@ test('not_found during progress polling stops silently and notifies caller', asy
     const app = createTestRenderer().createApp({
       setup() {
         installation = useInstallation(
-          () => 'share',
+          () => 'hosting',
           () => {
             ended++
           },

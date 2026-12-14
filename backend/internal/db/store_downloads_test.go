@@ -258,10 +258,10 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 		t.Fatalf("LibraryGroupedSelection by transliterated query for Cyrillic alias failed: %+v err=%v", ruFromLatinAlias, err)
 	}
 
-	// Create share on mimicId and verify SharePackages + Shares search by product alias.
-	shareId := NewId()
-	if err := s.CreateShare(ctx, NewShare{
-		Id:        shareId,
+	// Create hosting on mimicId and verify HostingPackages + Hostings search by product alias.
+	hostingId := NewId()
+	if err := s.CreateHosting(ctx, NewHosting{
+		Id:        hostingId,
 		SessionId: "local",
 		Owner:     "local-user",
 		Name:      "Local",
@@ -270,13 +270,13 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sharePkgs, err := s.SharePackages(ctx, []string{shareId})
-	if err != nil || len(sharePkgs[shareId]) != 1 || sharePkgs[shareId][0].Bundle != "ru.rshb.mimic" || sharePkgs[shareId][0].SourceStore != "org/repo" {
-		t.Fatalf("SharePackages: %+v err=%v", sharePkgs, err)
+	hostingPkgs, err := s.HostingPackages(ctx, []string{hostingId})
+	if err != nil || len(hostingPkgs[hostingId]) != 1 || hostingPkgs[hostingId][0].Bundle != "ru.rshb.mimic" || hostingPkgs[hostingId][0].SourceStore != "org/repo" {
+		t.Fatalf("HostingPackages: %+v err=%v", hostingPkgs, err)
 	}
-	sharesPage, err := s.Shares(ctx, scope, Query{Search: "рсхб", Sort: "createdAt", Desc: true, Page: paging.Page{Limit: 10}})
-	if err != nil || sharesPage.Total != 1 || sharesPage.Items[0].Id != shareId {
-		t.Fatalf("Shares search by product alias failed: %+v err=%v", sharesPage, err)
+	hostingsPage, err := s.Hostings(ctx, scope, Query{Search: "рсхб", Sort: "createdAt", Desc: true, Page: paging.Page{Limit: 10}})
+	if err != nil || hostingsPage.Total != 1 || hostingsPage.Items[0].Id != hostingId {
+		t.Fatalf("Hostings search by product alias failed: %+v err=%v", hostingsPage, err)
 	}
 
 	// Pruning inactive stores removes their projection rows and disbands product groups.

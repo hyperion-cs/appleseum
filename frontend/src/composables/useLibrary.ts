@@ -95,7 +95,7 @@ export function useLibrary(
   const readyIds = computed(() => selectedIds().filter((id) => !local(id) && ready.has(id)))
   const retryIds = computed(() => selectedIds().filter((id) => !local(id) && retryable.has(id)))
   const multiVersionIds = computed(() => readyIds.value.filter((id) => multiVersion.has(id)))
-  const canShare = computed(() => readyIds.value.length > 0)
+  const canHost = computed(() => readyIds.value.length > 0)
   const hasNonReadySelected = computed(() => list.marked.value.size > readyIds.value.length)
   const hasMultiVersionSelected = computed(() => multiVersionIds.value.length > 0)
   const canRetry = computed(() => retryIds.value.length > 0)
@@ -149,7 +149,7 @@ export function useLibrary(
     multiVersionIds,
     hasNonReadySelected,
     hasMultiVersionSelected,
-    canShare,
+    canHost,
     canRetry,
     canRetryRow,
     canManage,

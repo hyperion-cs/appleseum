@@ -104,7 +104,7 @@ func TestOneTimeDrmLoginIsolatesMainSessionAndHandlesTwoFactorAndSlots(t *testin
 	}
 }
 
-func TestUnbindActiveSharePreservationZeroCopyShareAndRangeDelivery(t *testing.T) {
+func TestUnbindActiveHostingPreservationZeroCopyHostingAndRangeDelivery(t *testing.T) {
 	const (
 		primaryDsid uint64 = 800_001
 		sourceDsid  uint64 = 800_002
@@ -121,24 +121,24 @@ func TestUnbindActiveSharePreservationZeroCopyShareAndRangeDelivery(t *testing.T
 	pkgId := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "stage4.ipa", sourceIpa), 201)
 
 	// Preflight before acquiring source key -> bound, cannot unbind, with accountHint.
-	var preBefore wire.SharePreflight
-	h.request(t, "POST", "/api/shares/preflight", wire.Selection{Ids: []string{pkgId}}, 200, &preBefore)
+	var preBefore wire.HostingPreflight
+	h.request(t, "POST", "/api/hostings/preflight", wire.Selection{Ids: []string{pkgId}}, 200, &preBefore)
 	if len(preBefore.Items) != 1 || preBefore.Items[0].FairPlay != wire.PreflightBound ||
 		preBefore.Items[0].CanUnbind || !strings.Contains(preBefore.Items[0].AccountHint, "owner800002@example.test") {
 		t.Fatalf("unexpected preflight before key: %+v", preBefore.Items)
 	}
 
-	// Start an active share BEFORE unbinding (as-is delivery).
-	var shareOld wire.Share
-	h.request(t, "POST", "/api/shares", wire.ShareRequest{Ids: []string{pkgId}}, 201, &shareOld)
+	// Start an active hosting session BEFORE unbinding (as-is delivery).
+	var hostingOld wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{Ids: []string{pkgId}}, 201, &hostingOld)
 
 	// Acquire source key 800002 via one-time login.
 	h.request(t, "POST", "/api/drm-keys/one-time-login", wire.OneTimeDrmLoginRequest{Email: "800002@example.test", Password: "pw"}, 401, nil)
 	h.request(t, "POST", "/api/drm-keys/one-time-login", wire.OneTimeDrmLoginRequest{Email: "800002@example.test", Password: "pw", Code: "123456"}, 200, nil)
 
 	// Preflight now reports CanUnbind == true.
-	var preAfter wire.SharePreflight
-	h.request(t, "POST", "/api/shares/preflight", wire.Selection{Ids: []string{pkgId}}, 200, &preAfter)
+	var preAfter wire.HostingPreflight
+	h.request(t, "POST", "/api/hostings/preflight", wire.Selection{Ids: []string{pkgId}}, 200, &preAfter)
 	if !preAfter.Items[0].CanUnbind {
 		t.Fatalf("expected CanUnbind true after acquiring source key: %+v", preAfter.Items[0])
 	}
@@ -152,21 +152,21 @@ func TestUnbindActiveSharePreservationZeroCopyShareAndRangeDelivery(t *testing.T
 		t.Fatalf("unexpected details after unbind: %+v %+v", details.FairPlay, details.Sinfs)
 	}
 
-	// The PREVIOUSLY ACTIVE share must STILL serve the preserved original .sinf (800002) and NOT AppleseumManifest.json!
-	oldIpa := fetchBytes(t, h.client, h.dist.URL+"/packages/"+shareOld.Id+"/"+pkgId+".ipa")
+	// The PREVIOUSLY ACTIVE hosting session must STILL serve the preserved original .sinf (800002) and NOT AppleseumManifest.json!
+	oldIpa := fetchBytes(t, h.client, h.dist.URL+"/packages/"+hostingOld.Id+"/"+pkgId+".ipa")
 	checkArchiveSinfAndNoManifest(t, oldIpa, uint32(sourceDsid), 5, modelKeyForTestAccount(sourceDsid), false)
 
-	// Stop old share, start new share targeting primary account 800001 -> zero-copy overlay synthesizes .sinf for 800001!
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{shareOld.Id}}, 204, nil)
-	var shareNew wire.Share
-	h.request(t, "POST", "/api/shares", wire.ShareRequest{Ids: []string{pkgId}, TargetDsid: "800001"}, 201, &shareNew)
+	// Stop old hosting session, start new hosting session targeting primary account 800001 -> zero-copy overlay synthesizes .sinf for 800001!
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hostingOld.Id}}, 204, nil)
+	var hostingNew wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{Ids: []string{pkgId}, TargetDsid: "800001"}, 201, &hostingNew)
 
-	manifestXml := fetchBytes(t, h.client, h.dist.URL+"/manifests/"+shareNew.Id+".plist")
+	manifestXml := fetchBytes(t, h.client, h.dist.URL+"/manifests/"+hostingNew.Id+".plist")
 	if !bytes.Contains(manifestXml, []byte(pkgId+".ipa")) {
 		t.Fatalf("manifest missing package URL: %s", string(manifestXml))
 	}
 
-	ipaUrl := h.dist.URL + "/packages/" + shareNew.Id + "/" + pkgId + ".ipa"
+	ipaUrl := h.dist.URL + "/packages/" + hostingNew.Id + "/" + pkgId + ".ipa"
 	newIpa := fetchBytes(t, h.client, ipaUrl)
 	checkArchiveSinfAndNoManifest(t, newIpa, uint32(primaryDsid), 5, modelKeyForTestAccount(primaryDsid), true)
 
@@ -477,7 +477,7 @@ func TestUnbindCleansAccountMetadataWithoutSinfOrDrmKey(t *testing.T) {
 	}
 }
 
-func TestShareReportsTargetAccountAndAllowsDifferentTargets(t *testing.T) {
+func TestHostingReportsTargetAccountAndAllowsDifferentTargets(t *testing.T) {
 	backend := &multiAccountDrmBackend{drmAppleBackend: newDrmAppleBackend()}
 	h := launchDrmHarness(t, t.TempDir(), false, backend)
 	defer h.close()
@@ -497,37 +497,37 @@ func TestShareReportsTargetAccountAndAllowsDifferentTargets(t *testing.T) {
 		Email: "800002@example.test", Password: "secret-password", Code: "123456",
 	}, 200, nil)
 
-	var shareA wire.Share
-	h.request(t, "POST", "/api/shares", wire.ShareRequest{
+	var hostingA wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{
 		Ids: []string{pkgId}, TargetDsid: "800001",
-	}, 201, &shareA)
-	if shareA.TargetAccount != "800001@example.test; 0x000c3501" {
-		t.Fatalf("unexpected shareA TargetAccount: %q", shareA.TargetAccount)
+	}, 201, &hostingA)
+	if hostingA.TargetAccount != "800001@example.test; 0x000c3501" {
+		t.Fatalf("unexpected hostingA TargetAccount: %q", hostingA.TargetAccount)
 	}
 
-	var fetchedA wire.Share
-	h.request(t, "GET", "/api/shares/"+shareA.Id, nil, 200, &fetchedA)
-	if fetchedA.TargetAccount != shareA.TargetAccount {
-		t.Fatalf("GET share TargetAccount mismatch: got %q want %q", fetchedA.TargetAccount, shareA.TargetAccount)
+	var fetchedA wire.Hosting
+	h.request(t, "GET", "/api/hostings/"+hostingA.Id, nil, 200, &fetchedA)
+	if fetchedA.TargetAccount != hostingA.TargetAccount {
+		t.Fatalf("GET hosting TargetAccount mismatch: got %q want %q", fetchedA.TargetAccount, hostingA.TargetAccount)
 	}
 
-	var page wire.SharePage
-	h.request(t, "GET", "/api/shares?limit=10", nil, 200, &page)
-	if len(page.Items) != 1 || page.Items[0].TargetAccount != shareA.TargetAccount {
-		t.Fatalf("GET shares list TargetAccount mismatch: %+v", page.Items)
+	var page wire.HostingPage
+	h.request(t, "GET", "/api/hostings?limit=10", nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].TargetAccount != hostingA.TargetAccount {
+		t.Fatalf("GET hostings list TargetAccount mismatch: %+v", page.Items)
 	}
 
-	// Sharing the same portable package for another target account succeeds concurrently.
-	var shareB wire.Share
-	h.request(t, "POST", "/api/shares", wire.ShareRequest{
+	// Hosting the same portable package for another target account succeeds concurrently.
+	var hostingB wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{
 		Ids: []string{pkgId}, TargetDsid: "800002",
-	}, 201, &shareB)
-	if shareB.TargetAccount != "800002@example.test; 0x000c3502" {
-		t.Fatalf("unexpected shareB TargetAccount: %q", shareB.TargetAccount)
+	}, 201, &hostingB)
+	if hostingB.TargetAccount != "800002@example.test; 0x000c3502" {
+		t.Fatalf("unexpected hostingB TargetAccount: %q", hostingB.TargetAccount)
 	}
 
-	// Repeating the share for the same target account still returns sharing_duplicate (409).
-	h.request(t, "POST", "/api/shares", wire.ShareRequest{
+	// Repeating hosting for the same target account still returns hosting_duplicate (409).
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{
 		Ids: []string{pkgId}, TargetDsid: "800001",
 	}, 409, nil)
 }
@@ -587,7 +587,7 @@ func assertArchiveBytesNormalized(t *testing.T, name string, raw []byte) {
 	}
 }
 
-func TestLegacyUnnormalizedIpaAutoNormalizesOnShareAndExport(t *testing.T) {
+func TestLegacyUnnormalizedIpaAutoNormalizesOnHostingAndExport(t *testing.T) {
 	const dsid uint64 = 800_001
 	dataDir := t.TempDir()
 	backend := &multiAccountDrmBackend{drmAppleBackend: newDrmAppleBackend()}
@@ -608,22 +608,22 @@ func TestLegacyUnnormalizedIpaAutoNormalizesOnShareAndExport(t *testing.T) {
 	rewriteAsLegacyUnnormalizedZip(t, portablePath)
 	rewriteAsLegacyUnnormalizedZip(t, openPath)
 
-	var share wire.Share
-	h.request(t, "POST", "/api/shares", wire.ShareRequest{
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{
 		Ids:        []string{portableId},
 		TargetDsid: "800001",
-	}, 201, &share)
+	}, 201, &hosting)
 
 	portablePath = packageDiskPath(t, dataDir, portableId)
 	needsNorm, err := ipa.NeedsZipNormalization(portablePath)
 	if err != nil || needsNorm {
-		t.Fatalf("after share, on-disk portable IPA NeedsZipNormalization = (%v, %v), want (false, nil)", needsNorm, err)
+		t.Fatalf("after hosting, on-disk portable IPA NeedsZipNormalization = (%v, %v), want (false, nil)", needsNorm, err)
 	}
-	delivered := fetchBytes(t, h.client, h.dist.URL+"/packages/"+share.Id+"/"+portableId+".ipa")
-	assertArchiveBytesNormalized(t, "shared-overlay.ipa", delivered)
+	delivered := fetchBytes(t, h.client, h.dist.URL+"/packages/"+hosting.Id+"/"+portableId+".ipa")
+	assertArchiveBytesNormalized(t, "hosted-overlay.ipa", delivered)
 	checkArchiveSinfAndNoManifest(t, delivered, uint32(dsid), 5, modelKeyForTestAccount(dsid), true)
 
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 	rewriteAsLegacyUnnormalizedZip(t, portablePath)
 
 	var expPortable wire.FileExport

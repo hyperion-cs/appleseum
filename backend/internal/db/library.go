@@ -507,18 +507,18 @@ func (d *Db) ExpandReadyBlobDuplicates(ctx context.Context, scope Scope, ids []s
 	return collect(ctx, d.conn, value[string], query, allArgs...)
 }
 
-// DeletePackages removes published files unless a share includes one of them.
+// DeletePackages removes published files unless a hosting session includes one of them.
 // Content-addressed blobs are deleted only after the last package row referencing them is removed.
-// When stopShares is true, shares owned within shareScope that reference these
+// When stopHostings is true, hosting sessions owned within hostingScope that reference these
 // packages are stopped atomically in the same transaction before file removal.
-func (d *Db) DeletePackages(ctx context.Context, shareScope Scope, ids []string, stopShares bool) error {
+func (d *Db) DeletePackages(ctx context.Context, hostingScope Scope, ids []string, stopHostings bool) error {
 	var moved []stagedFile
 	idsJson := jsonArray[string](ids)
 	nonce := NewId()
 	err := d.tx(ctx, func(tx *sql.Tx) error {
-		if stopShares {
-			if shareScope.Public && !shareScope.Service {
-				foreign, err := exists(ctx, tx, "SELECT 1 FROM share_packages sp JOIN shares s ON s.id=sp.share_id WHERE sp.package_id IN (SELECT value FROM json_each(?)) AND s.owner_id!=?", idsJson, shareScope.Owner)
+		if stopHostings {
+			if hostingScope.Public && !hostingScope.Service {
+				foreign, err := exists(ctx, tx, "SELECT 1 FROM hosting_packages hp JOIN hostings h ON h.id=hp.hosting_id WHERE hp.package_id IN (SELECT value FROM json_each(?)) AND h.owner_id!=?", idsJson, hostingScope.Owner)
 				if err != nil {
 					return err
 				}
@@ -526,16 +526,16 @@ func (d *Db) DeletePackages(ctx context.Context, shareScope Scope, ids []string,
 					return fault.ReadOnly
 				}
 			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM shares WHERE id IN (SELECT DISTINCT share_id FROM share_packages WHERE package_id IN (SELECT value FROM json_each(?)))", idsJson); err != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM hostings WHERE id IN (SELECT DISTINCT hosting_id FROM hosting_packages WHERE package_id IN (SELECT value FROM json_each(?)))", idsJson); err != nil {
 				return err
 			}
 		} else {
-			shared, err := exists(ctx, tx, "SELECT 1 FROM share_packages WHERE package_id IN (SELECT value FROM json_each(?))", idsJson)
+			hosted, err := exists(ctx, tx, "SELECT 1 FROM hosting_packages WHERE package_id IN (SELECT value FROM json_each(?))", idsJson)
 			if err != nil {
 				return err
 			}
-			if shared {
-				return fault.SharedFiles
+			if hosted {
+				return fault.HostedFiles
 			}
 		}
 		refs, err := collect(ctx, tx, func(row scanner) (PackageBlobRef, error) {
@@ -721,7 +721,7 @@ func (d *Db) replaceBlob(ctx context.Context, tempPath, newSha256 string, newSiz
 }
 
 // ReplacePackageBlob switches package id to tempPath/newSha256 atomically using copy-on-write,
-// optionally snapshotting origSinfs for active shares in the same transaction and staging the old file for removal when unreferenced.
+// optionally snapshotting origSinfs for active hosting sessions in the same transaction and staging the old file for removal when unreferenced.
 func (d *Db) ReplacePackageBlob(ctx context.Context, id, tempPath, newSha256 string, newSize int64, cdHash string, cacheTrusted *bool, origSinfs map[string][]byte) error {
 	return d.replaceBlob(ctx, tempPath, newSha256, newSize, func(tx *sql.Tx, newSha256 string) (string, string, error) {
 		var oldBlobSha256 string
@@ -729,13 +729,13 @@ func (d *Db) ReplacePackageBlob(ctx context.Context, id, tempPath, newSha256 str
 			return "", "", found(err)
 		}
 		if len(origSinfs) > 0 {
-			missingShares, err := collect(ctx, tx, value[string],
-				"SELECT sp.share_id FROM share_packages sp WHERE sp.package_id=? AND NOT EXISTS (SELECT 1 FROM share_package_sinfs s WHERE s.share_id=sp.share_id AND s.package_id=sp.package_id) ORDER BY sp.share_id", id)
+			missingHostings, err := collect(ctx, tx, value[string],
+				"SELECT hp.hosting_id FROM hosting_packages hp WHERE hp.package_id=? AND NOT EXISTS (SELECT 1 FROM hosting_package_sinfs s WHERE s.hosting_id=hp.hosting_id AND s.package_id=hp.package_id) ORDER BY hp.hosting_id", id)
 			if err != nil {
 				return "", "", err
 			}
-			for _, shareId := range missingShares {
-				if err := saveShareSinfsTx(ctx, tx, shareId, id, origSinfs); err != nil {
+			for _, hostingId := range missingHostings {
+				if err := saveHostingSinfsTx(ctx, tx, hostingId, id, origSinfs); err != nil {
 					return "", "", err
 				}
 			}

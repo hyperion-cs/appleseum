@@ -9,7 +9,7 @@ export const loadStoreAdmin = () => import('./StoreAdminView.vue')
 export const loadDownloadDialog = () => import('./DownloadDialog.vue')
 export const loadStoreDownloadDialog = () => import('./StoreDownloadDialog.vue')
 
-export const loadSharePrepareDialog = () => import('./SharePrepareDialog.vue')
+export const loadHostingPrepareDialog = () => import('./HostingPrepareDialog.vue')
 
 export const loadPackageDetailsDialog = () => import('./PackageDetailsDialog.vue')
 export const loadStoreAppDetailsDialog = () => import('./StoreAppDetailsDialog.vue')

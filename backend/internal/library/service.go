@@ -98,7 +98,7 @@ func (s *Service) Cancel(ctx context.Context, scope db.Scope, id string) error {
 
 // Delete removes the selected files and cancels selected transfers. Another
 // owner's file fails an explicit selection and is skipped by a select-all.
-func (s *Service) Delete(ctx context.Context, scope, shareScope db.Scope, input wire.Selection, stopShares bool) error {
+func (s *Service) Delete(ctx context.Context, scope, hostingScope db.Scope, input wire.Selection, stopHostings bool) error {
 	all := input.Filter != nil
 	entries, err := s.db.LibrarySelection(ctx, scope, input, !all)
 	if err != nil {
@@ -127,7 +127,7 @@ func (s *Service) Delete(ctx context.Context, scope, shareScope db.Scope, input 
 		return fault.FilesInUse
 	}
 	defer s.files.Unlock()
-	if err = s.db.DeletePackages(ctx, shareScope, ready, stopShares); err != nil {
+	if err = s.db.DeletePackages(ctx, hostingScope, ready, stopHostings); err != nil {
 		return err
 	}
 	for _, id := range transfers {

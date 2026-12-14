@@ -13,7 +13,7 @@ const maxPollFailures = 3
 
 // The dialog observes either an explicit tap on Install or passively watches a
 // QR or copied link until the device requests the manifest.
-export function useInstallation(shareId: () => string, onEnded?: () => void) {
+export function useInstallation(hostingId: () => string, onEnded?: () => void) {
   const alive = useAlive()
   const requested = ref(false)
   const activated = ref(false)
@@ -56,7 +56,7 @@ export function useInstallation(shareId: () => string, onEnded?: () => void) {
     controller = pending
     try {
       const next = await api.get<InstallationProgress>(
-        `/shares/${shareId()}/progress/${attempt}`,
+        `/hostings/${hostingId()}/progress/${attempt}`,
         pending.signal,
       )
       if (!alive() || trace !== attempt) return

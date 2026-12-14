@@ -1,4 +1,4 @@
-import type { CodeSignDetails, SharePreflightItem } from '../api/types.ts'
+import type { CodeSignDetails, HostingPreflightItem } from '../api/types.ts'
 import type { Strings } from '../i18n/strings.ts'
 
 export type BadgeTone = 'ok' | 'warn' | 'bad' | 'muted'
@@ -112,46 +112,46 @@ export function codeSignDetailsMetaParts(
   return parts
 }
 
-function developerShareReason(item: SharePreflightItem, strings: Strings): string {
+function developerHostingReason(item: HostingPreflightItem, strings: Strings): string {
   let base: string
   if (!item.hasProvisioningProfile) {
-    base = strings.shareSigReasonNoProfile
+    base = strings.hostingSigReasonNoProfile
   } else {
     switch (item.profileType) {
       case 'enterprise':
-        base = strings.shareSigReasonEnterprise
+        base = strings.hostingSigReasonEnterprise
         break
       case 'ad_hoc':
         base =
           item.profileDeviceCount > 0
-            ? strings.shareSigReasonAdHocDevices(item.profileDeviceCount)
-            : strings.shareSigReasonAdHoc
+            ? strings.hostingSigReasonAdHocDevices(item.profileDeviceCount)
+            : strings.hostingSigReasonAdHoc
         break
       case 'development':
         base =
           item.profileDeviceCount > 0
-            ? strings.shareSigReasonDevelopmentDevices(item.profileDeviceCount)
-            : strings.shareSigReasonDevelopment
+            ? strings.hostingSigReasonDevelopmentDevices(item.profileDeviceCount)
+            : strings.hostingSigReasonDevelopment
         break
       case 'app_store_upload':
-        base = strings.shareSigReasonAppStoreUpload
+        base = strings.hostingSigReasonAppStoreUpload
         break
       case 'testflight':
-        base = strings.shareSigReasonTestFlight
+        base = strings.hostingSigReasonTestFlight
         break
       default:
-        base = strings.shareSigReasonDeveloper
+        base = strings.hostingSigReasonDeveloper
         break
     }
   }
   if (item.profileExpired && item.certExpired) {
-    return `${base}; ${strings.shareSigExpiredBoth}`
+    return `${base}; ${strings.hostingSigExpiredBoth}`
   }
   if (item.profileExpired) {
-    return `${base}; ${strings.shareSigExpiredProfile}`
+    return `${base}; ${strings.hostingSigExpiredProfile}`
   }
   if (item.certExpired) {
-    return `${base}; ${strings.shareSigExpiredCert}`
+    return `${base}; ${strings.hostingSigExpiredCert}`
   }
   return base
 }
@@ -159,35 +159,35 @@ function developerShareReason(item: SharePreflightItem, strings: Strings): strin
 function integrityReason(integrity: CodeSignDetails['integrity'], strings: Strings): string {
   switch (integrity) {
     case 'executable_mismatch':
-      return strings.shareSigReasonIntegrityExec
+      return strings.hostingSigReasonIntegrityExec
     case 'metadata_mismatch':
-      return strings.shareSigReasonIntegrityMeta
+      return strings.hostingSigReasonIntegrityMeta
     case 'mismatch':
-      return strings.shareSigReasonIntegrityBoth
+      return strings.hostingSigReasonIntegrityBoth
     default:
       return ''
   }
 }
 
-export function shareSignatureReason(item: SharePreflightItem, strings: Strings): string {
+export function hostingSignatureReason(item: HostingPreflightItem, strings: Strings): string {
   if (item.codeSignStatus === 'apple_app_store' || item.codeSignStatus === 'apple_developer') {
     const broken = integrityReason(item.codeSignIntegrity, strings)
     if (broken) return broken
   }
   switch (item.codeSignStatus) {
     case 'unsigned':
-      return strings.shareSigReasonUnsigned
+      return strings.hostingSigReasonUnsigned
     case 'self_signed':
-      return strings.shareSigReasonSelfSigned
+      return strings.hostingSigReasonSelfSigned
     case 'invalid':
-      return strings.shareSigReasonInvalid
+      return strings.hostingSigReasonInvalid
     case 'apple_developer':
-      return developerShareReason(item, strings)
+      return developerHostingReason(item, strings)
     default:
-      return integrityReason(item.codeSignIntegrity, strings) || strings.shareSigReasonOther
+      return integrityReason(item.codeSignIntegrity, strings) || strings.hostingSigReasonOther
   }
 }
 
-export function shareSignatureTone(item: SharePreflightItem): 'danger' | 'warning' {
+export function hostingSignatureTone(item: HostingPreflightItem): 'danger' | 'warning' {
   return item.signature === 'invalid' ? 'danger' : 'warning'
 }

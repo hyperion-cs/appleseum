@@ -369,7 +369,7 @@ test('restarting a pending sign-in cancels verification and keeps local device s
 })
 
 for (const width of [375, 1_280]) {
-  test(`local guest can browse and share without signing in at ${width}px`, async ({ page }) => {
+  test(`local guest can browse and host without signing in at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await fakeApi(page, false)
     const calls: string[] = []
@@ -388,7 +388,7 @@ for (const width of [375, 1_280]) {
     await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
     await page.getByRole('button', { name: 'Раздать', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
-    expect(calls).toContain('POST /api/shares')
+    expect(calls).toContain('POST /api/hostings')
     expect(calls.some((call) => /api\/(login|catalog|profile)/.test(call))).toBe(false)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.reload()
@@ -402,7 +402,7 @@ for (const width of [375, 1_280]) {
   })
 }
 
-test('local sign-out opens the library and keeps an active share', async ({ page }) => {
+test('local sign-out opens the library and keeps an active hosting session', async ({ page }) => {
   await fakeApi(page)
   await page.goto('/downloads')
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
@@ -421,7 +421,7 @@ test('local sign-out opens the library and keeps an active share', async ({ page
   await expect(page.getByRole('region', { name: 'Загрузки', exact: true })).toBeVisible()
   await expect(page.locator('.downloads-table')).toBeVisible()
   await page.getByRole('button', { name: /^Раздачи/ }).click()
-  await expect(page.locator('.shares-section')).toBeVisible()
+  await expect(page.locator('.hostings-section')).toBeVisible()
 })
 
 for (const width of [375, 1_280]) {
@@ -461,7 +461,7 @@ for (const action of ['logout', 'catalog', 'stop']) {
   }) => {
     await fakeApi(page)
     const endpoint =
-      action === 'logout' ? '/logout' : action === 'catalog' ? '/catalog' : '/shares/stop'
+      action === 'logout' ? '/logout' : action === 'catalog' ? '/catalog' : '/hostings/stop'
     let attempts = 0
     await page.route('**/api' + endpoint, (route) => {
       if (action === 'catalog' && route.request().method() !== 'DELETE') return route.fallback()

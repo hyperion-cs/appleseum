@@ -140,17 +140,17 @@ test('search ignores late answers during debounce; leaving the tab cancels its p
   assert.match(requests[1]!.path, /q=new\+search/)
 })
 
-test('readiness on the visible page needs no selection request; completed selections remain shareable', async (t) => {
+test('readiness on the visible page needs no selection request; completed selections remain hostable', async (t) => {
   const { list, requests } = library(t)
   requests[0]!.finish(page('file', { status: 'done' }))
   await setImmediate()
   list.setSelection(['file'])
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
   const refresh = list.load(true)
   requests[1]!.finish(page('file', { status: 'done' }))
   await refresh
   assert.equal(requests.length, 2)
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
 })
 
 test('clearing pages ignores late results', async (t) => {
@@ -190,7 +190,7 @@ test('completed imports reset a previous-page cursor and ignore older polling re
   await polling
   assert.equal(list.rows.value[0]?.id, 'imported')
   list.setSelection(['imported'])
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
 })
 
 test('an import completed while the library is hidden resets its paging without loading off screen', async (t) => {
@@ -262,7 +262,7 @@ test('a newer saved sort never erases this browser search', async (t) => {
   assert.match(requests.at(-1)!.path, /q=local\+search/)
 })
 
-test('public selections share ready files but only manage owned downloads', async (t) => {
+test('public selections host ready files but only manage owned downloads', async (t) => {
   const { list, state, requests } = library(t)
   state.value = { ...state.value, mode: { ...state.value.mode, public: true } }
   requests[0]!.finish({
@@ -278,7 +278,7 @@ test('public selections share ready files but only manage owned downloads', asyn
   list.setSelection(['own'])
   assert.equal(list.canManage.value, true)
   list.setSelection(['own', 'foreign'])
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
   assert.equal(list.canManage.value, false)
   list.setSelection(['foreign'])
   assert.equal(list.canManage.value, false)
@@ -318,7 +318,7 @@ test('browser transfers appear before the server and keep their progress across 
   await setImmediate()
   list.setSelection([local.id])
   assert.equal(list.canManage.value, true)
-  assert.equal(list.canShare.value, false)
+  assert.equal(list.canHost.value, false)
   const polling = list.load(true)
   requests.at(-1)!.finish({
     total: 1,
@@ -340,11 +340,11 @@ test('browser transfers appear before the server and keep their progress across 
   })
   await completing
   assert.equal((list.rows.value[0] as LibraryItem).status, 'preparing')
-  assert.equal(list.canShare.value, false)
+  assert.equal(list.canHost.value, false)
   localTransfer.value = null
   await setImmediate()
   assert.equal(list.rows.value[0]?.name, 'Imported App')
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
   assert.equal(
     requests.some((request) => request.path.includes('/selection')),
     false,
@@ -512,19 +512,19 @@ test('deselected file metadata cannot authorize a later off-page selection', asy
   requests[0]!.finish(page('owned', { status: 'done', canManage: true }))
   await setImmediate()
   list.setSelection(['owned'])
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
   assert.equal(list.canManage.value, true)
   list.setSelection([])
   const reading = list.load()
   requests[1]!.finish(page('other', { status: 'done', canManage: false }))
   await reading
   list.setSelection(['owned'])
-  assert.equal(list.canShare.value, false)
+  assert.equal(list.canHost.value, false)
   assert.equal(list.canManage.value, false)
   const selecting = list.selectAll()
   requests[2]!.finish({ ids: ['owned'], readyIds: ['owned'], manageIds: ['owned'], retryIds: [] })
   await selecting
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
   assert.equal(list.canManage.value, true)
 })
 
@@ -604,7 +604,7 @@ test('library tracks readyIds, retryIds, and mixed selection state', async (t) =
   list.setSelection(['r1', 'f1', 'f2', 'f3'])
   assert.deepEqual(list.readyIds.value, ['r1'])
   assert.deepEqual(list.retryIds.value, ['f1'])
-  assert.equal(list.canShare.value, true)
+  assert.equal(list.canHost.value, true)
   assert.equal(list.canRetry.value, true)
   assert.equal(list.hasNonReadySelected.value, true)
   list.setSelection(['r1'])

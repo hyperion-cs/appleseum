@@ -14,23 +14,23 @@ import (
 	"appleseum/backend/internal/wire"
 )
 
-func TestShareQrUrlAndRemovedServerEndpoint(t *testing.T) {
+func TestHostingQrUrlAndRemovedServerEndpoint(t *testing.T) {
 	t.Run("loopback without remote host omits qrUrl and /qr returns 404", func(t *testing.T) {
 		h := launch(t, t.TempDir(), nil)
 		defer h.close()
 		id := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "file.ipa", importFixture(t, "test.qr.nohost", "QR App")), 201)
-		var share wire.Share
-		h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{id}}, 201, &share)
-		if share.QrUrl != "" {
-			t.Fatalf("qrUrl=%q, want empty on loopback without remote host", share.QrUrl)
+		var hosting wire.Hosting
+		h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{id}}, 201, &hosting)
+		if hosting.QrUrl != "" {
+			t.Fatalf("qrUrl=%q, want empty on loopback without remote host", hosting.QrUrl)
 		}
-		resp, err := h.client.Get(h.http.URL + "/api/shares/" + share.Id + "/qr")
+		resp, err := h.client.Get(h.http.URL + "/api/hostings/" + hosting.Id + "/qr")
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("GET /api/shares/{id}/qr status=%d, want 404", resp.StatusCode)
+			t.Fatalf("GET /api/hostings/{id}/qr status=%d, want 404", resp.StatusCode)
 		}
 	})
 
@@ -60,9 +60,9 @@ func TestShareQrUrlAndRemovedServerEndpoint(t *testing.T) {
 		h.csrf = state.Csrf
 
 		id := doImport(t, client, importRequest(t, ts.URL, h.csrf, "file.ipa", importFixture(t, "test.qr.remote", "QR Remote")), 201)
-		var share wire.Share
-		h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{id}}, 201, &share)
-		for _, rawUrl := range []string{share.Url, share.QrUrl} {
+		var hosting wire.Hosting
+		h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{id}}, 201, &hosting)
+		for _, rawUrl := range []string{hosting.Url, hosting.QrUrl} {
 			installLink, err := url.Parse(rawUrl)
 			if err != nil {
 				t.Fatal(err)
@@ -73,24 +73,24 @@ func TestShareQrUrlAndRemovedServerEndpoint(t *testing.T) {
 			}
 		}
 
-		var fetched wire.Share
-		h.request(t, "GET", "/api/shares/"+share.Id, nil, 200, &fetched)
-		if fetched.QrUrl != share.QrUrl || fetched.QrUrl == "" {
-			t.Fatalf("GET /api/shares/{id} qrUrl=%q, want %q", fetched.QrUrl, share.QrUrl)
+		var fetched wire.Hosting
+		h.request(t, "GET", "/api/hostings/"+hosting.Id, nil, 200, &fetched)
+		if fetched.QrUrl != hosting.QrUrl || fetched.QrUrl == "" {
+			t.Fatalf("GET /api/hostings/{id} qrUrl=%q, want %q", fetched.QrUrl, hosting.QrUrl)
 		}
 	})
 }
 
-func TestSharePublicQrUrlRespectsShareScope(t *testing.T) {
+func TestHostingPublicQrUrlRespectsHostingScope(t *testing.T) {
 	_, ts, _ := publicAppWithSharedApps(t, true)
 	one, two := newBrowser(t, ts), newBrowser(t, ts)
 	one.login("one@example.test", "fixture")
 	two.login("two@example.test", "fixture")
 	item := one.download("1")
-	var share wire.Share
-	one.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &share)
-	if share.QrUrl == "" {
-		t.Fatal("expected non-empty public share qrUrl")
+	var hosting wire.Hosting
+	one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
+	if hosting.QrUrl == "" {
+		t.Fatal("expected non-empty public hosting qrUrl")
 	}
-	two.request("GET", "/api/shares/"+share.Id, nil, 404, nil)
+	two.request("GET", "/api/hostings/"+hosting.Id, nil, 404, nil)
 }

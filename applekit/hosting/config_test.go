@@ -35,7 +35,7 @@ func TestHostingInstallationAddresses(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := hosting.Config{Resolver: hosting.Nip, Ish: !test.ordinary, Public: test.public, LocalHosts: hosts, HttpPort: "8080", ManifestPort: "8443"}
-			link, err := url.Parse(config.InstallUrl(hosting.Request{Host: test.host + ":8080", ClientIp: net.ParseIP(test.peer), LocalIp: net.ParseIP(test.local)}, "/manifests/share.plist"))
+			link, err := url.Parse(config.InstallUrl(hosting.Request{Host: test.host + ":8080", ClientIp: net.ParseIP(test.peer), LocalIp: net.ParseIP(test.local)}, "/manifests/hosting.plist"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,20 +174,20 @@ func TestHostingPreservesTraceQuery(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		h := hosting.Config{Public: public, HttpPort: "8080", ManifestPort: "8443"}
 		request := hosting.Request{Host: "localhost:8080"}
-		install, err := url.Parse(h.InstallUrl(request, "/manifests/share.plist?trace_id=abc1234"))
+		install, err := url.Parse(h.InstallUrl(request, "/manifests/hosting.plist?trace_id=abc1234"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		manifest, err := url.Parse(install.Query().Get("url"))
-		if err != nil || manifest.Path != "/manifests/share.plist" || manifest.Query().Get("trace_id") != "abc1234" {
+		if err != nil || manifest.Path != "/manifests/hosting.plist" || manifest.Query().Get("trace_id") != "abc1234" {
 			t.Fatalf("manifest URL: %v %v", manifest, err)
 		}
-		body, err := h.Manifest(request, []hosting.App{{Metadata: ipa.Metadata{Bundle: "test.app", Version: "1"}, Path: "/packages/share/file.ipa?trace_id=abc1234"}})
+		body, err := h.Manifest(request, []hosting.App{{Metadata: ipa.Metadata{Bundle: "test.app", Version: "1"}, Path: "/packages/hosting/file.ipa?trace_id=abc1234"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		asset, err := url.Parse(firstManifestAssetUrl(t, body))
-		if err != nil || asset.Path != "/packages/share/file.ipa" || asset.Query().Get("trace_id") != "abc1234" {
+		if err != nil || asset.Path != "/packages/hosting/file.ipa" || asset.Query().Get("trace_id") != "abc1234" {
 			t.Fatalf("package URL: %v %v", asset, err)
 		}
 	}
@@ -205,7 +205,7 @@ func TestBonjourInstallationAddresses(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request := hosting.Request{Host: "192.168.50.10:8080", ClientIp: net.ParseIP(test.peer), LocalIp: net.ParseIP(test.local)}
-			link, _ := url.Parse(config.InstallUrl(request, "/manifests/share.plist"))
+			link, _ := url.Parse(config.InstallUrl(request, "/manifests/hosting.plist"))
 			manifest, _ := url.Parse(link.Query().Get("url"))
 			if manifest.Hostname() != test.want || config.RequiresManifestHostCheck(request) {
 				t.Fatalf("Bonjour link = %s; unexpected external DNS check", manifest)
@@ -233,7 +233,7 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 	for _, host := range []string{"localhost:8080", "127.0.0.1:8080", "[::1]:8080"} {
 		t.Run("loopback/"+host, func(t *testing.T) {
 			req := hosting.Request{Host: host}
-			directRaw := config.InstallUrl(req, "/manifests/share.plist")
+			directRaw := config.InstallUrl(req, "/manifests/hosting.plist")
 			direct, err := url.Parse(directRaw)
 			if err != nil {
 				t.Fatal(err)
@@ -242,7 +242,7 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 			if err != nil || manifest.Host != "appleseum.local:8443" {
 				t.Fatalf("InstallUrl manifest = %v (%v), want appleseum.local:8443", manifest, err)
 			}
-			remote, ok := config.RemoteInstallUrl(req, "/manifests/share.plist")
+			remote, ok := config.RemoteInstallUrl(req, "/manifests/hosting.plist")
 			if !ok || remote != directRaw {
 				t.Fatalf("RemoteInstallUrl = (%q, %t), want (%q, true)", remote, ok, directRaw)
 			}
@@ -257,12 +257,12 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 			ManifestPort: "8443",
 		}
 		req := hosting.Request{Host: "localhost:8080"}
-		direct, _ := url.Parse(unlisted.InstallUrl(req, "/manifests/share.plist"))
+		direct, _ := url.Parse(unlisted.InstallUrl(req, "/manifests/hosting.plist"))
 		manifest, _ := url.Parse(direct.Query().Get("url"))
 		if manifest.Hostname() != "localhost" {
 			t.Fatalf("unexpected substitution for unlisted RemoteHost: %s", manifest)
 		}
-		if remote, ok := unlisted.RemoteInstallUrl(req, "/manifests/share.plist"); ok || remote != "" {
+		if remote, ok := unlisted.RemoteInstallUrl(req, "/manifests/hosting.plist"); ok || remote != "" {
 			t.Fatalf("RemoteInstallUrl = (%q, %t), want (\"\", false)", remote, ok)
 		}
 	})
@@ -274,7 +274,7 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 			ManifestPort: "8443",
 		}
 		req := hosting.Request{Host: "127.0.0.1:8080"}
-		if remote, ok := noRemote.RemoteInstallUrl(req, "/manifests/share.plist"); ok || remote != "" {
+		if remote, ok := noRemote.RemoteInstallUrl(req, "/manifests/hosting.plist"); ok || remote != "" {
 			t.Fatalf("RemoteInstallUrl = (%q, %t), want (\"\", false)", remote, ok)
 		}
 	})
@@ -282,7 +282,7 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 	t.Run("non-loopback request preserves its own host", func(t *testing.T) {
 		for _, host := range []string{"192.168.50.10:8080", "appleseum.local:8080"} {
 			req := hosting.Request{Host: host}
-			remote, ok := config.RemoteInstallUrl(req, "/manifests/share.plist")
+			remote, ok := config.RemoteInstallUrl(req, "/manifests/hosting.plist")
 			if !ok {
 				t.Fatalf("RemoteInstallUrl(%q) returned false", host)
 			}
@@ -297,13 +297,13 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 
 	t.Run("public mode keeps request host", func(t *testing.T) {
 		pub := hosting.Config{Public: true, RemoteHost: "appleseum.local", HttpPort: "8080", ManifestPort: "8443"}
-		remote, ok := pub.RemoteInstallUrl(hosting.Request{Host: "apps.example.test"}, "/manifests/share.plist")
+		remote, ok := pub.RemoteInstallUrl(hosting.Request{Host: "apps.example.test"}, "/manifests/hosting.plist")
 		if !ok {
 			t.Fatal("expected ok in public mode")
 		}
 		link, _ := url.Parse(remote)
 		manifest, _ := url.Parse(link.Query().Get("url"))
-		if manifest.String() != "https://apps.example.test/manifests/share.plist" {
+		if manifest.String() != "https://apps.example.test/manifests/hosting.plist" {
 			t.Fatalf("manifest = %s", manifest)
 		}
 	})
@@ -318,7 +318,7 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 			ManifestPort: "8443",
 		}
 		req := hosting.Request{Host: "127.0.0.1:8080", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}
-		link, _ := url.Parse(ishCfg.InstallUrl(req, "/manifests/share.plist"))
+		link, _ := url.Parse(ishCfg.InstallUrl(req, "/manifests/hosting.plist"))
 		manifest, _ := url.Parse(link.Query().Get("url"))
 		if manifest.Hostname() != "7f000001.nip.io" {
 			t.Fatalf("iSH manifest host = %s, want 7f000001.nip.io", manifest.Hostname())
@@ -359,13 +359,13 @@ func TestAutoResolver(t *testing.T) {
 			}
 		}
 		sameReq := hosting.Request{Host: "127.0.0.1:8080", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}
-		link, _ := url.Parse(cfg.InstallUrl(sameReq, "/manifests/share.plist"))
+		link, _ := url.Parse(cfg.InstallUrl(sameReq, "/manifests/hosting.plist"))
 		manifest, _ := url.Parse(link.Query().Get("url"))
 		if manifest.Hostname() != "phone-example.local" || cfg.RequiresManifestHostCheck(sameReq) {
 			t.Fatalf("auto with Bonjour = %s, check=%t", manifest, cfg.RequiresManifestHostCheck(sameReq))
 		}
 		otherReq := hosting.Request{Host: "192.168.50.10:8080", ClientIp: net.ParseIP("192.168.50.11"), LocalIp: net.ParseIP("192.168.50.10")}
-		otherLink, _ := url.Parse(cfg.InstallUrl(otherReq, "/manifests/share.plist"))
+		otherLink, _ := url.Parse(cfg.InstallUrl(otherReq, "/manifests/hosting.plist"))
 		otherManifest, _ := url.Parse(otherLink.Query().Get("url"))
 		if otherManifest.Hostname() != "192.168.50.10" {
 			t.Fatalf("other device host = %s, want 192.168.50.10", otherManifest.Hostname())
@@ -384,23 +384,23 @@ func TestAutoResolver(t *testing.T) {
 			t.Fatalf("missing nip.io alias in Hosts(): %v", cfg.Hosts())
 		}
 		sameReq := hosting.Request{Host: "127.0.0.1:8080", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}
-		link, _ := url.Parse(cfg.InstallUrl(sameReq, "/manifests/share.plist"))
+		link, _ := url.Parse(cfg.InstallUrl(sameReq, "/manifests/hosting.plist"))
 		manifest, _ := url.Parse(link.Query().Get("url"))
 		if manifest.Hostname() != "7f000001.nip.io" || !cfg.RequiresManifestHostCheck(sameReq) {
 			t.Fatalf("auto fallback = %s, check=%t", manifest, cfg.RequiresManifestHostCheck(sameReq))
 		}
 		body, err := cfg.Manifest(hosting.Request{Host: "7f000001.nip.io:8443", ClientIp: net.ParseIP("127.0.0.1"), LocalIp: net.ParseIP("127.0.0.1")}, []hosting.App{{
 			Metadata: ipa.Metadata{Bundle: "test.example.app", Name: "Test", Version: "1.0"},
-			Path:     "/packages/share/app.ipa",
+			Path:     "/packages/hosting/app.ipa",
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := firstManifestAssetUrl(t, body); got != "http://127.0.0.1:8080/packages/share/app.ipa" {
+		if got := firstManifestAssetUrl(t, body); got != "http://127.0.0.1:8080/packages/hosting/app.ipa" {
 			t.Fatalf("IPA URL = %q, want numeric HTTP endpoint", got)
 		}
 		otherReq := hosting.Request{Host: "192.168.50.10:8080", ClientIp: net.ParseIP("192.168.50.11"), LocalIp: net.ParseIP("192.168.50.10")}
-		otherLink, _ := url.Parse(cfg.InstallUrl(otherReq, "/manifests/share.plist"))
+		otherLink, _ := url.Parse(cfg.InstallUrl(otherReq, "/manifests/hosting.plist"))
 		otherManifest, _ := url.Parse(otherLink.Query().Get("url"))
 		if otherManifest.Hostname() != "192.168.50.10" || cfg.RequiresManifestHostCheck(otherReq) {
 			t.Fatalf("other device host = %s, check=%t", otherManifest, cfg.RequiresManifestHostCheck(otherReq))

@@ -24,7 +24,7 @@ const { pagedItems, choosePageSize, navigate, pagination } = useClientPagination
 
 const columns = computed<TableColumn[]>(() => [
   { key: 'name', label: t.value.name, class: 'issue-col-app' },
-  { key: 'reason', label: t.value.shareIssueReason, class: 'issue-col-reason' },
+  { key: 'reason', label: t.value.hostingIssueReason, class: 'issue-col-reason' },
 ])
 </script>
 

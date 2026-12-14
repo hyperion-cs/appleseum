@@ -62,7 +62,7 @@ func TestFiltersBelongToTheirList(t *testing.T) {
 	if (Selection{Filter: &Filter{Delisted: true}}).For(CatalogTable) != nil || (Selection{Filter: &Filter{Mine: true}}).For(LibraryTable) != nil {
 		t.Fatal("a list rejected its own filter")
 	}
-	if (Selection{Filter: &Filter{Mine: true}}).For(CatalogTable) == nil || (Selection{Filter: &Filter{Mine: true}}).For(SharesTable) == nil {
+	if (Selection{Filter: &Filter{Mine: true}}).For(CatalogTable) == nil || (Selection{Filter: &Filter{Mine: true}}).For(HostingTable) == nil {
 		t.Fatal("a list accepted another list's filter")
 	}
 	if (Selection{Ids: []string{"12"}}).For(CatalogTable) != nil || (Selection{Ids: []string{"12"}}).For(LibraryTable) == nil {

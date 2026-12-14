@@ -20,8 +20,8 @@ func TestSqlStructureRejectsInjectedInput(t *testing.T) {
 			q := Query{Sort: attack, Page: paging.Page{Limit: 1}}
 			_, catalog := s.Catalog(ctx, scope, q)
 			_, library := s.Library(ctx, scope, q)
-			_, shares := s.Shares(ctx, scope, q)
-			for _, err := range []error{catalog, library, shares} {
+			_, hostings := s.Hostings(ctx, scope, q)
+			for _, err := range []error{catalog, library, hostings} {
 				if !errors.Is(err, fault.InvalidRequest) {
 					t.Fatalf("sort %q accepted in scope %+v: %v", attack, scope, err)
 				}
@@ -41,7 +41,7 @@ func TestSqlCursorCannotEscapeAccountScope(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	ids := []string{NewId(), NewId()}
-	shares := []string{NewId(), NewId()}
+	hostings := []string{NewId(), NewId()}
 	for i, owner := range []string{"owner", "other"} {
 		if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES(?)", owner); err != nil {
 			t.Fatal(err)
@@ -58,14 +58,14 @@ func TestSqlCursorCannotEscapeAccountScope(t *testing.T) {
 		if _, err := s.conn.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES(?,?,'done')", ids[i], owner); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.CreateShare(ctx, NewShare{Id: shares[i], SessionId: owner, Owner: owner, Name: attack, Packages: []string{ids[i]}, Limit: 8}); err != nil {
+		if err := s.CreateHosting(ctx, NewHosting{Id: hostings[i], SessionId: owner, Owner: owner, Name: attack, Packages: []string{ids[i]}, Limit: 8}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	scope := Scope{Owner: "owner", Public: true}
 	key := paging.Key{Id: NewId(), Value: attack}
 	for _, back := range []bool{false, true} {
-		for _, resource := range []string{"catalog", "library", "shares"} {
+		for _, resource := range []string{"catalog", "library", "hosting"} {
 			p := Query{Sort: "name", Page: paging.Page{Limit: 1, After: &key, Back: back}}
 			switch resource {
 			case "catalog":
@@ -78,10 +78,10 @@ func TestSqlCursorCannotEscapeAccountScope(t *testing.T) {
 				if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Id != ids[0] {
 					t.Fatalf("library cursor escaped scope: %+v, %v", page, err)
 				}
-			case "shares":
-				page, err := s.Shares(ctx, scope, p)
-				if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Id != shares[0] {
-					t.Fatalf("share cursor escaped scope: %+v, %v", page, err)
+			case "hosting":
+				page, err := s.Hostings(ctx, scope, p)
+				if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Id != hostings[0] {
+					t.Fatalf("hosting cursor escaped scope: %+v, %v", page, err)
 				}
 			}
 		}

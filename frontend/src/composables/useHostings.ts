@@ -5,7 +5,7 @@ import { emptyFilter } from '../api/filters.ts'
 import { api } from '../api/http.ts'
 import { createPageCache } from '../api/pageCache.ts'
 import { adjacentPageQueries, nextSortDirection, type PageAction } from '../api/pagination.ts'
-import type { Selection, SelectionResult, SharePage, State } from '../api/types.ts'
+import type { Selection, SelectionResult, HostingPage, State } from '../api/types.ts'
 import { useAlive, useLatest } from './lifetime.ts'
 import { useAction, useReadError } from './useAction.ts'
 import { usePager } from './usePager.ts'
@@ -16,19 +16,19 @@ import { useTableSettings } from './useTableSettings.ts'
 const pollIntervalMs = 2_500
 const searchDelayMs = 250
 
-export function useShares(
+export function useHostings(
   props: Readonly<{ state: State; active: boolean }>,
   events: { changed: () => void; stopped: (ids: string[]) => void },
   errorCode: Ref<string>,
 ) {
   const alive = useAlive()
   const latest = useLatest()
-  const page = ref<SharePage | null>(null)
-  const pager = usePager(() => 'shares', page, resetPage)
+  const page = ref<HostingPage | null>(null)
+  const pager = usePager(() => 'hosting', page, resetPage)
   const selected = ref(new Set<string>())
   const query = ref('')
-  const sort = ref(props.state.tables?.shares?.value.sort ?? 'createdAt')
-  const direction = ref(props.state.tables?.shares?.value.direction ?? 'desc')
+  const sort = ref(props.state.tables?.hosting?.value.sort ?? 'createdAt')
+  const direction = ref(props.state.tables?.hosting?.value.direction ?? 'desc')
   const loading = ref(false)
   const confirming = ref<string[] | null>(null)
   const menu = ref(false)
@@ -36,12 +36,12 @@ export function useShares(
   const readError = useReadError(errorCode)
   const { busy: selecting, run: runSelect } = useAction(errorCode)
   const { busy: stopping, run: runStop } = useAction(errorCode)
-  const compact = computed(() => props.state.shareCount === 1)
+  const compact = computed(() => props.state.hostingCount === 1)
   const { allSelected, someSelected, rememberAll, toggled } = useSelectionSummary(
     selected,
     () => query.value,
   )
-  const pages = createPageCache((key, signal) => api.get<SharePage>('/shares?' + key, signal))
+  const pages = createPageCache((key, signal) => api.get<HostingPage>('/hostings?' + key, signal))
   const {
     start: searchLater,
     stop: cancelSearch,
@@ -101,7 +101,7 @@ export function useShares(
     direction.value = nextSortDirection(sort.value, direction.value, key)
     sort.value = key
     resetPage()
-    tableSettings.save('shares', { sort: sort.value, direction: direction.value })
+    tableSettings.save('hosting', { sort: sort.value, direction: direction.value })
   }
 
   function toggle(id: string) {
@@ -120,7 +120,7 @@ export function useShares(
     if (stopping.value) return
     const search = query.value
     return runSelect(async () => {
-      const result = await api.post<SelectionResult>('/shares/selection', {
+      const result = await api.post<SelectionResult>('/hostings/selection', {
         ids: [],
         filter: emptyFilter({ query: search }),
       } satisfies Selection)
@@ -141,7 +141,7 @@ export function useShares(
     if (!confirming.value?.length) return
     const ids = [...confirming.value]
     return runStop(async () => {
-      await api.post('/shares/stop', { ids })
+      await api.post('/hostings/stop', { ids })
       if (!alive()) return
       selected.value = new Set()
       confirming.value = null
@@ -157,7 +157,7 @@ export function useShares(
   const tableSettings = useTableSettings(
     () => props.state.tables,
     (table, value) => {
-      if (table !== 'shares' || (sort.value === value.sort && direction.value === value.direction))
+      if (table !== 'hosting' || (sort.value === value.sort && direction.value === value.direction))
         return
       sort.value = value.sort
       direction.value = value.direction

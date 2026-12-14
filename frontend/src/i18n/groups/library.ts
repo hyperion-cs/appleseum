@@ -22,7 +22,7 @@ export const ru = {
   importHint: 'Выберите файлы .ipa. До 4 ГиБ на файл.',
   importDropHint: 'Можно также перетащить файлы в это окно.',
   dropIpa: 'Отпустите файлы .ipa для добавления',
-  share: 'Раздать',
+  host: 'Раздать',
   details: 'Детали',
   remove: 'Удалить',
   removeAll: 'Удалить всё',
@@ -30,7 +30,7 @@ export const ru = {
   downloadsEmpty: 'Скачанные приложения появятся здесь.',
   confirmDelete: 'Удалить выбранные приложения?',
   confirmDeleteAll: 'Удалить всё в разделе «Загрузки»?',
-  stopSharesAndDelete: 'Остановить раздачи и удалить',
+  stopHostingsAndDelete: 'Остановить раздачи и удалить',
   deleteText:
     'Файлы будут удалены с этого сервера. Приложения, уже установленные на iPhone/iPad, затронуты не будут.',
   waiting: 'В очереди',
@@ -55,11 +55,11 @@ export const ru = {
   detailsSourceImport: 'Импортировано вручную',
   retryDownload: 'Повторить загрузку',
   mixedSelectionTitle: 'Не все загрузки готовы',
-  mixedShareWarning: (ready: number, total: number) =>
+  mixedHostingWarning: (ready: number, total: number) =>
     `Из ${total} выбранных готово к раздаче ${ready} шт. Незавершённые и неудачные загрузки не попадут в раздачу.`,
   mixedExportWarning: (ready: number, total: number) =>
     `Из ${total} выбранных готово к экспорту ${ready} шт. Незавершённые и неудачные загрузки не попадут в экспорт.`,
-  shareReadyOnly: 'Всё равно раздать',
+  hostReadyOnly: 'Всё равно раздать',
   exportReadyOnly: 'Всё равно экспортировать',
   chooseVersion: 'Выбор версии',
   chooseVersions: 'Выбор версий',
@@ -67,7 +67,7 @@ export const ru = {
   newestDownloaded: 'Новейшая из скачанных',
   allVersions: 'Все версии',
   olderVersionsOnly: 'Только старые',
-  shareVersionHint:
+  hostingVersionHint:
     'Для каждого приложения можно раздать одну версию. По умолчанию выбраны самые свежие — нажмите на приложение, чтобы выбрать другую.',
   exportVersionHint:
     'У части выбранных приложений скачано несколько версий. Нажмите на приложение для точечного выбора.',
@@ -249,7 +249,7 @@ export const en: typeof ru = {
   importHint: 'Choose .ipa files. Up to 4 GiB per file.',
   importDropHint: 'You can also drag and drop files into this window.',
   dropIpa: 'Drop .ipa files to add them',
-  share: 'Start hosting',
+  host: 'Start hosting',
   details: 'Details',
   remove: 'Delete',
   removeAll: 'Delete all',
@@ -257,7 +257,7 @@ export const en: typeof ru = {
   downloadsEmpty: 'Downloaded apps will appear here.',
   confirmDelete: 'Delete selected apps?',
   confirmDeleteAll: 'Delete everything in Downloads?',
-  stopSharesAndDelete: 'Stop hosting and delete',
+  stopHostingsAndDelete: 'Stop hosting and delete',
   deleteText:
     'Files will be deleted from this server. Apps already installed on your iPhone/iPad will not be affected.',
   waiting: 'Queued',
@@ -282,7 +282,7 @@ export const en: typeof ru = {
   detailsSourceImport: 'Imported manually',
   retryDownload: 'Retry download',
   mixedSelectionTitle: 'Some downloads are not ready',
-  mixedShareWarning: (ready: number, total: number) =>
+  mixedHostingWarning: (ready: number, total: number) =>
     ready === 1
       ? `1 of ${total} selected items is ready to host. Incomplete and failed downloads will be skipped.`
       : `${ready} of ${total} selected items are ready to host. Incomplete and failed downloads will be skipped.`,
@@ -290,7 +290,7 @@ export const en: typeof ru = {
     ready === 1
       ? `1 of ${total} selected items is ready to export. Incomplete and failed downloads will be skipped.`
       : `${ready} of ${total} selected items are ready to export. Incomplete and failed downloads will be skipped.`,
-  shareReadyOnly: 'Host ready only',
+  hostReadyOnly: 'Host ready only',
   exportReadyOnly: 'Export ready only',
   chooseVersion: 'Choose version',
   chooseVersions: 'Choose versions',
@@ -298,7 +298,7 @@ export const en: typeof ru = {
   newestDownloaded: 'Newest downloaded',
   allVersions: 'All versions',
   olderVersionsOnly: 'Older versions only',
-  shareVersionHint:
+  hostingVersionHint:
     'One version per app can be hosted. Latest versions are selected by default — click an app to pick another.',
   exportVersionHint:
     'Some selected apps have multiple downloaded versions. Click an app to pick specific versions.',

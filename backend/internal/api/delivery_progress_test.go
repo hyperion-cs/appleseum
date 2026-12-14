@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"appleseum/backend/internal/sharing"
+	"appleseum/backend/internal/hosting"
 	"appleseum/backend/internal/wire"
 )
 
@@ -45,8 +45,8 @@ func TestDeliveryProgressRanges(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				p := new(sharing.Progress)
-				p.Manifest("share", "trace01", []sharing.Package{{Id: "file", Size: 100}})(true)
+				p := new(hosting.Progress)
+				p.Manifest("hosting", "trace01", []hosting.Package{{Id: "file", Size: 100}})(true)
 				req := httptest.NewRequest("GET", "/file.ipa", nil)
 				if test.ranges != "" {
 					req.Header.Set("Range", test.ranges)
@@ -57,12 +57,12 @@ func TestDeliveryProgressRanges(t *testing.T) {
 					destination = &interruptedResponse{response, 43}
 				}
 				response.Header().Set("Content-Type", "application/octet-stream")
-				observed := &deliveryProgress{ResponseWriter: destination, transfer: p.File("share", "trace01", "file", 100)}
+				observed := &deliveryProgress{ResponseWriter: destination, transfer: p.File("hosting", "trace01", "file", 100)}
 				http.ServeContent(observed, req, "file.ipa", time.Time{}, bytes.NewReader(make([]byte, 100)))
 				observed.finish(req)
 				time.Sleep(3 * time.Second)
 				synctest.Wait()
-				got := p.Snapshot("share", "trace01")
+				got := p.Snapshot("hosting", "trace01")
 				want := wire.InstallInterrupted
 				if test.percent == 100 {
 					want = wire.InstallComplete

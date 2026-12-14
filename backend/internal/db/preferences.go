@@ -40,8 +40,8 @@ func (d *Db) Tables(ctx context.Context, sessionId string) (wire.Tables, error) 
 			tables.Store = wire.Saved[wire.StoreView]{Value: wire.StoreView{Sort: sortKey, Direction: dir}, Revision: v.revision}
 		case wire.LibraryTable:
 			tables.Library = wire.Saved[wire.LibraryView]{Value: wire.LibraryView{Sort: v.sort, Direction: v.direction, Mine: v.mine}, Revision: v.revision}
-		case wire.SharesTable:
-			tables.Shares = wire.Saved[wire.ShareView]{Value: wire.ShareView{Sort: v.sort, Direction: v.direction}, Revision: v.revision}
+		case wire.HostingTable:
+			tables.Hosting = wire.Saved[wire.HostingView]{Value: wire.HostingView{Sort: v.sort, Direction: v.direction}, Revision: v.revision}
 		}
 	}
 	return tables, err
@@ -67,9 +67,9 @@ func (d *Db) SaveLibraryView(ctx context.Context, sessionId string, v wire.Libra
 	return wire.Saved[wire.LibraryView]{Value: v, Revision: revision}, err
 }
 
-func (d *Db) SaveShareView(ctx context.Context, sessionId string, v wire.ShareView) (wire.Saved[wire.ShareView], error) {
-	revision, err := d.saveView(ctx, sessionId, view{table: wire.SharesTable, sort: v.Sort, direction: v.Direction})
-	return wire.Saved[wire.ShareView]{Value: v, Revision: revision}, err
+func (d *Db) SaveHostingView(ctx context.Context, sessionId string, v wire.HostingView) (wire.Saved[wire.HostingView], error) {
+	revision, err := d.saveView(ctx, sessionId, view{table: wire.HostingTable, sort: v.Sort, direction: v.Direction})
+	return wire.Saved[wire.HostingView]{Value: v, Revision: revision}, err
 }
 
 func (d *Db) SavePreferences(ctx context.Context, sessionId string, input wire.PreferencesInput) (wire.Preferences, error) {
@@ -88,8 +88,8 @@ func (s Scope) Sortable(table wire.Table, key string) bool {
 		return slices.Contains(wire.StoreSortKeys, key)
 	case wire.LibraryTable:
 		sorts = librarySorts
-	case wire.SharesTable:
-		sorts = s.shareSorts()
+	case wire.HostingTable:
+		sorts = s.hostingSorts()
 	}
 	_, ok := sorts[key]
 	return ok

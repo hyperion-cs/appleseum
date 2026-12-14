@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"appleseum/backend/internal/sharing"
+	"appleseum/backend/internal/hosting"
 )
 
 // deliveryProgress reports the IPA bytes the response writer accepted.
@@ -15,7 +15,7 @@ import (
 // iOS does not request, is delivered but not counted.
 type deliveryProgress struct {
 	http.ResponseWriter
-	transfer                *sharing.Transfer
+	transfer                *hosting.Transfer
 	status                  int
 	offset, written, length int64
 	counting, failed        bool
@@ -68,7 +68,7 @@ func rangeStart(header string) (int64, bool) {
 
 func requestTrace(w http.ResponseWriter, r *http.Request) (string, bool) {
 	trace := r.URL.Query().Get("trace_id")
-	if trace != "" && !sharing.ValidTrace(trace) {
+	if trace != "" && !hosting.ValidTrace(trace) {
 		w.WriteHeader(http.StatusBadRequest)
 		return "", false
 	}

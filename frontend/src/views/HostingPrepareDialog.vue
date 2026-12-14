@@ -6,18 +6,18 @@ import type {
   Account,
   DrmKeySummary,
   Selection,
-  Share,
-  SharePreflight,
-  SharePreflightItem,
+  Hosting,
+  HostingPreflight,
+  HostingPreflightItem,
 } from '../api/types.ts'
 import { useAlive } from '../composables/lifetime.ts'
 import { unbindPackages } from '../composables/unbind.ts'
-import { shareSignatureReason, shareSignatureTone } from '../composables/useCodeSignFormat.ts'
+import { hostingSignatureReason, hostingSignatureTone } from '../composables/useCodeSignFormat.ts'
 import {
-  buildShareTargets,
-  defaultShareTargetValue,
+  buildHostingTargets,
+  defaultHostingTargetValue,
   otherAccountOption,
-  shareTargetSelectOptions,
+  hostingTargetSelectOptions,
 } from '../composables/useDrmTargets.ts'
 import { errorText, t, useErrorMessage } from '../i18n/index.ts'
 import ChoiceSelect from '../components/ChoiceSelect.vue'
@@ -28,16 +28,16 @@ import OneTimeDrmDialog from './OneTimeDrmDialog.vue'
 
 const props = defineProps<{
   selection: Selection
-  initialPreflight: SharePreflight
+  initialPreflight: HostingPreflight
   currentAccount?: Account | null
 }>()
-const emit = defineEmits<{ started: [share: Share]; updated: []; close: [] }>()
+const emit = defineEmits<{ started: [hosting: Hosting]; updated: []; close: [] }>()
 
 const alive = useAlive()
-const preflight = ref<SharePreflight>(props.initialPreflight)
+const preflight = ref<HostingPreflight>(props.initialPreflight)
 const targetValue = ref(
-  defaultShareTargetValue(
-    buildShareTargets(props.initialPreflight, props.currentAccount),
+  defaultHostingTargetValue(
+    buildHostingTargets(props.initialPreflight, props.currentAccount),
     props.initialPreflight.keys,
   ),
 )
@@ -45,10 +45,10 @@ const showAcquireKey = ref(false)
 const acquireHint = ref('')
 
 const { code: errorCode } = useErrorMessage()
-const busyAction = ref<'unbind' | 'share' | 'acquire' | null>(null)
+const busyAction = ref<'unbind' | 'host' | 'acquire' | null>(null)
 const busy = computed(() => busyAction.value !== null)
 
-async function runAction(kind: 'unbind' | 'share' | 'acquire', fn: () => Promise<void>) {
+async function runAction(kind: 'unbind' | 'host' | 'acquire', fn: () => Promise<void>) {
   if (busyAction.value !== null) return
   busyAction.value = kind
   errorCode.value = ''
@@ -61,8 +61,8 @@ async function runAction(kind: 'unbind' | 'share' | 'acquire', fn: () => Promise
   }
 }
 
-const candidates = computed(() => buildShareTargets(preflight.value, props.currentAccount))
-const keyOptions = computed(() => shareTargetSelectOptions(candidates.value))
+const candidates = computed(() => buildHostingTargets(preflight.value, props.currentAccount))
+const keyOptions = computed(() => hostingTargetSelectOptions(candidates.value))
 
 function onSelectTarget(value: string) {
   if (value === otherAccountOption) {
@@ -90,7 +90,7 @@ const hasTargetSelector = computed(
   () => portableItems.value.length > 0 || boundItems.value.length > 0,
 )
 const portableNeedsKey = computed(() => portableItems.value.length > 0 && !selectedKey.value)
-function isForeignBound(item: SharePreflightItem): boolean {
+function isForeignBound(item: HostingPreflightItem): boolean {
   return (
     item.fairPlay === 'bound' &&
     !(targetUserHex.value !== '' && item.sinfUserHex.toLowerCase() === targetUserHex.value)
@@ -124,20 +124,20 @@ const issueRows = computed<IssueRow[]>(() => {
     const reasons: string[] = []
     let tone: 'danger' | 'warning' = 'warning'
     if (item.signature !== 'ok') {
-      reasons.push(shareSignatureReason(item, t.value))
-      tone = shareSignatureTone(item)
+      reasons.push(hostingSignatureReason(item, t.value))
+      tone = hostingSignatureTone(item)
     }
     if (item.fairPlay === 'missing_license') {
-      reasons.push(t.value.shareIssueMissingLicense)
+      reasons.push(t.value.hostingIssueMissingLicense)
       tone = 'danger'
     } else if (isForeignBound(item)) {
       const account = item.accountHint || (item.sinfUserHex ? '0x' + item.sinfUserHex : '')
       if (item.canUnbind && item.canManage) {
-        reasons.push(t.value.shareIssueForeignCanUnbind(account))
+        reasons.push(t.value.hostingIssueForeignCanUnbind(account))
       } else if (!item.canManage) {
         reasons.push(t.value.exportIssueBoundReadOnly(account))
       } else {
-        reasons.push(t.value.shareIssueForeignNeedKey(account))
+        reasons.push(t.value.hostingIssueForeignNeedKey(account))
       }
     }
     if (reasons.length > 0) {
@@ -160,12 +160,12 @@ const issueRows = computed<IssueRow[]>(() => {
 const hasProblems = computed(() => issueRows.value.length > 0)
 
 async function reloadPreflight() {
-  const updated = await api.post<SharePreflight>('/shares/preflight', props.selection)
+  const updated = await api.post<HostingPreflight>('/hostings/preflight', props.selection)
   if (!alive()) return
   preflight.value = updated
-  const nextCandidates = buildShareTargets(updated, props.currentAccount)
+  const nextCandidates = buildHostingTargets(updated, props.currentAccount)
   if (!nextCandidates.some((c) => c.value === targetValue.value)) {
-    targetValue.value = defaultShareTargetValue(nextCandidates, updated.keys)
+    targetValue.value = defaultHostingTargetValue(nextCandidates, updated.keys)
   }
 }
 
@@ -215,10 +215,10 @@ function unbindForeign() {
   })
 }
 
-function confirmShare() {
+function confirmHost() {
   if (portableNeedsKey.value || busy.value) return
-  return runAction('share', async () => {
-    const started = await api.post<Share>('/shares', {
+  return runAction('host', async () => {
+    const started = await api.post<Hosting>('/hostings', {
       ids: props.selection.ids,
       filter: props.selection.filter,
       targetDsid: selectedTarget.value?.dsid ?? '',
@@ -230,23 +230,23 @@ function confirmShare() {
 </script>
 
 <template>
-  <Modal :dismissible="!busy" :title="t.sharePrepareTitle" @close="emit('close')">
-    <div class="share-prepare">
+  <Modal :dismissible="!busy" :title="t.hostingPrepareTitle" @close="emit('close')">
+    <div class="hosting-prepare">
       <label v-if="hasTargetSelector" class="prepare-field">
-        <span>{{ t.shareTargetKey }}</span>
+        <span>{{ t.hostingTargetKey }}</span>
         <ChoiceSelect
           :model-value="targetValue"
-          :label="t.shareTargetKey"
+          :label="t.hostingTargetKey"
           :options="keyOptions"
-          :summary="selectedTarget ? undefined : t.shareTargetNone"
+          :summary="selectedTarget ? undefined : t.hostingTargetNone"
           :disabled="busy || keyOptions.length === 0"
           @update:model-value="onSelectTarget"
         />
-        <small class="prepare-field-hint">{{ t.shareTargetHint }}</small>
+        <small class="prepare-field-hint">{{ t.hostingTargetHint }}</small>
       </label>
 
       <div v-if="portableNeedsKey" class="prepare-card prepare-danger">
-        <p>{{ selectedTarget ? t.sharePortableNeedKeyForSelected : t.sharePortableNeedKey }}</p>
+        <p>{{ selectedTarget ? t.hostingPortableNeedKeyForSelected : t.hostingPortableNeedKey }}</p>
         <div class="prepare-inline-actions">
           <button
             type="button"
@@ -254,7 +254,7 @@ function confirmShare() {
             :disabled="busy"
             @click="openAcquire(selectedTarget?.hint ?? '')"
           >
-            {{ t.shareGetDrmKey }}
+            {{ t.hostingGetDrmKey }}
           </button>
         </div>
       </div>
@@ -263,8 +263,8 @@ function confirmShare() {
         <p>
           {{
             issueRows.length === 0
-              ? t.shareReady(readyCount)
-              : t.shareReadyPartial(readyCount, readyCount + issueRows.length)
+              ? t.hostingReady(readyCount)
+              : t.hostingReadyPartial(readyCount, readyCount + issueRows.length)
           }}
         </p>
       </div>
@@ -275,13 +275,13 @@ function confirmShare() {
         table-class="prepare-table"
         :heading="
           hasInstallBlockers
-            ? t.shareIssuesHeading(issueRows.length)
-            : t.shareWarningsHeading(issueRows.length)
+            ? t.hostingIssuesHeading(issueRows.length)
+            : t.hostingWarningsHeading(issueRows.length)
         "
         :rows="issueRows"
         :unbind-label="
           unbindableForeignItems.length > 0
-            ? t.shareUnbindAll(unbindableForeignItems.length)
+            ? t.hostingUnbindAll(unbindableForeignItems.length)
             : undefined
         "
         :unbinding="busyAction === 'unbind'"
@@ -297,10 +297,10 @@ function confirmShare() {
           type="button"
           class="primary"
           :disabled="busy || portableNeedsKey"
-          @click="confirmShare"
+          @click="confirmHost"
         >
-          <span v-if="busyAction === 'share'" class="spinner"></span>
-          {{ hasProblems ? t.shareAnyway : t.share }}
+          <span v-if="busyAction === 'host'" class="spinner"></span>
+          {{ hasProblems ? t.hostAnyway : t.host }}
         </button>
       </div>
     </div>
@@ -315,7 +315,7 @@ function confirmShare() {
 </template>
 
 <style scoped>
-.share-prepare {
+.hosting-prepare {
   display: flex;
   flex-direction: column;
   gap: var(--s3);

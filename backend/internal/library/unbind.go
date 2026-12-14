@@ -19,7 +19,7 @@ import (
 // and writes a verified AppleseumManifest.json at the ZIP tail.
 // When an IPA has no .sinf but still contains account data in iTunesMetadata.plist,
 // Unbind cleans iTunesMetadata.plist without requiring a DRM key.
-// Any active share referencing id preserves its original .sinf blobs in share_package_sinfs.
+// Any active hosting session referencing id preserves its original .sinf blobs in hosting_package_sinfs.
 func (s *Service) Unbind(ctx context.Context, scope db.Scope, mine bool, id string, auth DetailsAuth) (wire.PackageDetails, error) {
 	if auth.Clear != nil {
 		defer auth.Clear()

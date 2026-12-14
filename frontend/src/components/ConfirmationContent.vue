@@ -9,7 +9,7 @@ withDefaults(
     error?: string
     busy?: boolean
     disabled?: boolean
-    tone?: 'danger' | 'sharing-button'
+    tone?: 'danger' | 'hosting-button'
     icon?: string
   }>(),
   { tone: 'danger' },

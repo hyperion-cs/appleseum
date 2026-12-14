@@ -11,7 +11,7 @@ import (
 const (
 	catalogSearch searchSource = "catalog"
 	packageSearch searchSource = "packages"
-	shareSearch   searchSource = "shares"
+	hostingSearch searchSource = "hostings"
 )
 
 type searchSource string

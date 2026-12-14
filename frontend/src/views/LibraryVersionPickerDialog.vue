@@ -19,7 +19,7 @@ import { formatVersion, purchaseDate } from '../i18n/format.ts'
 import { errorText, t } from '../i18n/index.ts'
 
 const props = defineProps<{
-  mode: 'share' | 'export' | 'delete'
+  mode: 'host' | 'export' | 'delete'
   groups: LibraryVersionGroup[]
   extraDeleteIds?: string[]
   busy: boolean
@@ -28,7 +28,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  confirm: [ids: string[], stopShares?: boolean]
+  confirm: [ids: string[], stopHostings?: boolean]
   change: []
   close: []
 }>()
@@ -50,7 +50,7 @@ const search = ref('')
 const { limit, choosePageSize: setPageSize } = usePageSizing(() => 'versions')
 
 function defaultForGroup(group: LibraryVersionGroup, p: Preset): string[] {
-  if (props.mode === 'share') return group.versions[0] ? [group.versions[0].id] : []
+  if (props.mode === 'host') return group.versions[0] ? [group.versions[0].id] : []
   if (props.mode === 'delete') {
     const manageable = group.versions.filter((v) => v.canManage)
     if (p === 'older') {
@@ -173,7 +173,7 @@ function setGroupSelection(groupId: string, ids: string[]) {
 
 function toggleShortcutVersion(group: LibraryVersionGroup, v: LibraryVersion) {
   if (props.busy || (props.mode === 'delete' && !v.canManage)) return
-  if (props.mode === 'share') {
+  if (props.mode === 'host') {
     choices[group.id] = [v.id]
     emit('change')
     return
@@ -204,13 +204,13 @@ const overLimit = computed(() => resolvedIds.value.length > maxSelectionSize)
 const modalTitle = computed(() => {
   if (props.mode === 'delete' && props.error) return t.value.actionFailed
   if (props.mode === 'delete') return t.value.confirmDelete
-  return isSingleShortcut.value && props.mode === 'share'
+  return isSingleShortcut.value && props.mode === 'host'
     ? t.value.chooseVersion
     : t.value.chooseVersions
 })
 
 const hintText = computed(() => {
-  if (props.mode === 'share') return t.value.shareVersionHint
+  if (props.mode === 'host') return t.value.hostingVersionHint
   if (props.mode === 'export') return t.value.exportVersionHint
   return t.value.deleteVersionHint
 })
@@ -218,7 +218,7 @@ const hintText = computed(() => {
 const actionLabel = computed(() => {
   const count = resolvedIds.value.length
   const base =
-    props.mode === 'share'
+    props.mode === 'host'
       ? t.value.continueAction
       : props.mode === 'export'
         ? t.value.exportAction
@@ -226,9 +226,9 @@ const actionLabel = computed(() => {
   return `${base} ${t.value.countInParens(count)}`
 })
 
-const showSharedDeleteError = computed(
+const showHostedDeleteError = computed(
   () =>
-    props.mode === 'delete' && (props.error === 'shared_files' || props.busyTask === 'forceDelete'),
+    props.mode === 'delete' && (props.error === 'hosted_files' || props.busyTask === 'forceDelete'),
 )
 </script>
 
@@ -251,7 +251,7 @@ const showSharedDeleteError = computed(
         <p v-if="mode === 'delete'" class="picker-hint">{{ t.deleteText }}</p>
         <LibraryVersionTable
           :versions="multiGroups[0].versions"
-          :mode="mode === 'share' ? 'single' : 'multi'"
+          :mode="mode === 'host' ? 'single' : 'multi'"
           :selected="choices[multiGroups[0].id] ?? []"
           :is-product="Boolean(multiGroups[0].productId)"
           :require-manage="mode === 'delete'"
@@ -333,13 +333,13 @@ const showSharedDeleteError = computed(
 
       <p v-if="overLimit" class="error" role="alert">{{ errorText('selection_too_large') }}</p>
       <p v-else-if="error" class="error" role="alert">
-        {{ errorText(showSharedDeleteError ? 'shared_files' : error) }}
+        {{ errorText(showHostedDeleteError ? 'hosted_files' : error) }}
       </p>
 
       <div class="modal-actions">
         <button type="button" :disabled="busy" @click="emit('close')">{{ t.cancel }}</button>
         <button
-          v-if="showSharedDeleteError"
+          v-if="showHostedDeleteError"
           type="button"
           class="danger"
           :disabled="busy || !resolvedIds.length || overLimit"
@@ -348,7 +348,7 @@ const showSharedDeleteError = computed(
         >
           <span v-if="busyTask === 'forceDelete'" class="spinner"></span>
           <Icon v-else name="stop" :size="18" />
-          {{ t.stopSharesAndDelete }}
+          {{ t.stopHostingsAndDelete }}
         </button>
         <button
           v-else
@@ -369,7 +369,7 @@ const showSharedDeleteError = computed(
       :app-name="editingGroup.name"
       :app-icon="editingGroup.icon"
       :versions="editingGroup.versions"
-      :mode="mode === 'share' ? 'single' : 'multi'"
+      :mode="mode === 'host' ? 'single' : 'multi'"
       :selected="choices[editingGroup.id] ?? []"
       :is-product="Boolean(editingGroup.productId)"
       :require-manage="mode === 'delete'"

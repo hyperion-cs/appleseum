@@ -367,7 +367,7 @@ await store.loadStores()
           </button>
           <button
             type="button"
-            class="sharing-button"
+            class="hosting-button"
             :disabled="
               store.busy.value ||
               !store.overview.value?.hasToken ||
@@ -613,7 +613,7 @@ await store.loadStores()
       v-if="publishConfirm && store.selectedRepo.value"
       :title="t.storePublishConfirmTitle"
       :action="t.storePublishAction"
-      tone="sharing-button"
+      tone="hosting-button"
       icon="upload"
       :busy="store.busy.value"
       :error="errorCode"

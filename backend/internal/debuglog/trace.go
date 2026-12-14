@@ -126,7 +126,7 @@ func (s *Service) Trace(source string, handler http.Handler) http.Handler {
 // quiet paths are polls, assets and the journal itself, which would flood it.
 func quiet(path string) bool {
 	return path == "/debug" || path == "/api/state" || path == "/api/health" ||
-		(strings.HasPrefix(path, "/api/shares/") && strings.Contains(path, "/progress/")) ||
+		(strings.HasPrefix(path, "/api/hostings/") && strings.Contains(path, "/progress/")) ||
 		strings.HasPrefix(path, "/api/debug") || strings.HasPrefix(path, "/assets/")
 }
 
@@ -147,11 +147,11 @@ func (s *Service) target(source string, r *http.Request) string {
 	switch {
 	case source == "Hosting" && strings.HasPrefix(r.URL.Path, "/packages/"):
 		if strings.HasSuffix(r.URL.Path, ".png") {
-			return "/packages/{share}/{file}.png"
+			return "/packages/{hosting}/{file}.png"
 		}
-		return "/packages/{share}/{file}.ipa"
+		return "/packages/{hosting}/{file}.ipa"
 	case source == "Hosting" && strings.HasPrefix(r.URL.Path, "/manifests/"):
-		return "/manifests/{share}.plist"
+		return "/manifests/{hosting}.plist"
 	case target == "/" && s.webFile(strings.TrimPrefix(r.URL.Path, "/")):
 		return r.URL.Path
 	}

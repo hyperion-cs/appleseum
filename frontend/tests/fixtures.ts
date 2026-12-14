@@ -10,7 +10,7 @@ import type {
   LibrarySelectionResult,
   PackageDetails,
   Selection,
-  SharePreflight,
+  HostingPreflight,
   State,
 } from '../src/api/types'
 
@@ -98,8 +98,13 @@ export async function fakeApi(
   let signed = signedIn,
     logins = 0,
     signedInAt = ''
-  let activeShare: { id: string; url: string; qrUrl: string; count: number; icon: string } | null =
-    null
+  let activeHosting: {
+    id: string
+    url: string
+    qrUrl: string
+    count: number
+    icon: string
+  } | null = null
   let drmKeys: DrmKeySummary[] = [
     {
       dsid: account.id,
@@ -113,7 +118,7 @@ export async function fakeApi(
   ]
   const overrides: StateOverrides = {}
   const tables: State['tables'] = {
-    shares: { value: { sort: 'createdAt', direction: 'desc' }, revision: 1 },
+    hosting: { value: { sort: 'createdAt', direction: 'desc' }, revision: 1 },
     catalog: { value: { sort: 'name', direction: 'asc', delisted: true }, revision: 1 },
     store: { value: { sort: 'name', direction: 'asc' }, revision: 1 },
     library: { value: { sort: 'name', direction: 'asc', mine: true }, revision: 1 },
@@ -147,7 +152,7 @@ export async function fakeApi(
             ...catalogState,
           },
           downloadsActive: false,
-          shareCount: activeShare ? 1 : 0,
+          hostingCount: activeHosting ? 1 : 0,
           tables,
           preferences,
           ...rest,
@@ -482,27 +487,27 @@ export async function fakeApi(
       })
       return
     }
-    if (path === '/api/shares' && request.method() === 'GET') {
+    if (path === '/api/hostings' && request.method() === 'GET') {
       await route.fulfill({
         json: {
-          items: activeShare
-            ? [{ ...activeShare, name: 'Test app', owner: '', createdAt: '2026-11-09T12:00:00Z' }]
+          items: activeHosting
+            ? [{ ...activeHosting, name: 'Test app', owner: '', createdAt: '2026-11-09T12:00:00Z' }]
             : [],
-          total: activeShare ? 1 : 0,
+          total: activeHosting ? 1 : 0,
           next: false,
           previous: false,
         },
       })
       return
     }
-    if (path === '/api/shares/stop') {
-      activeShare = null
+    if (path === '/api/hostings/stop') {
+      activeHosting = null
       await route.fulfill({ status: 204 })
       return
     }
-    if (/^\/api\/shares\/test-share\/progress\/[a-z0-9]{7}$/.test(path)) {
+    if (/^\/api\/hostings\/test-hosting\/progress\/[a-z0-9]{7}$/.test(path)) {
       await route.fulfill(
-        activeShare
+        activeHosting
           ? {
               json: { stage: 'waiting', percent: 0, skipped: 0 } satisfies InstallationProgress,
             }
@@ -510,13 +515,13 @@ export async function fakeApi(
       )
       return
     }
-    if (path === '/api/shares/test-share' && request.method() === 'GET') {
+    if (path === '/api/hostings/test-hosting' && request.method() === 'GET') {
       await route.fulfill(
-        activeShare ? { json: activeShare } : { status: 404, json: { code: 'not_found' } },
+        activeHosting ? { json: activeHosting } : { status: 404, json: { code: 'not_found' } },
       )
       return
     }
-    if (path === '/api/shares/preflight' && request.method() === 'POST') {
+    if (path === '/api/hostings/preflight' && request.method() === 'POST') {
       await route.fulfill({
         json: {
           items: [
@@ -541,20 +546,20 @@ export async function fakeApi(
           ],
           keys: drmKeys,
           currentAccountUserHex: drmKeys[0]?.userHex ?? '12345678',
-        } satisfies SharePreflight,
+        } satisfies HostingPreflight,
       })
       return
     }
-    if (path === '/api/shares') {
-      activeShare = {
-        id: 'test-share',
+    if (path === '/api/hostings') {
+      activeHosting = {
+        id: 'test-hosting',
         url: 'itms-services://localhost/?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
         qrUrl:
           'itms-services://?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
         count: 1,
         icon: '',
       }
-      await route.fulfill({ status: 201, json: activeShare })
+      await route.fulfill({ status: 201, json: activeHosting })
       return
     }
     if (path === '/api/catalog/selection' || path === '/api/library/selection') {
@@ -659,8 +664,8 @@ export async function fakeApi(
       overrides.catalog = { ...overrides.catalog, ...catalog }
     },
 
-    setShare: (value: typeof activeShare) => {
-      activeShare = value
+    setHosting: (value: typeof activeHosting) => {
+      activeHosting = value
     },
   }
 }

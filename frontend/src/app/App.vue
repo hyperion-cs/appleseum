@@ -101,7 +101,7 @@ const workspace = computed(() =>
 )
 const catalogSection = ref<CatalogSection>(readCatalogSection())
 watch(catalogSection, writeCatalogSection)
-const librarySection = ref<'downloads' | 'shares'>('downloads')
+const librarySection = ref<'downloads' | 'hosting'>('downloads')
 const downloadsStarted = ref(0)
 
 function showDownloads() {
@@ -110,9 +110,9 @@ function showDownloads() {
 }
 
 watch(
-  () => session.authenticated && session.current?.shareCount,
-  (shares) => {
-    if (!shares) librarySection.value = 'downloads'
+  () => session.authenticated && session.current?.hostingCount,
+  (hosting) => {
+    if (!hosting) librarySection.value = 'downloads'
   },
 )
 

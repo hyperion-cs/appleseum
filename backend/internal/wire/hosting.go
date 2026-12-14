@@ -1,6 +1,6 @@
 package wire
 
-type ShareItem struct {
+type HostingItem struct {
 	Id         string `json:"id"`
 	Name       string `json:"name"`
 	Icon       string `json:"icon"`
@@ -12,33 +12,33 @@ type ShareItem struct {
 	ReleasedAt string `json:"releasedAt"`
 }
 
-type Share struct {
-	Cursor        string      `json:"cursor"`
-	Owner         string      `json:"owner"`
-	TargetAccount string      `json:"targetAccount"`
-	CreatedAt     string      `json:"createdAt"`
-	Name          string      `json:"name"`
-	Icon          string      `json:"icon"`
-	Id            string      `json:"id"`
-	Url           string      `json:"url"`
-	QrUrl         string      `json:"qrUrl,omitempty"`
-	Count         int         `json:"count"`
-	Items         []ShareItem `json:"items"`
+type Hosting struct {
+	Cursor        string        `json:"cursor"`
+	Owner         string        `json:"owner"`
+	TargetAccount string        `json:"targetAccount"`
+	CreatedAt     string        `json:"createdAt"`
+	Name          string        `json:"name"`
+	Icon          string        `json:"icon"`
+	Id            string        `json:"id"`
+	Url           string        `json:"url"`
+	QrUrl         string        `json:"qrUrl,omitempty"`
+	Count         int           `json:"count"`
+	Items         []HostingItem `json:"items"`
 }
 
-type SharePage = Page[Share]
+type HostingPage = Page[Hosting]
 
-type ShareRequest struct {
+type HostingRequest struct {
 	Ids        []string `json:"ids"`
 	Filter     *Filter  `json:"filter"`
 	TargetDsid string   `json:"targetDsid"`
 }
 
-func (r ShareRequest) Selection() Selection {
+func (r HostingRequest) Selection() Selection {
 	return Selection{Ids: r.Ids, Filter: r.Filter}
 }
 
-type SharePreflightItem struct {
+type HostingPreflightItem struct {
 	Id                     string                  `json:"id"`
 	Name                   string                  `json:"name"`
 	Icon                   string                  `json:"icon"`
@@ -59,18 +59,18 @@ type SharePreflightItem struct {
 	CertExpired            bool                    `json:"certExpired"`
 }
 
-type SharePreflight struct {
-	Items                 []SharePreflightItem `json:"items"`
-	Keys                  []DrmKeySummary      `json:"keys"`
-	CurrentAccountUserHex string               `json:"currentAccountUserHex"`
+type HostingPreflight struct {
+	Items                 []HostingPreflightItem `json:"items"`
+	Keys                  []DrmKeySummary        `json:"keys"`
+	CurrentAccountUserHex string                 `json:"currentAccountUserHex"`
 }
 
 // InstallationProgress reports delivery observed by the server, not iOS installation.
-// Percent weighs every package of the share by its size.
+// Percent weighs every package of the hosting session by its size.
 type InstallationProgress struct {
 	Stage   InstallationStage `json:"stage"`
 	Percent int               `json:"percent"`
-	// Skipped counts the share's apps the device never requested once delivery
+	// Skipped counts the hosting session's apps the device never requested once delivery
 	// is complete; iOS does not download an app that is already installed.
 	Skipped int `json:"skipped"`
 }

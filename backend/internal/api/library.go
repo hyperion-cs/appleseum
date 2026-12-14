@@ -300,7 +300,7 @@ func (a *Server) deleteFiles(r *http.Request, v visit, input wire.LibraryDeleteR
 	if a.store != nil {
 		a.store.EnsureProjections(r.Context())
 	}
-	return none{}, a.library.Delete(r.Context(), v.actor.Scope(), v.actor.ShareScope(), sel, input.StopShares)
+	return none{}, a.library.Delete(r.Context(), v.actor.Scope(), v.actor.HostingScope(), sel, input.StopHostings)
 }
 
 func (a *Server) resolveDrmTarget(r *http.Request, v visit, targetDsid string) func() (ipa.TargetKey, error) {

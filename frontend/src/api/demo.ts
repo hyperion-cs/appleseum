@@ -7,9 +7,9 @@ import deviceModels from '../../../applekit/assets/device-models.json' with { ty
 import macOsVersions from '../../../applekit/assets/macos-versions.json' with { type: 'json' }
 import type { UploadProgress } from './upload.ts'
 import type {
-  Share,
-  SharePreflight,
-  ShareRequest,
+  Hosting,
+  HostingPreflight,
+  HostingRequest,
   CatalogItem,
   DownloadRequest,
   DrmKeyExport,
@@ -127,9 +127,9 @@ export function createDemo(now: () => number = Date.now) {
     catalog: { status: 'ready', progress: 100, error: '', cached: true },
     storageError: '',
     downloadsActive: library.some((file) => file.status === 'downloading'),
-    shareCount: 0,
+    hostingCount: 0,
     tables: {
-      shares: { value: { sort: 'createdAt', direction: 'desc' }, revision: 1 },
+      hosting: { value: { sort: 'createdAt', direction: 'desc' }, revision: 1 },
       catalog: { value: { sort: 'purchasedAt', direction: 'desc', delisted: true }, revision: 1 },
       store: { value: { sort: 'name', direction: 'asc' }, revision: 1 },
       library: { value: { sort: 'createdAt', direction: 'desc', mine: true }, revision: 1 },
@@ -194,8 +194,8 @@ export function createDemo(now: () => number = Date.now) {
   }
 
   const transfers = new Map<string, { file: LibraryItem; startedAt: number }>()
-  let shares: Share[] = []
-  const shareFiles = new Map<string, string[]>()
+  let hostings: Hosting[] = []
+  const hostingFiles = new Map<string, string[]>()
   const unboundIds = new Set<string>()
   const storeDownloadedIds = new Set<string>()
   const account = state.account
@@ -220,7 +220,7 @@ export function createDemo(now: () => number = Date.now) {
   const saved = readSaved('preferences') as PreferencesInput | null
   if (saved && ['en', 'ru'].includes(saved.language) && ['light', 'dark'].includes(saved.theme))
     Object.assign(state.preferences, saved)
-  for (const resource of ['catalog', 'store', 'library', 'shares'] as const) {
+  for (const resource of ['catalog', 'store', 'library', 'hosting'] as const) {
     const value = readSaved('table-settings.' + resource) as
       State['tables'][typeof resource]['value'] | null
     if (value && typeof value.sort === 'string' && ['asc', 'desc'].includes(value.direction))
@@ -464,15 +464,15 @@ export function createDemo(now: () => number = Date.now) {
     )
   }
 
-  function matchingShares(query = '') {
+  function matchingHostings(query = '') {
     const trimmed = query.trim()
-    if (!trimmed) return shares
+    if (!trimmed) return hostings
     const prepared = prepareSearchQuery(trimmed)
-    return shares.filter((share) =>
+    return hostings.filter((hosting) =>
       matchesSearch(
         [
-          share.owner,
-          ...(shareFiles.get(share.id) ?? []).map(
+          hosting.owner,
+          ...(hostingFiles.get(hosting.id) ?? []).map(
             (id) => library.find((file) => file.id === id)?.name ?? '',
           ),
         ],
@@ -584,7 +584,7 @@ export function createDemo(now: () => number = Date.now) {
       (body as DownloadRequest | undefined)?.selection ?? (body as Selection | undefined)
     const search = params.get('q') ?? selection?.filter?.query ?? ''
     if (
-      /^\/(catalog|store|library|shares|downloads)(\/|$)/.test(route!) &&
+      /^\/(catalog|store|library|hostings|downloads)(\/|$)/.test(route!) &&
       (typeof search !== 'string' || (search && [...search].length < minSearchLength))
     )
       return failure('invalid_request', 400)
@@ -592,7 +592,7 @@ export function createDemo(now: () => number = Date.now) {
       return failure('selection_too_large', 400)
     switch (method + ' ' + route) {
       case 'GET /state': {
-        state.shareCount = shares.length
+        state.hostingCount = hostings.length
         return json(state)
       }
       case 'GET /update': {
@@ -603,9 +603,9 @@ export function createDemo(now: () => number = Date.now) {
           publishedAt: '',
         })
       }
-      case 'GET /shares': {
-        const items = matchingShares(params.get('q') ?? '')
-        const key = (params.get('sort') || 'createdAt') as keyof Share
+      case 'GET /hostings': {
+        const items = matchingHostings(params.get('q') ?? '')
+        const key = (params.get('sort') || 'createdAt') as keyof Hosting
         return json(page(items, params, (item) => item[key]))
       }
       case 'GET /profile': {
@@ -730,7 +730,7 @@ export function createDemo(now: () => number = Date.now) {
       case 'PUT /table-settings/catalog':
       case 'PUT /table-settings/store':
       case 'PUT /table-settings/library':
-      case 'PUT /table-settings/shares': {
+      case 'PUT /table-settings/hosting': {
         const resource = route.split('/').at(-1) as keyof State['tables']
         const value = body as State['tables'][typeof resource]['value']
         const tables = state.tables as unknown as Record<
@@ -867,14 +867,14 @@ export function createDemo(now: () => number = Date.now) {
       case 'POST /library/delete': {
         const payload = body as LibraryDeleteRequest
         const removed = new Set(selectedLibrary(payload).map((file) => file.id))
-        const conflictingShares = shares.filter((share) =>
-          shareFiles.get(share.id)?.some((key) => removed.has(key)),
+        const conflictingHostings = hostings.filter((hosting) =>
+          hostingFiles.get(hosting.id)?.some((key) => removed.has(key)),
         )
-        if (conflictingShares.length) {
-          if (!payload.stopShares) return failure('shared_files', 409)
-          const stopped = new Set(conflictingShares.map((share) => share.id))
-          shares = shares.filter((share) => !stopped.has(share.id))
-          for (const id of stopped) shareFiles.delete(id)
+        if (conflictingHostings.length) {
+          if (!payload.stopHostings) return failure('hosted_files', 409)
+          const stopped = new Set(conflictingHostings.map((hosting) => hosting.id))
+          hostings = hostings.filter((hosting) => !stopped.has(hosting.id))
+          for (const id of stopped) hostingFiles.delete(id)
         }
         library = library.filter((file) => !removed.has(file.id))
         for (const key of removed) {
@@ -884,17 +884,17 @@ export function createDemo(now: () => number = Date.now) {
         reschedule()
         return empty()
       }
-      case 'POST /shares/selection': {
-        const ids = matchingShares((body as Selection).filter?.query).map((share) => share.id)
+      case 'POST /hostings/selection': {
+        const ids = matchingHostings((body as Selection).filter?.query).map((hosting) => hosting.id)
         return ids.length > maxSelectionSize ? failure('selection_too_large', 400) : json({ ids })
       }
-      case 'POST /shares/stop': {
+      case 'POST /hostings/stop': {
         const ids = new Set((body as Selection).ids)
-        shares = shares.filter((share) => !ids.has(share.id))
-        for (const id of ids) shareFiles.delete(id)
+        hostings = hostings.filter((hosting) => !ids.has(hosting.id))
+        for (const id of ids) hostingFiles.delete(id)
         return empty()
       }
-      case 'POST /shares/preflight': {
+      case 'POST /hostings/preflight': {
         const selected = selectedLibrary(body as Selection)
         if (!selected.length) return failure('invalid_selection', 400)
         if (selected.some((file) => file.status !== 'done'))
@@ -903,7 +903,7 @@ export function createDemo(now: () => number = Date.now) {
           drmKeys.find((item) => item.dsid === state.account?.id)?.userHex ??
           drmKeys[0]?.userHex ??
           '12345678'
-        const preflight: SharePreflight = {
+        const preflight: HostingPreflight = {
           items: selected.map((file) => {
             const isUnbound = unboundIds.has(file.id)
             return {
@@ -937,8 +937,8 @@ export function createDemo(now: () => number = Date.now) {
         }
         return json(preflight)
       }
-      case 'POST /shares': {
-        const req = body as ShareRequest
+      case 'POST /hostings': {
+        const req = body as HostingRequest
         const selected = req.filter
           ? matching(groupedLibrary(), req.filter.query ?? '')
           : selectedLibrary({ ids: req.ids, filter: null })
@@ -959,16 +959,16 @@ export function createDemo(now: () => number = Date.now) {
           ? `${targetKey.label || targetKey.dsid}; 0x${targetKey.userHex}`
           : ''
         if (
-          shares.some(
+          hostings.some(
             (existing) =>
               existing.targetAccount === targetAccount &&
-              JSON.stringify(shareFiles.get(existing.id) ?? []) === JSON.stringify(ids),
+              JSON.stringify(hostingFiles.get(existing.id) ?? []) === JSON.stringify(ids),
           )
         )
-          return failure('sharing_duplicate', 409)
-        if (shares.length >= 8) return failure('sharing_limit', 409)
+          return failure('hosting_duplicate', 409)
+        if (hostings.length >= 8) return failure('hosting_limit', 409)
         const key = randomId()
-        const share: Share = {
+        const hosting: Hosting = {
           cursor: '',
           owner: state.account?.email ?? '',
           targetAccount,
@@ -991,9 +991,9 @@ export function createDemo(now: () => number = Date.now) {
             releasedAt: file.releasedAt,
           })),
         }
-        shareFiles.set(key, ids)
-        shares.push(share)
-        return json(share, 201)
+        hostingFiles.set(key, ids)
+        hostings.push(hosting)
+        return json(hosting, 201)
       }
       case 'POST /store/selection': {
         return json({ ids: selectDemoStoreBundleIds(body as Selection) })
@@ -1455,11 +1455,11 @@ export function createDemo(now: () => number = Date.now) {
       if (!item) return failure('not_found', 404)
       return json(demoPackageDetails(item, unboundIds.has(item.id)))
     }
-    if (method === 'GET' && route.startsWith('/shares/')) {
-      const share = shares.find((share) => share.id === route.split('/')[2])
-      if (share && /^\/shares\/[^/]+\/progress\/[a-z0-9]{7}$/.test(route))
+    if (method === 'GET' && route.startsWith('/hostings/')) {
+      const hosting = hostings.find((hosting) => hosting.id === route.split('/')[2])
+      if (hosting && /^\/hostings\/[^/]+\/progress\/[a-z0-9]{7}$/.test(route))
         return json({ stage: 'waiting', percent: 0, skipped: 0 } satisfies InstallationProgress)
-      return share ? json(share) : failure('not_found', 404)
+      return hosting ? json(hosting) : failure('not_found', 404)
     }
     return failure('operation_unavailable', 403)
   }

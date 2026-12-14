@@ -14,7 +14,7 @@ function progress(stage: InstallationProgress['stage'] = 'waiting', percent = 0,
   return { stage, percent, skipped } satisfies InstallationProgress
 }
 
-// count is the number of apps in the share the dialog opens for.
+// count is the number of apps in the hosting session the dialog opens for.
 async function openInstallation(page: Page, count = 1) {
   await page.clock.install()
   await page.addInitScript(() => {
@@ -31,21 +31,21 @@ async function openInstallation(page: Page, count = 1) {
   })
   await fakeApi(page)
   if (count > 1) {
-    const share = {
-      id: 'test-share',
+    const hosting = {
+      id: 'test-hosting',
       url: 'itms-services://localhost/?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
       count,
       icon: '',
     }
-    await page.route('**/api/shares', (route) =>
+    await page.route('**/api/hostings', (route) =>
       route.request().method() === 'POST'
-        ? route.fulfill({ status: 201, json: share })
+        ? route.fulfill({ status: 201, json: hosting })
         : route.fallback(),
     )
-    await page.route('**/api/shares/test-share', (route) => route.fulfill({ json: share }))
+    await page.route('**/api/hostings/test-hosting', (route) => route.fulfill({ json: hosting }))
   }
   const control = { status: progress(), unavailable: false, traces: [] as string[] }
-  await page.route('**/api/shares/*/progress/*', (route) => {
+  await page.route('**/api/hostings/*/progress/*', (route) => {
     control.traces.push(new URL(route.request().url()).pathname.split('/').at(-1)!)
     return route.fulfill(
       control.unavailable
@@ -262,7 +262,7 @@ for (const failure of [
   })
 }
 
-test('copy failure replaces the share dialog without starting installation observation', async ({
+test('copy failure replaces the hosting dialog without starting installation observation', async ({
   page,
 }) => {
   const { dialog, control } = await openInstallation(page)

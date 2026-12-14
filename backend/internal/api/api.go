@@ -16,16 +16,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hyperion-cs/appleseum/applekit/hosting"
+	applehosting "github.com/hyperion-cs/appleseum/applekit/hosting"
 
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/debuglog"
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/hosting"
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/session"
-	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/storeadmin"
 	"appleseum/backend/internal/storeclient"
 	"appleseum/backend/internal/updatecheck"
@@ -48,29 +48,29 @@ type Config struct {
 	// UpdateChecker checks GitHub for newer releases.
 	UpdateChecker *updatecheck.Service
 	// Install describes the addresses installation links may use.
-	Install hosting.Config
+	Install applehosting.Config
 	// Web holds the built interface; nil serves the API only.
 	Web fs.FS
-	// Lookup resolves a manifest host before sharing; nil uses the system resolver.
+	// Lookup resolves a manifest host before hosting; nil uses the system resolver.
 	Lookup func(context.Context, string) ([]net.IPAddr, error)
 	Report func(operation string, err error)
 }
 
-// Server answers the JSON API and serves the interface and shared files.
+// Server answers the JSON API and serves the interface and hosted files.
 type Server struct {
-	cfg        Config
-	registry   *session.Registry
-	db         *db.Db
-	library    *library.Service
-	debug      *debuglog.Service
-	storeAdmin *storeadmin.Service
-	store      *storeclient.Service
-	updates    *updatecheck.Service
-	limiter    *Limiter
-	mux        *http.ServeMux
-	routes     []route
-	progress   sharing.Progress
-	shareActivity sharing.Activity
+	cfg             Config
+	registry        *session.Registry
+	db              *db.Db
+	library         *library.Service
+	debug           *debuglog.Service
+	storeAdmin      *storeadmin.Service
+	store           *storeclient.Service
+	updates         *updatecheck.Service
+	limiter         *Limiter
+	mux             *http.ServeMux
+	routes          []route
+	progress        hosting.Progress
+	hostingActivity hosting.Activity
 
 	// Requests in flight; Wait returns after the last one that was accepted.
 	mu           sync.Mutex
@@ -109,7 +109,7 @@ func (a *Server) iconUrl(name string) string {
 	return a.prefixed(library.IconUrl(name))
 }
 
-// Handler serves the interface, the API and, in public mode, shared files.
+// Handler serves the interface, the API and, in public mode, hosted files.
 func (a *Server) Handler() http.Handler {
 	front := a.debug.Trace("API", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.allowed(r.Host, false) {
@@ -170,7 +170,7 @@ func (a *Server) Handler() http.Handler {
 	}))
 }
 
-// Distribution serves installation manifests and shared files on the HTTPS listener.
+// Distribution serves installation manifests and hosted files on the HTTPS listener.
 func (a *Server) Distribution() http.Handler { return a.tracked(a.delivery()) }
 
 // BeginShutdown refuses new requests; Wait returns when accepted ones finished.
@@ -182,52 +182,52 @@ func (a *Server) BeginShutdown() {
 
 func (a *Server) Wait() { a.flights.Wait() }
 
-func (a *Server) touchShare(id string) {
+func (a *Server) touchHosting(id string) {
 	if a.cfg.Public {
-		a.shareActivity.Touch(id)
+		a.hostingActivity.Touch(id)
 	}
 }
 
-func (a *Server) beginShareDelivery(id string) func() {
+func (a *Server) beginHostingDelivery(id string) func() {
 	if !a.cfg.Public {
 		return func() {}
 	}
-	return a.shareActivity.Begin(id)
+	return a.hostingActivity.Begin(id)
 }
 
-func (a *Server) forgetShares(ids ...string) {
+func (a *Server) forgetHostings(ids ...string) {
 	if a.cfg.Public {
-		a.shareActivity.Forget(ids...)
+		a.hostingActivity.Forget(ids...)
 	}
 }
 
-// SweepIdleShares stops shares in public mode that have been inactive for at least timeout.
-func (a *Server) SweepIdleShares(ctx context.Context, timeout time.Duration) error {
+// SweepIdleHostings stops hosting sessions in public mode that have been inactive for at least timeout.
+func (a *Server) SweepIdleHostings(ctx context.Context, timeout time.Duration) error {
 	if !a.cfg.Public || timeout <= 0 {
 		return nil
 	}
-	expired := a.shareActivity.Expired(timeout)
+	expired := a.hostingActivity.Expired(timeout)
 	if len(expired) == 0 {
 		return nil
 	}
-	removed, err := a.db.ExpireShares(ctx, expired)
+	removed, err := a.db.ExpireHostings(ctx, expired)
 	if err != nil {
 		return err
 	}
-	a.shareActivity.ForgetIdle(expired, timeout)
+	a.hostingActivity.ForgetIdle(expired, timeout)
 	if removed > 0 {
-		rawlog.Log("shares auto-stopped count=%d timeout=%s", removed, timeout)
+		rawlog.Log("hostings auto-stopped count=%d timeout=%s", removed, timeout)
 	}
 	return nil
 }
 
-// RunShareSweeper periodically expires inactive public shares until ctx is canceled.
-func (a *Server) RunShareSweeper(ctx context.Context, timeout, interval time.Duration) {
+// RunHostingSweeper periodically expires inactive public hosting sessions until ctx is canceled.
+func (a *Server) RunHostingSweeper(ctx context.Context, timeout, interval time.Duration) {
 	if !a.cfg.Public {
 		return
 	}
-	timeout = cmp.Or(timeout, sharing.PublicShareIdleTimeout)
-	interval = cmp.Or(interval, sharing.PublicShareSweepInterval)
+	timeout = cmp.Or(timeout, hosting.PublicHostingIdleTimeout)
+	interval = cmp.Or(interval, hosting.PublicHostingSweepInterval)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -235,8 +235,8 @@ func (a *Server) RunShareSweeper(ctx context.Context, timeout, interval time.Dur
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := a.SweepIdleShares(ctx, timeout); err != nil && ctx.Err() == nil {
-				a.report("shares_expiry", err)
+			if err := a.SweepIdleHostings(ctx, timeout); err != nil && ctx.Err() == nil {
+				a.report("hostings_expiry", err)
 			}
 		}
 	}

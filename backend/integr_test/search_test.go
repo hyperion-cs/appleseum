@@ -13,13 +13,13 @@ func TestSearchMinimumAcrossHttpRoutes(t *testing.T) {
 	h.login(t, "first")
 	h.refresh(t)
 	for _, query := range []string{"a", "я", "🙂"} {
-		for _, path := range []string{"/api/catalog", "/api/library", "/api/shares"} {
+		for _, path := range []string{"/api/catalog", "/api/library", "/api/hostings"} {
 			h.request(t, "GET", path+"?q="+url.QueryEscape(query), nil, 400, nil)
 		}
 		for _, resource := range []wire.Table{wire.CatalogTable, wire.LibraryTable} {
 			h.request(t, "POST", "/api/"+string(resource)+"/selection", wire.Selection{Filter: &wire.Filter{Query: query}}, 400, nil)
 		}
-		for _, path := range []string{"/api/shares/selection", "/api/shares/stop", "/api/shares", "/api/library/delete", "/api/library/export", "/api/downloads"} {
+		for _, path := range []string{"/api/hostings/selection", "/api/hostings/stop", "/api/hostings", "/api/library/delete", "/api/library/export", "/api/downloads"} {
 			h.request(t, "POST", path, wire.Selection{Filter: &wire.Filter{Query: query}}, 400, nil)
 		}
 	}

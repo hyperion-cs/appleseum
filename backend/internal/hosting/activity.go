@@ -1,4 +1,4 @@
-package sharing
+package hosting
 
 import (
 	"sync"
@@ -6,20 +6,20 @@ import (
 )
 
 const (
-	PublicShareIdleTimeout   = 30 * time.Minute
-	PublicShareSweepInterval = time.Minute
+	PublicHostingIdleTimeout   = 30 * time.Minute
+	PublicHostingSweepInterval = time.Minute
 )
 
-type shareActivity struct {
+type hostingActivity struct {
 	inFlight   int
 	lastActive time.Time
 }
 
-// Activity tracks in-flight delivery requests and last device activity per share.
+// Activity tracks in-flight delivery requests and last device activity per hosting session.
 type Activity struct {
-	mu     sync.Mutex
-	now    func() time.Time
-	shares map[string]*shareActivity
+	mu       sync.Mutex
+	now      func() time.Time
+	hostings map[string]*hostingActivity
 }
 
 func (a *Activity) clock() time.Time {
@@ -29,39 +29,39 @@ func (a *Activity) clock() time.Time {
 	return time.Now()
 }
 
-func (a *Activity) entryLocked(shareId string) *shareActivity {
-	if a.shares == nil {
-		a.shares = make(map[string]*shareActivity)
+func (a *Activity) entryLocked(hostingId string) *hostingActivity {
+	if a.hostings == nil {
+		a.hostings = make(map[string]*hostingActivity)
 	}
-	entry := a.shares[shareId]
+	entry := a.hostings[hostingId]
 	if entry == nil {
-		entry = &shareActivity{}
-		a.shares[shareId] = entry
+		entry = &hostingActivity{}
+		a.hostings[hostingId] = entry
 	}
 	return entry
 }
 
-func isIdle(entry *shareActivity, now time.Time, timeout time.Duration) bool {
+func isIdle(entry *hostingActivity, now time.Time, timeout time.Duration) bool {
 	return entry != nil && entry.inFlight == 0 && now.Sub(entry.lastActive) >= timeout
 }
 
-// Touch records device or creation activity for shareId.
-func (a *Activity) Touch(shareId string) {
-	if shareId == "" {
+// Touch records device or creation activity for hostingId.
+func (a *Activity) Touch(hostingId string) {
+	if hostingId == "" {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.entryLocked(shareId).lastActive = a.clock()
+	a.entryLocked(hostingId).lastActive = a.clock()
 }
 
-// Begin marks an active delivery request for shareId and returns an idempotent finish callback.
-func (a *Activity) Begin(shareId string) func() {
-	if shareId == "" {
+// Begin marks an active delivery request for hostingId and returns an idempotent finish callback.
+func (a *Activity) Begin(hostingId string) func() {
+	if hostingId == "" {
 		return func() {}
 	}
 	a.mu.Lock()
-	entry := a.entryLocked(shareId)
+	entry := a.entryLocked(hostingId)
 	entry.inFlight++
 	entry.lastActive = a.clock()
 	a.mu.Unlock()
@@ -71,7 +71,7 @@ func (a *Activity) Begin(shareId string) func() {
 		once.Do(func() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			current := a.shares[shareId]
+			current := a.hostings[hostingId]
 			if current == nil {
 				return
 			}
@@ -83,7 +83,7 @@ func (a *Activity) Begin(shareId string) func() {
 	}
 }
 
-// Expired returns share IDs with no in-flight deliveries that have been idle for at least timeout.
+// Expired returns hosting IDs with no in-flight deliveries that have been idle for at least timeout.
 func (a *Activity) Expired(timeout time.Duration) []string {
 	if timeout <= 0 {
 		return nil
@@ -92,7 +92,7 @@ func (a *Activity) Expired(timeout time.Duration) []string {
 	defer a.mu.Unlock()
 	now := a.clock()
 	var expired []string
-	for id, entry := range a.shares {
+	for id, entry := range a.hostings {
 		if isIdle(entry, now, timeout) {
 			expired = append(expired, id)
 		}
@@ -100,12 +100,12 @@ func (a *Activity) Expired(timeout time.Duration) []string {
 	return expired
 }
 
-// Forget removes tracked entries for the given share IDs.
+// Forget removes tracked entries for the given hosting IDs.
 func (a *Activity) Forget(ids ...string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, id := range ids {
-		delete(a.shares, id)
+		delete(a.hostings, id)
 	}
 }
 
@@ -118,8 +118,8 @@ func (a *Activity) ForgetIdle(ids []string, timeout time.Duration) {
 	defer a.mu.Unlock()
 	now := a.clock()
 	for _, id := range ids {
-		if isIdle(a.shares[id], now, timeout) {
-			delete(a.shares, id)
+		if isIdle(a.hostings[id], now, timeout) {
+			delete(a.hostings, id)
 		}
 	}
 }

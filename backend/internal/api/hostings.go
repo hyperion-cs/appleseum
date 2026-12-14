@@ -7,41 +7,41 @@ import (
 	"time"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/hosting"
 	"appleseum/backend/internal/rawlog"
-	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/storeclient"
 	"appleseum/backend/internal/wire"
 )
 
-// describe completes a share for the interface: its installation link, remote QR target, and icon address.
-func (a *Server) describe(r *http.Request, share *wire.Share) {
-	manifestPath := a.prefixed(sharing.ManifestPath(share.Id))
-	share.Url = a.cfg.Install.InstallUrl(hostingRequest(r), manifestPath)
+// describe completes a hosting session for the interface: its installation link, remote QR target, and icon address.
+func (a *Server) describe(r *http.Request, item *wire.Hosting) {
+	manifestPath := a.prefixed(hosting.ManifestPath(item.Id))
+	item.Url = a.cfg.Install.InstallUrl(hostingRequest(r), manifestPath)
 	if qrUrl, ok := a.cfg.Install.RemoteInstallUrl(hostingRequest(r), manifestPath); ok {
-		share.QrUrl = qrUrl
+		item.QrUrl = qrUrl
 	}
-	share.Icon = a.iconUrl(share.Icon)
+	item.Icon = a.iconUrl(item.Icon)
 }
 
-func (a *Server) enrichShares(ctx context.Context, shares ...*wire.Share) error {
-	if len(shares) == 0 {
+func (a *Server) enrichHostings(ctx context.Context, hostings ...*wire.Hosting) error {
+	if len(hostings) == 0 {
 		return nil
 	}
-	ids := make([]string, len(shares))
-	for i, s := range shares {
-		s.Items = []wire.ShareItem{}
-		ids[i] = s.Id
+	ids := make([]string, len(hostings))
+	for i, h := range hostings {
+		h.Items = []wire.HostingItem{}
+		ids[i] = h.Id
 	}
-	pkgMap, err := a.db.SharePackages(ctx, ids)
+	pkgMap, err := a.db.HostingPackages(ctx, ids)
 	if err != nil {
 		return err
 	}
-	for _, s := range shares {
-		rows := pkgMap[s.Id]
-		items := make([]wire.ShareItem, 0, len(rows))
+	for _, h := range hostings {
+		rows := pkgMap[h.Id]
+		items := make([]wire.HostingItem, 0, len(rows))
 		for _, row := range rows {
 			bundleIcon := a.iconUrl(row.Icon)
-			item := wire.ShareItem{
+			item := wire.HostingItem{
 				Id:         row.Id,
 				Name:       cmp.Or(row.DisplayName, row.Name),
 				Icon:       bundleIcon,
@@ -59,41 +59,41 @@ func (a *Server) enrichShares(ctx context.Context, shares ...*wire.Share) error 
 			}
 			items = append(items, item)
 		}
-		s.Items = items
+		h.Items = items
 		if len(items) > 0 {
 			if items[0].ProductId != "" {
-				s.Name = items[0].Name
-				s.Icon = items[0].Icon
-			} else if s.Icon == "" && items[0].Icon != "" {
-				s.Icon = items[0].Icon
+				h.Name = items[0].Name
+				h.Icon = items[0].Icon
+			} else if h.Icon == "" && items[0].Icon != "" {
+				h.Icon = items[0].Icon
 			}
 		}
 	}
 	return nil
 }
 
-func (a *Server) preflightShare(r *http.Request, v visit, input wire.Selection) (wire.SharePreflight, error) {
+func (a *Server) preflightHosting(r *http.Request, v visit, input wire.Selection) (wire.HostingPreflight, error) {
 	if err := input.For(wire.LibraryTable); err != nil {
-		return wire.SharePreflight{}, err
+		return wire.HostingPreflight{}, err
 	}
 	a.ensureStoreProjections(r.Context())
 	var keys []wire.DrmKeySummary
 	if !v.actor.Service {
 		list, err := v.space.ListDrmKeys(r.Context())
 		if err != nil {
-			return wire.SharePreflight{}, err
+			return wire.HostingPreflight{}, err
 		}
 		keys = list.Items
 	}
 	userHex := v.space.CurrentAccountUserHex(r.Context())
 	auth, err := v.space.DrmDetailsAuth(r.Context())
 	if err != nil {
-		return wire.SharePreflight{}, err
+		return wire.HostingPreflight{}, err
 	}
 	res, err := a.library.Preflight(r.Context(), v.actor.Scope(), input, auth, keys, userHex)
 	if err != nil {
-		rawlog.Log("share preflight error=%s", rawlog.Error(err))
-		return wire.SharePreflight{}, err
+		rawlog.Log("hosting preflight error=%s", rawlog.Error(err))
+		return wire.HostingPreflight{}, err
 	}
 	if a.store != nil && len(res.Items) > 0 {
 		ids := make([]string, len(res.Items))
@@ -139,37 +139,37 @@ func (a *Server) preflightShare(r *http.Request, v visit, input wire.Selection) 
 			sigWarnCount++
 		}
 	}
-	rawlog.Log("share preflight items=%d open=%d portable=%d bound=%d missing_license=%d sig_warn=%d keys=%d",
+	rawlog.Log("hosting preflight items=%d open=%d portable=%d bound=%d missing_license=%d sig_warn=%d keys=%d",
 		len(res.Items), openCount, portableCount, boundCount, missingCount, sigWarnCount, len(res.Keys))
 	return res, nil
 }
 
-func (a *Server) startShare(r *http.Request, v visit, input wire.ShareRequest) (wire.Share, error) {
+func (a *Server) startHosting(r *http.Request, v visit, input wire.HostingRequest) (wire.Hosting, error) {
 	if v.actor.Service {
-		return wire.Share{}, fault.NotFound
+		return wire.Hosting{}, fault.NotFound
 	}
 	if err := a.verifyManifestHost(r, v); err != nil {
-		return wire.Share{}, err
+		return wire.Hosting{}, err
 	}
 	a.ensureStoreProjections(r.Context())
 	if err := a.library.EnsureNormalized(r.Context(), v.actor.Scope(), input.Selection()); err != nil {
-		return wire.Share{}, err
+		return wire.Hosting{}, err
 	}
 	defer a.library.LockFilesRead()()
-	share, err := sharing.Start(r.Context(), a.db, v.actor.Scope(), v.actor.ShareOwner(), v.space.Id, input.Selection(), a.resolveDrmTarget(r, v, input.TargetDsid))
-	rawlog.Log("share start count=%d target_selected=%t has_target_account=%t error=%s",
-		share.Count, input.TargetDsid != "", share.TargetAccount != "", rawlog.Error(err))
+	item, err := hosting.Start(r.Context(), a.db, v.actor.Scope(), v.actor.HostingOwner(), v.space.Id, input.Selection(), a.resolveDrmTarget(r, v, input.TargetDsid))
+	rawlog.Log("hosting start count=%d target_selected=%t has_target_account=%t error=%s",
+		item.Count, input.TargetDsid != "", item.TargetAccount != "", rawlog.Error(err))
 	if err == nil {
-		a.touchShare(share.Id)
-		a.describe(r, &share)
-		if enrichErr := a.enrichShares(r.Context(), &share); enrichErr != nil {
-			return wire.Share{}, enrichErr
+		a.touchHosting(item.Id)
+		a.describe(r, &item)
+		if enrichErr := a.enrichHostings(r.Context(), &item); enrichErr != nil {
+			return wire.Hosting{}, enrichErr
 		}
 	}
-	return share, err
+	return item, err
 }
 
-// verifyManifestHost checks, when the share is created on the device that
+// verifyManifestHost checks, when the hosting session is created on the device that
 // will install it, that the device can resolve the manifest's host name.
 func (a *Server) verifyManifestHost(r *http.Request, v visit) error {
 	request := hostingRequest(r)
@@ -193,73 +193,73 @@ func (a *Server) verifyManifestHost(r *http.Request, v visit) error {
 	return nil
 }
 
-func (a *Server) sharesPage(r *http.Request, v visit) (wire.SharePage, error) {
-	query, err := a.listQuery(r.URL.Query(), wire.SharesTable)
+func (a *Server) hostingsPage(r *http.Request, v visit) (wire.HostingPage, error) {
+	query, err := a.listQuery(r.URL.Query(), wire.HostingTable)
 	if err != nil {
-		return wire.SharePage{}, err
+		return wire.HostingPage{}, err
 	}
 	a.ensureStoreProjections(r.Context())
-	page, err := a.db.Shares(r.Context(), v.actor.ShareScope(), query)
+	page, err := a.db.Hostings(r.Context(), v.actor.HostingScope(), query)
 	if err != nil {
-		return wire.SharePage{}, err
+		return wire.HostingPage{}, err
 	}
-	ptrs := make([]*wire.Share, len(page.Items))
+	ptrs := make([]*wire.Hosting, len(page.Items))
 	for i := range page.Items {
 		a.describe(r, &page.Items[i])
 		ptrs[i] = &page.Items[i]
 	}
-	if err := a.enrichShares(r.Context(), ptrs...); err != nil {
-		return wire.SharePage{}, err
+	if err := a.enrichHostings(r.Context(), ptrs...); err != nil {
+		return wire.HostingPage{}, err
 	}
 	return page, nil
 }
 
-func (a *Server) share(r *http.Request, v visit) (wire.Share, error) {
+func (a *Server) hosting(r *http.Request, v visit) (wire.Hosting, error) {
 	id := r.PathValue("id")
 	if !wire.Uuid(id) {
-		return wire.Share{}, fault.NotFound
+		return wire.Hosting{}, fault.NotFound
 	}
 	a.ensureStoreProjections(r.Context())
-	share, err := a.db.Share(r.Context(), v.actor.ShareScope(), id)
+	item, err := a.db.Hosting(r.Context(), v.actor.HostingScope(), id)
 	if err == nil {
-		a.describe(r, &share)
-		if enrichErr := a.enrichShares(r.Context(), &share); enrichErr != nil {
-			return wire.Share{}, enrichErr
+		a.describe(r, &item)
+		if enrichErr := a.enrichHostings(r.Context(), &item); enrichErr != nil {
+			return wire.Hosting{}, enrichErr
 		}
 	}
-	return share, err
+	return item, err
 }
 
-// selectShares resolves "select all" of the share list.
-func (a *Server) selectShares(r *http.Request, v visit, input wire.Selection) (wire.SelectionResult, error) {
-	if err := input.For(wire.SharesTable); err != nil || input.Filter == nil {
+// selectHostings resolves "select all" of the hosting list.
+func (a *Server) selectHostings(r *http.Request, v visit, input wire.Selection) (wire.SelectionResult, error) {
+	if err := input.For(wire.HostingTable); err != nil || input.Filter == nil {
 		return wire.SelectionResult{}, cmp.Or(err, error(fault.InvalidRequest))
 	}
 	a.ensureStoreProjections(r.Context())
-	ids, err := a.db.SelectShares(r.Context(), v.actor.ShareScope(), input.Filter.Query)
+	ids, err := a.db.SelectHostings(r.Context(), v.actor.HostingScope(), input.Filter.Query)
 	return wire.SelectionResult{Ids: ids}, err
 }
 
-func (a *Server) stopShares(r *http.Request, v visit, input wire.Selection) (none, error) {
-	if err := input.For(wire.SharesTable); err != nil {
+func (a *Server) stopHostings(r *http.Request, v visit, input wire.Selection) (none, error) {
+	if err := input.For(wire.HostingTable); err != nil {
 		return none{}, err
 	}
 	a.ensureStoreProjections(r.Context())
-	if err := a.db.StopShares(r.Context(), v.actor.ShareScope(), input); err != nil {
+	if err := a.db.StopHostings(r.Context(), v.actor.HostingScope(), input); err != nil {
 		return none{}, err
 	}
 	if input.Filter == nil {
-		a.forgetShares(input.Ids...)
+		a.forgetHostings(input.Ids...)
 	}
 	return none{}, nil
 }
 
 func (a *Server) installationProgress(r *http.Request, v visit) (wire.InstallationProgress, error) {
 	id, trace := r.PathValue("id"), r.PathValue("trace")
-	if !wire.Uuid(id) || !sharing.ValidTrace(trace) {
+	if !wire.Uuid(id) || !hosting.ValidTrace(trace) {
 		return wire.InstallationProgress{}, fault.NotFound
 	}
-	if _, err := a.db.Share(r.Context(), v.actor.ShareScope(), id); err != nil {
+	if _, err := a.db.Hosting(r.Context(), v.actor.HostingScope(), id); err != nil {
 		return wire.InstallationProgress{}, err
 	}
 	return a.progress.Snapshot(id, trace), nil

@@ -33,7 +33,7 @@ async function expectProductionUntouched(page: Page) {
   ).toEqual(productionKeys)
 }
 
-async function startDemoShare(page: Page, russian = false) {
+async function startDemoHosting(page: Page, russian = false) {
   const label = russian ? 'Раздать' : 'Start hosting'
   await page.getByRole('button', { name: label, exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -104,7 +104,7 @@ for (const width of [390, 1_365]) {
     await page.goto('/downloads?demo')
     const selected = page.getByRole('checkbox', { name: 'Atlas Maps', exact: true })
     await selected.click()
-    await startDemoShare(page)
+    await startDemoHosting(page)
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
     await page.getByRole('button', { name: 'Files', exact: true }).click()
     for (const russian of [false, true]) {
@@ -113,7 +113,7 @@ for (const width of [390, 1_365]) {
         await page.getByRole('button', { name: 'Русский', exact: true }).click()
       }
       if (!russian) await selected.click()
-      await startDemoShare(page, russian)
+      await startDemoHosting(page, russian)
       const dialog = page.getByRole('dialog', {
         name: russian ? 'Подготовка к раздаче' : 'Prepare for hosting',
         exact: true,
@@ -175,7 +175,7 @@ for (const width of [375, 1_280]) {
 }
 
 for (const width of [375, 1_280]) {
-  test(`downloads and shares use one visible table and retain their section at ${width}px`, async ({
+  test(`downloads and hosting use one visible table and retain their section at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -190,7 +190,7 @@ for (const width of [375, 1_280]) {
       }
       const downloads = russian ? 'Загрузки' : 'Downloads',
         files = russian ? 'Файлы' : 'Files',
-        shares = russian ? 'Раздачи' : 'Hosting',
+        hosting = russian ? 'Раздачи' : 'Hosting',
         profile = russian ? 'Профиль' : 'Profile',
         settings = russian ? 'Настройки' : 'Settings',
         close = russian ? 'Закрыть' : 'Close',
@@ -203,13 +203,13 @@ for (const width of [375, 1_280]) {
       for (const [index, name] of ['Atlas Maps', 'Aurora'].entries()) {
         await search.fill(name)
         await page.locator('.downloads-table').getByRole('checkbox', { name, exact: true }).click()
-        await startDemoShare(page, russian)
+        await startDemoHosting(page, russian)
         await expect(page.getByRole('dialog')).toBeVisible()
         await page.getByRole('dialog').getByRole('button', { name: close, exact: true }).click()
         await expect(
-          picker.getByRole('button', { name: new RegExp('^' + shares) }),
+          picker.getByRole('button', { name: new RegExp('^' + hosting) }),
         ).toHaveAttribute('aria-pressed', 'true')
-        await expect(picker.getByRole('button', { name: new RegExp('^' + shares) })).toContainText(
+        await expect(picker.getByRole('button', { name: new RegExp('^' + hosting) })).toContainText(
           russian ? `${index + 1} шт.` : `${index + 1} ${index ? 'items' : 'item'}`,
         )
         await expect(picker.locator('svg')).toHaveCount(2)
@@ -221,19 +221,19 @@ for (const width of [375, 1_280]) {
             .evaluate((element) => getComputedStyle(element).fontSize),
         )
         await expect(page.locator('.downloads-table')).toBeHidden()
-        await expect(page.locator('.shares-table').getByText(name, { exact: true })).toBeVisible()
+        await expect(page.locator('.hostings-table').getByText(name, { exact: true })).toBeVisible()
         await expect(page.locator('.table-wrap:visible')).toHaveCount(1)
         await picker.getByRole('button', { name: files, exact: true }).click()
         await expect(search).toHaveValue(name)
       }
-      await picker.getByRole('button', { name: new RegExp('^' + shares) }).click()
-      const hosted = page.getByRole('region', { name: shares, exact: true })
-      const shareSearch = hosted.getByRole('searchbox')
-      await shareSearch.fill('Aurora')
+      await picker.getByRole('button', { name: new RegExp('^' + hosting) }).click()
+      const hosted = page.getByRole('region', { name: hosting, exact: true })
+      const hostingSearch = hosted.getByRole('searchbox')
+      await hostingSearch.fill('Aurora')
       await hosted.getByRole('checkbox', { name: 'Aurora', exact: true }).click()
       await picker.getByRole('button', { name: files, exact: true }).click()
-      await picker.getByRole('button', { name: new RegExp('^' + shares) }).click()
-      await expect(shareSearch).toHaveValue('Aurora')
+      await picker.getByRole('button', { name: new RegExp('^' + hosting) }).click()
+      await expect(hostingSearch).toHaveValue('Aurora')
       await expect(hosted.getByRole('checkbox', { name: 'Aurora', exact: true })).toHaveAttribute(
         'aria-checked',
         'true',
@@ -243,7 +243,7 @@ for (const width of [375, 1_280]) {
         if (other === settings) await expect(page.locator('.device-form')).toBeVisible()
         await page.getByRole('link', { name: downloads, exact: true }).click()
         await expect(
-          picker.getByRole('button', { name: new RegExp('^' + shares) }),
+          picker.getByRole('button', { name: new RegExp('^' + hosting) }),
         ).toHaveAttribute('aria-pressed', 'true')
         await expect(page.locator('.downloads-table')).toBeHidden()
       }
@@ -266,7 +266,7 @@ test('a new download opens its progress even when Hosting was selected', async (
   const requests = await isolated(page)
   await page.goto('/downloads?demo')
   await page.getByRole('checkbox', { name: 'Atlas Maps', exact: true }).click()
-  await startDemoShare(page)
+  await startDemoHosting(page)
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
   await expect(
     page.locator('.library-sections').getByRole('button', { name: /^Hosting/ }),
@@ -282,11 +282,11 @@ test('a new download opens its progress even when Hosting was selected', async (
     page.locator('.library-sections').getByRole('button', { name: 'Files', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.downloads-table').getByText('Wave', { exact: true })).toBeVisible()
-  await expect(page.locator('.shares-table')).toBeHidden()
+  await expect(page.locator('.hostings-table')).toBeHidden()
   expect(requests).toEqual([])
 })
 
-test('downloads show 50 Mbit/s, finish and can be shared; reloading restores eight ready apps', async ({
+test('downloads show 50 Mbit/s, finish and can be hosted; reloading restores eight ready apps', async ({
   page,
 }) => {
   const requests = await isolated(page)
@@ -308,7 +308,7 @@ test('downloads show 50 Mbit/s, finish and can be shared; reloading restores eig
   await expect(wave).toContainText('Ready to host')
   await expect(wave.getByRole('progressbar')).toHaveCount(0)
   await wave.getByRole('checkbox', { name: 'Wave', exact: true }).click()
-  await startDemoShare(page)
+  await startDemoHosting(page)
   await expect(page.getByRole('dialog')).toBeVisible()
   await expect(page.getByRole('dialog').getByRole('button', { name: /Copy/ })).toBeVisible()
   await expect(page.locator('body')).not.toContainText(/demo|демо/i)
@@ -393,7 +393,7 @@ for (const width of [390, 1_365]) {
     await page.goto('/downloads?demo')
     const selected = page.getByRole('checkbox', { name: 'Atlas Maps', exact: true })
     await selected.click()
-    await startDemoShare(page)
+    await startDemoHosting(page)
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
     await page.waitForFunction(() => !history.state?.modal)
     await page.getByRole('button', { name: 'Files', exact: true }).click()

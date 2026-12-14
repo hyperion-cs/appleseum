@@ -34,8 +34,8 @@ func TestLocalLibraryWithoutAppleSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var shared wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &shared)
+	var hosted wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosted)
 	h.request(t, "POST", "/api/logout", nil, 204, nil)
 	h.close()
 
@@ -57,10 +57,10 @@ func TestLocalLibraryWithoutAppleSession(t *testing.T) {
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
 	h.csrf = state.Csrf
-	if state.Account != nil || state.Mode.Public || state.ShareCount != 0 {
-		t.Fatalf("guest restored a share from the previous run: %+v", state)
+	if state.Account != nil || state.Mode.Public || state.HostingCount != 0 {
+		t.Fatalf("guest restored a hosting session from the previous run: %+v", state)
 	}
-	h.request(t, "GET", "/packages/"+shared.Id+"/"+item.Id+".ipa", nil, 404, nil)
+	h.request(t, "GET", "/packages/"+hosted.Id+"/"+item.Id+".ipa", nil, 404, nil)
 	h.request(t, "GET", "/api/library?q=App&sort=size&direction=desc", nil, 200, &library)
 	if len(library.Items) != 1 || library.Total != 1 || library.Items[0].Id != item.Id || !library.Items[0].CanManage || library.Items[0].Icon == "" {
 		t.Fatalf("guest library is incomplete: %+v", library)
@@ -83,9 +83,9 @@ func TestLocalLibraryWithoutAppleSession(t *testing.T) {
 		t.Fatal("guest export changed the IPA")
 	}
 
-	checkShare := func(share wire.Share) {
+	checkHosting := func(hosting wire.Hosting) {
 		t.Helper()
-		response, err := h.client.Get(h.dist.URL + "/manifests/" + share.Id + ".plist")
+		response, err := h.client.Get(h.dist.URL + "/manifests/" + hosting.Id + ".plist")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,16 +93,16 @@ func TestLocalLibraryWithoutAppleSession(t *testing.T) {
 		if response.StatusCode != 200 {
 			t.Fatal("guest manifest unavailable")
 		}
-		body := h.request(t, "GET", "/packages/"+share.Id+"/"+item.Id+".ipa", nil, 200, nil)
+		body := h.request(t, "GET", "/packages/"+hosting.Id+"/"+item.Id+".ipa", nil, 200, nil)
 		if !bytes.Equal(body, original) {
-			t.Fatal("guest share changed the IPA")
+			t.Fatal("guest hosting changed the IPA")
 		}
 	}
 
-	h.request(t, "POST", "/api/shares", wire.Selection{Filter: &wire.Filter{}}, 201, &shared)
-	checkShare(shared)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Filter: &wire.Filter{}}, 201, &hosted)
+	checkHosting(hosted)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Filter: &wire.Filter{}}, 409, nil)
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{shared.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosted.Id}}, 204, nil)
 	h.request(t, "POST", "/api/library/delete", wire.Selection{Ids: []string{item.Id}}, 204, nil)
 	h.request(t, "GET", "/api/library", nil, 200, &library)
 	if library.Total != 0 || len(library.Items) != 0 || appleCalls.Load() != 0 {
@@ -118,8 +118,8 @@ func TestPublicLibraryStillRequiresSignIn(t *testing.T) {
 			owner.login("artwork@example.test", "fixture")
 			item := owner.download("1")
 			selection := wire.Selection{Ids: []string{item.Id}}
-			var share wire.Share
-			owner.request("POST", "/api/shares", selection, 201, &share)
+			var hosting wire.Hosting
+			owner.request("POST", "/api/hostings", selection, 201, &hosting)
 			var export wire.FileExport
 			owner.request("POST", "/api/library/export", selection, 201, &export)
 			guest.request("GET", "/api/library", nil, 401, nil)
@@ -127,13 +127,13 @@ func TestPublicLibraryStillRequiresSignIn(t *testing.T) {
 			guest.request("POST", "/api/library/export", selection, 401, nil)
 			guest.request("GET", export.Url, nil, 404, nil)
 			guest.request("POST", "/api/library/delete", selection, 401, nil)
-			guest.request("POST", "/api/shares", selection, 401, nil)
-			guest.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 401, nil)
+			guest.request("POST", "/api/hostings", selection, 401, nil)
+			guest.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 401, nil)
 			if item.Icon != "" {
 				guest.request("GET", item.Icon, nil, 404, nil)
 			}
-			if guest.state().ShareCount != 0 {
-				t.Fatal("public guest received another session's shares")
+			if guest.state().HostingCount != 0 {
+				t.Fatal("public guest received another session's hostings")
 			}
 			owner.request("POST", "/api/logout", nil, 204, nil)
 			guest.request("GET", export.Url, nil, 404, nil)

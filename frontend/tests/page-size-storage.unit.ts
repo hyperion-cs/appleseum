@@ -79,11 +79,11 @@ test('blocked browser storage does not break the table', (t) => {
 for (const mobile of [false, true]) {
   test(`automatic lists start at ten rows (${mobile ? 'mobile' : 'desktop'}) and retain manual choices`, (t) => {
     browser(t, mobile)
-    for (const resource of ['catalog', 'library', 'debug', 'shares'] as const)
+    for (const resource of ['catalog', 'library', 'debug', 'hosting'] as const)
       assert.equal(readPageSize(resource), 10)
     assert.equal(readPageSize('versions'), 3)
-    writePageSize('shares', 8)
-    assert.equal(readPageSize('shares'), 8)
+    writePageSize('hosting', 8)
+    assert.equal(readPageSize('hosting'), 8)
   })
 }
 

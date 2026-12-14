@@ -1,4 +1,4 @@
-package sharing
+package hosting
 
 import (
 	"slices"
@@ -15,7 +15,7 @@ func TestActivityTouchAndExpired(t *testing.T) {
 	act.Touch("")
 	current = current.Add(29*time.Minute + 59*time.Second)
 	if got := act.Expired(timeout); len(got) != 0 {
-		t.Fatalf("expected no expired shares before timeout, got %v", got)
+		t.Fatalf("expected no expired hostings before timeout, got %v", got)
 	}
 
 	current = current.Add(time.Second)
@@ -70,18 +70,18 @@ func TestActivityForgetAndForgetIdle(t *testing.T) {
 
 	act.ForgetIdle([]string{"s1", "s2", "s3"}, timeout)
 
-	if _, ok := act.shares["s1"]; ok {
+	if _, ok := act.hostings["s1"]; ok {
 		t.Fatal("expected s1 to be forgotten")
 	}
-	if _, ok := act.shares["s2"]; !ok {
+	if _, ok := act.hostings["s2"]; !ok {
 		t.Fatal("expected active s2 to remain tracked")
 	}
-	if _, ok := act.shares["s3"]; !ok {
+	if _, ok := act.hostings["s3"]; !ok {
 		t.Fatal("expected refreshed s3 to remain tracked")
 	}
 
 	act.Forget("s2", "s3")
-	if len(act.shares) != 0 {
-		t.Fatalf("expected all shares forgotten, got %d", len(act.shares))
+	if len(act.hostings) != 0 {
+		t.Fatalf("expected all hostings forgotten, got %d", len(act.hostings))
 	}
 }

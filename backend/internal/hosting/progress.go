@@ -1,4 +1,4 @@
-package sharing
+package hosting
 
 import (
 	"maps"
@@ -26,14 +26,14 @@ type Package struct {
 }
 
 // Progress keeps what the server saw of recent installation attempts: one per
-// share and trace id that the install link carried. An attempt is forgotten a
+// hosting session and trace id that the install link carried. An attempt is forgotten a
 // minute after its last request ends; reading it does not prolong it.
 type Progress struct {
 	mu       sync.Mutex
 	attempts map[attemptKey]*attempt
 }
 
-type attemptKey struct{ share, trace string }
+type attemptKey struct{ hosting, trace string }
 
 type attempt struct {
 	files                             map[string]*fileProgress
@@ -121,12 +121,12 @@ func (a *attempt) file(id string, size int64) *fileProgress {
 }
 
 // Manifest observes one manifest GET and returns the function that ends it.
-// Every package of the share joins the attempt before any of it is requested.
-func (p *Progress) Manifest(share, trace string, files []Package) func(success bool) {
+// Every package of the hosting session joins the attempt before any of it is requested.
+func (p *Progress) Manifest(hosting, trace string, files []Package) func(success bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
-	a := p.open(attemptKey{share, trace}, now)
+	a := p.open(attemptKey{hosting, trace}, now)
 	if a == nil {
 		return func(bool) {}
 	}
@@ -153,11 +153,11 @@ type Transfer struct {
 }
 
 // File starts observing one IPA GET of a package of size bytes.
-func (p *Progress) File(share, trace, id string, size int64) *Transfer {
+func (p *Progress) File(hosting, trace, id string, size int64) *Transfer {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
-	a := p.open(attemptKey{share, trace}, now)
+	a := p.open(attemptKey{hosting, trace}, now)
 	if a == nil {
 		return &Transfer{}
 	}
@@ -218,12 +218,12 @@ func (t *Transfer) Finish(success bool) {
 	t.attempt.last = f.last
 }
 
-// Snapshot reports the attempt's stage and the share of all its bytes delivered.
-func (p *Progress) Snapshot(share, trace string) wire.InstallationProgress {
+// Snapshot reports the attempt's stage and the fraction of all its bytes delivered.
+func (p *Progress) Snapshot(hosting, trace string) wire.InstallationProgress {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
-	a := p.find(attemptKey{share, trace}, now)
+	a := p.find(attemptKey{hosting, trace}, now)
 	if a == nil {
 		return wire.InstallationProgress{Stage: wire.InstallWaiting}
 	}

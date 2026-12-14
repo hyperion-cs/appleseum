@@ -12,8 +12,8 @@ import type {
   LibraryVersionsRequest,
   LibraryVersionsResult,
   Selection,
-  Share,
-  SharePreflight,
+  Hosting,
+  HostingPreflight,
   State,
 } from '../api/types.ts'
 import { useActive, useAlive, useLatest } from '../composables/lifetime.ts'
@@ -36,25 +36,25 @@ import SegmentedControl from '../components/SegmentedControl.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import AppTable from './AppTable.vue'
 import ExportDialog from './ExportDialog.vue'
-import ShareDialog from './ShareDialog.vue'
-import SharesView from './SharesView.vue'
+import HostingDialog from './HostingDialog.vue'
+import HostingsView from './HostingsView.vue'
 import { appColumns } from './columns.ts'
 import {
   loadLibraryVersionPickerDialog,
   loadPackageDetailsDialog,
-  loadSharePrepareDialog,
+  loadHostingPrepareDialog,
   warm,
 } from './lazy.ts'
 
 const LibraryVersionPickerDialog = defineAsyncComponent(loadLibraryVersionPickerDialog)
 const PackageDetailsDialog = defineAsyncComponent(loadPackageDetailsDialog)
-const SharePrepareDialog = defineAsyncComponent(loadSharePrepareDialog)
+const HostingPrepareDialog = defineAsyncComponent(loadHostingPrepareDialog)
 const props = defineProps<{ state: State; systemNotice?: boolean; downloadsStarted?: number }>()
 const emit = defineEmits<{ expired: []; state: [value: State] }>()
-const section = defineModel<'downloads' | 'shares'>('section', { required: true })
+const section = defineModel<'downloads' | 'hosting'>('section', { required: true })
 const alive = useAlive()
 const active = useActive()
-const sharePoll = useLatest()
+const hostingPoll = useLatest()
 const { code: errorCode, message: error } = useErrorMessage()
 
 const {
@@ -101,14 +101,14 @@ const {
 const columns = computed(() =>
   appColumns(['name', 'status', 'version', 'size', 'createdAt'], list.canSort),
 )
-const showingShares = computed(() => section.value === 'shares' && props.state.shareCount > 0)
+const showingHostings = computed(() => section.value === 'hosting' && props.state.hostingCount > 0)
 const sections = computed(() => [
   { value: 'downloads' as const, label: t.value.libraryFiles, icon: 'download' },
   {
-    value: 'shares' as const,
-    label: t.value.activeShares,
-    icon: 'share',
-    count: t.value.itemCount(props.state.shareCount),
+    value: 'hosting' as const,
+    label: t.value.activeHostings,
+    icon: 'hosting',
+    count: t.value.itemCount(props.state.hostingCount),
   },
 ])
 const confirmation = computed(() => {
@@ -116,7 +116,7 @@ const confirmation = computed(() => {
   const all = dialog.value === 'deleteAll'
   return {
     title: all ? t.value.confirmDeleteAll : t.value.confirmDelete,
-    confirm: (stopShares = false) =>
+    confirm: (stopHostings = false) =>
       remove(
         all
           ? {
@@ -124,7 +124,7 @@ const confirmation = computed(() => {
               filter: emptyFilter(),
             }
           : selection(),
-        stopShares,
+        stopHostings,
       ),
   }
 })
@@ -144,7 +144,7 @@ function selection(ids = list.selectedIds()): Selection {
 
 const canImport = computed(
   () =>
-    !showingShares.value &&
+    !showingHostings.value &&
     (!props.state.mode.public || !!props.state.account || props.state.mode.service),
 )
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
@@ -194,22 +194,22 @@ function openDetails() {
   openDetailsFor({ id, name: row?.name ?? '', icon: row?.icon })
 }
 
-const share = ref<Share | null>(null)
-const prepareShare = ref<{ selection: Selection; preflight: SharePreflight } | null>(null)
-const exportModal = ref<{ selection: Selection; preflight: SharePreflight } | null>(null)
+const hosting = ref<Hosting | null>(null)
+const prepareHosting = ref<{ selection: Selection; preflight: HostingPreflight } | null>(null)
+const exportModal = ref<{ selection: Selection; preflight: HostingPreflight } | null>(null)
 const versionPicker = ref<{
-  mode: 'share' | 'export' | 'delete'
+  mode: 'host' | 'export' | 'delete'
   groups: LibraryVersionGroup[]
   extraDeleteIds: string[]
 } | null>(null)
-const sharesView = useTemplateRef('sharesView')
+const hostingsView = useTemplateRef('hostingsView')
 
-async function syncShares() {
+async function syncHostings() {
   try {
     const next = await fetchState()
     if (!alive()) return
     emit('state', next)
-    await sharesView.value?.refresh()
+    await hostingsView.value?.refresh()
   } catch (e) {
     if (alive()) errorCode.value = apiErrorCode(e)
   }
@@ -220,22 +220,22 @@ function reloadPackages() {
   void list.load(true)
 }
 
-function canFastShare(preflight: SharePreflight) {
+function canFastHost(preflight: HostingPreflight) {
   return preflight.items.every((item) => item.signature === 'ok' && item.fairPlay === 'open')
 }
 
-async function finishShareStarted(started: Share, ids: string[]) {
-  prepareShare.value = null
+async function finishHostingStarted(started: Hosting, ids: string[]) {
+  prepareHosting.value = null
   list.deselect([...ids, ...list.readyIds])
-  section.value = 'shares'
-  share.value = started
-  await syncShares()
+  section.value = 'hosting'
+  hosting.value = started
+  await syncHostings()
 }
 
 async function unbindUnlockable(
   requested: Selection,
-  preflight: SharePreflight,
-): Promise<SharePreflight> {
+  preflight: HostingPreflight,
+): Promise<HostingPreflight> {
   const unlockIds = preflight.items
     .filter((item) => item.fairPlay === 'bound' && item.canUnbind && item.canManage)
     .map((item) => item.id)
@@ -243,37 +243,37 @@ async function unbindUnlockable(
   const unbound = await unbindPackages(unlockIds, true)
   if (!alive() || unbound === 0) return preflight
   reloadPackages()
-  return api.post<SharePreflight>('/shares/preflight', requested)
+  return api.post<HostingPreflight>('/hostings/preflight', requested)
 }
 
-const mixedAction = ref<'share' | 'export' | null>(null)
+const mixedAction = ref<'host' | 'export' | null>(null)
 
-async function performShare(ids: string[]) {
+async function performHost(ids: string[]) {
   const requested = selection(ids)
-  let preflight = await api.post<SharePreflight>('/shares/preflight', requested)
+  let preflight = await api.post<HostingPreflight>('/hostings/preflight', requested)
   if (!alive()) return
   preflight = await unbindUnlockable(requested, preflight)
   if (!alive()) return
-  if (!canFastShare(preflight)) {
-    prepareShare.value = { selection: requested, preflight }
+  if (!canFastHost(preflight)) {
+    prepareHosting.value = { selection: requested, preflight }
     return
   }
-  const started = await api.post<Share>('/shares', {
+  const started = await api.post<Hosting>('/hostings', {
     ids: requested.ids,
     filter: requested.filter,
     targetDsid: '',
   })
   if (!alive()) return
-  await finishShareStarted(started, requested.ids)
+  await finishHostingStarted(started, requested.ids)
 }
 
-function runShare(ids: string[]) {
+function runHost(ids: string[]) {
   if (props.state.mode.service) return
-  return run(() => performShare(ids), 'share')
+  return run(() => performHost(ids), 'host')
 }
 
 async function openVersionPicker(
-  mode: 'share' | 'export' | 'delete',
+  mode: 'host' | 'export' | 'delete',
   readyIds: string[],
   extraDeleteIds: string[] = [],
 ) {
@@ -286,7 +286,7 @@ async function openVersionPicker(
     dialog.value = null
     errorCode.value = ''
     if (!groups.some((group) => group.versions.length > 1)) {
-      if (mode === 'share') return performShare(readyIds)
+      if (mode === 'host') return performHost(readyIds)
       if (mode === 'export') return performExport(readyIds)
       return openDialog('delete')
     }
@@ -294,52 +294,52 @@ async function openVersionPicker(
   }, mode)
 }
 
-function startShare() {
-  if (props.state.mode.service || !chosen() || !list.canShare) return
+function startHosting() {
+  if (props.state.mode.service || !chosen() || !list.canHost) return
   if (list.hasNonReadySelected) {
     dialog.value = null
-    mixedAction.value = 'share'
+    mixedAction.value = 'host'
     return
   }
-  if (list.hasMultiVersionSelected) return openVersionPicker('share', list.readyIds)
-  return runShare(list.readyIds)
+  if (list.hasMultiVersionSelected) return openVersionPicker('host', list.readyIds)
+  return runHost(list.readyIds)
 }
 
-function showShare(active: Share) {
-  share.value = active
+function showHosting(active: Hosting) {
+  hosting.value = active
   notice.value = ''
 }
 
-function sharesStopped(ids: string[]) {
-  if (share.value && ids.includes(share.value.id)) share.value = null
+function hostingsStopped(ids: string[]) {
+  if (hosting.value && ids.includes(hosting.value.id)) hosting.value = null
 }
 
-function shareEnded() {
-  share.value = null
+function hostingEnded() {
+  hosting.value = null
   errorCode.value = ''
-  void syncShares()
+  void syncHostings()
 }
 
-// Each state poll re-reads the share on screen, which may have ended elsewhere.
+// Each state poll re-reads the hosting session on screen, which may have ended elsewhere.
 watch(
   () => props.state,
   async () => {
-    const id = share.value?.id
-    if (!id || busyTask.value === 'share') return
-    const currentPoll = sharePoll.start()
+    const id = hosting.value?.id
+    if (!id || busyTask.value === 'host') return
+    const currentPoll = hostingPoll.start()
     try {
-      const current = await api.get<Share>('/shares/' + id)
-      if (currentPoll() && alive() && share.value?.id === id) share.value = current
+      const current = await api.get<Hosting>('/hostings/' + id)
+      if (currentPoll() && alive() && hosting.value?.id === id) hosting.value = current
     } catch (e) {
       const ended = ['not_found', 'sign_in_required'].includes(apiErrorCode(e, ''))
-      if (ended && currentPoll() && alive() && share.value?.id === id) share.value = null
+      if (ended && currentPoll() && alive() && hosting.value?.id === id) hosting.value = null
     }
   },
 )
 
 async function performExport(ids: string[]) {
   const requested = selection(ids)
-  let preflight = await api.post<SharePreflight>('/shares/preflight', requested)
+  let preflight = await api.post<HostingPreflight>('/hostings/preflight', requested)
   if (!alive()) return
   preflight = await unbindUnlockable(requested, preflight)
   if (!alive()) return
@@ -372,7 +372,7 @@ function runExport(ids: string[]) {
 }
 
 function exportSelected() {
-  if (!list.canShare) return
+  if (!list.canHost) return
   if (list.hasNonReadySelected) {
     dialog.value = null
     mixedAction.value = 'export'
@@ -385,9 +385,9 @@ function exportSelected() {
 function confirmMixedAction() {
   const action = mixedAction.value
   mixedAction.value = null
-  if (action === 'share') {
-    if (list.hasMultiVersionSelected) return openVersionPicker('share', list.readyIds)
-    return runShare(list.readyIds)
+  if (action === 'host') {
+    if (list.hasMultiVersionSelected) return openVersionPicker('host', list.readyIds)
+    return runHost(list.readyIds)
   }
   if (action === 'export') {
     if (list.hasMultiVersionSelected) return openVersionPicker('export', list.readyIds)
@@ -405,16 +405,16 @@ function requestRemoval() {
   openDialog('delete')
 }
 
-function confirmVersionPicker(ids: string[], stopShares = false) {
+function confirmVersionPicker(ids: string[], stopHostings = false) {
   const mode = versionPicker.value?.mode
   if (!mode) return
-  if (mode === 'delete') return remove(selection(ids), stopShares)
+  if (mode === 'delete') return remove(selection(ids), stopHostings)
   versionPicker.value = null
-  if (mode === 'share') return runShare(ids)
+  if (mode === 'host') return runHost(ids)
   return runExport(ids)
 }
 
-function remove(input: Selection, stopShares = false) {
+function remove(input: Selection, stopHostings = false) {
   return run(
     async () => {
       const localId = browserTransfer.value?.id
@@ -426,18 +426,18 @@ function remove(input: Selection, stopShares = false) {
         await api.post('/library/delete', {
           ids: input.ids,
           filter: input.filter,
-          stopShares,
+          stopHostings,
         } satisfies LibraryDeleteRequest)
       }
       versionPicker.value = null
       closeDialog()
       list.setSelection([])
       list.clearPages()
-      if (stopShares) await syncShares()
+      if (stopHostings) await syncHostings()
       if (!alive()) return
       await list.load()
     },
-    stopShares ? 'forceDelete' : 'delete',
+    stopHostings ? 'forceDelete' : 'delete',
   )
 }
 
@@ -474,26 +474,26 @@ function retryDownloads(ids: string[], task: string) {
       :aria-label="t.downloads"
       v-on="fileDrop.handlers"
     >
-      <template v-if="state.shareCount > 0">
+      <template v-if="state.hostingCount > 0">
         <SegmentedControl
           v-model="section"
           class="library-sections"
           :label="t.librarySections"
           :options="sections"
         />
-        <SharesView
-          v-show="showingShares"
-          ref="sharesView"
-          :active="showingShares && active"
+        <HostingsView
+          v-show="showingHostings"
+          ref="hostingsView"
+          :active="showingHostings && active"
           :state="state"
           :system-notice="systemNotice"
-          @view="showShare"
-          @stopped="sharesStopped"
-          @changed="syncShares"
+          @view="showHosting"
+          @stopped="hostingsStopped"
+          @changed="syncHostings"
         />
       </template>
       <AppTable
-        v-show="!showingShares"
+        v-show="!showingHostings"
         v-model:query="list.query"
         class="downloads-table"
         :list="list"
@@ -517,17 +517,17 @@ function retryDownloads(ids: string[], task: string) {
           <button
             v-if="!state.mode.service"
             class="primary"
-            :class="{ pending: busyTask === 'share' }"
-            :disabled="busy || !list.canShare"
-            :aria-busy="busyTask === 'share'"
-            :aria-label="t.share"
-            :title="t.share"
-            @click="startShare"
-            @pointerenter="list.canShare && warm(loadSharePrepareDialog)"
-            @focus="list.canShare && warm(loadSharePrepareDialog)"
+            :class="{ pending: busyTask === 'host' }"
+            :disabled="busy || !list.canHost"
+            :aria-busy="busyTask === 'host'"
+            :aria-label="t.host"
+            :title="t.host"
+            @click="startHosting"
+            @pointerenter="list.canHost && warm(loadHostingPrepareDialog)"
+            @focus="list.canHost && warm(loadHostingPrepareDialog)"
           >
-            <Icon name="share" :size="18" />
-            <span>{{ t.share }}</span>
+            <Icon name="hosting" :size="18" />
+            <span>{{ t.host }}</span>
             <span v-if="list.readyIds.length">{{ t.countInParens(list.readyIds.length) }}</span>
           </button>
           <button
@@ -590,8 +590,8 @@ function retryDownloads(ids: string[], task: string) {
         !dialog &&
         !mixedAction &&
         !versionPicker &&
-        !share &&
-        !prepareShare &&
+        !hosting &&
+        !prepareHosting &&
         !exportModal &&
         !detailsTarget &&
         (errorCode || notice || (!importing && importFailures.length))
@@ -606,14 +606,14 @@ function retryDownloads(ids: string[], task: string) {
         v-if="confirmation"
         :action="t.remove"
         :busy="busy"
-        :error="errorCode || (busyTask === 'forceDelete' ? 'shared_files' : '')"
+        :error="errorCode || (busyTask === 'forceDelete' ? 'hosted_files' : '')"
         @close="closeDialog"
         @confirm="confirmation.confirm(false)"
       >
         <p>{{ t.deleteText }}</p>
         <template #error-actions>
           <button
-            v-if="errorCode === 'shared_files' || busyTask === 'forceDelete'"
+            v-if="errorCode === 'hosted_files' || busyTask === 'forceDelete'"
             type="button"
             class="danger"
             :disabled="busy"
@@ -622,7 +622,7 @@ function retryDownloads(ids: string[], task: string) {
           >
             <span v-if="busyTask === 'forceDelete'" class="spinner"></span>
             <Icon v-else name="stop" :size="18" />
-            {{ t.stopSharesAndDelete }}
+            {{ t.stopHostingsAndDelete }}
           </button>
         </template>
       </ConfirmationContent>
@@ -695,7 +695,7 @@ function retryDownloads(ids: string[], task: string) {
         </MenuButton>
         <MenuButton
           icon="download"
-          :disabled="busy || !list.canShare"
+          :disabled="busy || !list.canHost"
           :busy="busyTask === 'export'"
           @click="exportSelected"
         >
@@ -735,14 +735,14 @@ function retryDownloads(ids: string[], task: string) {
       @change="errorCode = ''"
       @close="((versionPicker = null), (errorCode = ''))"
     />
-    <SharePrepareDialog
-      v-if="prepareShare && !state.mode.service"
-      :selection="prepareShare.selection"
-      :initial-preflight="prepareShare.preflight"
+    <HostingPrepareDialog
+      v-if="prepareHosting && !state.mode.service"
+      :selection="prepareHosting.selection"
+      :initial-preflight="prepareHosting.preflight"
       :current-account="state.account"
-      @started="finishShareStarted($event, prepareShare.selection.ids)"
+      @started="finishHostingStarted($event, prepareHosting.selection.ids)"
       @updated="reloadPackages"
-      @close="prepareShare = null"
+      @close="prepareHosting = null"
     />
     <Modal
       v-if="mixedAction"
@@ -753,15 +753,15 @@ function retryDownloads(ids: string[], task: string) {
       <div class="mixed-selection-warning">
         <p>
           {{
-            mixedAction === 'share'
-              ? t.mixedShareWarning(list.readyIds.length, list.marked.size)
+            mixedAction === 'host'
+              ? t.mixedHostingWarning(list.readyIds.length, list.marked.size)
               : t.mixedExportWarning(list.readyIds.length, list.marked.size)
           }}
         </p>
         <div class="modal-actions">
           <button type="button" :disabled="busy" @click="mixedAction = null">{{ t.cancel }}</button>
           <button type="button" class="primary" :disabled="busy" @click="confirmMixedAction">
-            {{ mixedAction === 'share' ? t.shareReadyOnly : t.exportReadyOnly }}
+            {{ mixedAction === 'host' ? t.hostReadyOnly : t.exportReadyOnly }}
           </button>
         </div>
       </div>
@@ -774,14 +774,14 @@ function retryDownloads(ids: string[], task: string) {
       @updated="reloadPackages"
       @close="exportModal = null"
     />
-    <ShareDialog
-      v-if="share"
-      :key="share.id"
-      :share="share"
+    <HostingDialog
+      v-if="hosting"
+      :key="hosting.id"
+      :hosting="hosting"
       :error="errorCode"
       :public-mode="state.mode.public"
-      @ended="shareEnded"
-      @close="((share = null), (errorCode = ''))"
+      @ended="hostingEnded"
+      @close="((hosting = null), (errorCode = ''))"
     />
   </main>
 </template>

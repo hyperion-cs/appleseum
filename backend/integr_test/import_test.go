@@ -110,17 +110,17 @@ func TestImportLocalIpaWithoutAppleSession(t *testing.T) {
 	if got := h.request(t, "GET", export.Url, nil, 200, nil); !bytes.Equal(got, raw) {
 		t.Fatal("import changed the IPA")
 	}
-	var share wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: []string{id}}, 201, &share)
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{id}}, 201, &hosting)
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.ShareCount != 1 || h.shares(t)[0].Name != item.Name || h.shares(t)[0].Icon != item.Icon {
-		t.Fatalf("share lost the imported app's cached artwork: %+v", h.shares(t))
+	if state.HostingCount != 1 || h.hostings(t)[0].Name != item.Name || h.hostings(t)[0].Icon != item.Icon {
+		t.Fatalf("hosting lost the imported app's cached artwork: %+v", h.hostings(t))
 	}
-	if got := h.request(t, "GET", "/packages/"+share.Id+"/"+id+".ipa", nil, 200, nil); !bytes.Equal(got, raw) {
+	if got := h.request(t, "GET", "/packages/"+hosting.Id+"/"+id+".ipa", nil, 200, nil); !bytes.Equal(got, raw) {
 		t.Fatal("hosting changed the imported IPA")
 	}
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 	if h.artworkCalls.Load() != 0 {
 		t.Fatal("import contacted Apple for artwork")
 	}
@@ -179,9 +179,9 @@ func TestImportPublicOwnershipAndSharedLibrary(t *testing.T) {
 				var export wire.FileExport
 				other.request("POST", "/api/library/export", selection, 201, &export)
 				other.request("GET", export.Url, nil, 200, nil)
-				var share wire.Share
-				other.request("POST", "/api/shares", selection, 201, &share)
-				other.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+				var hosting wire.Hosting
+				other.request("POST", "/api/hostings", selection, 201, &hosting)
+				other.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 			} else {
 				if page.Total != 0 {
 					t.Fatal("private import leaked", page)
@@ -189,7 +189,7 @@ func TestImportPublicOwnershipAndSharedLibrary(t *testing.T) {
 				other.request("GET", icon, nil, 404, nil)
 				other.request("POST", "/api/library/delete", selection, 404, nil)
 				other.request("POST", "/api/library/export", selection, 404, nil)
-				other.request("POST", "/api/shares", selection, 404, nil)
+				other.request("POST", "/api/hostings", selection, 404, nil)
 			}
 			admin.request("GET", "/api/library", nil, 200, &page)
 			if page.Total != 1 || !page.Items[0].CanManage {
@@ -369,7 +369,7 @@ func TestImportProgressUsesLibraryTransfers(t *testing.T) {
 	}
 	selection := wire.Selection{Ids: []string{item.Id}}
 	h.request(t, "POST", "/api/library/export", selection, 409, nil)
-	h.request(t, "POST", "/api/shares", selection, 409, nil)
+	h.request(t, "POST", "/api/hostings", selection, 409, nil)
 	if _, err := writer.Write(remaining); err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
-import type { InstallationStage, Share, ShareItem } from '../api/types.ts'
+import type { InstallationStage, Hosting, HostingItem } from '../api/types.ts'
 import { useAlive } from '../composables/lifetime.ts'
 import { useClientPagination } from '../composables/useClientPagination.ts'
 import { useInstallation } from '../composables/useInstallation.ts'
@@ -22,21 +22,21 @@ import type { TableColumn } from '../components/table.ts'
 
 const copiedNoticeMs = 5_000
 
-const props = defineProps<{ share: Share; publicMode: boolean; error?: string }>()
+const props = defineProps<{ hosting: Hosting; publicMode: boolean; error?: string }>()
 const emit = defineEmits<{ close: []; ended: [] }>()
 const alive = useAlive()
 const copying = ref(false)
 const failure = ref('')
 const installation = reactive(
   useInstallation(
-    () => props.share.id,
+    () => props.hosting.id,
     () => emit('ended'),
   ),
 )
 // iOS does not request apps it already has; the server reports them as skipped.
 function completed(skipped: number) {
   if (skipped === 0) return t.value.installComplete
-  if (skipped >= props.share.count) return t.value.installNothingRequested
+  if (skipped >= props.hosting.count) return t.value.installNothingRequested
   return t.value.installSkipped(skipped)
 }
 
@@ -78,36 +78,36 @@ watch(
 
 const canInstall = iosSafari(navigator.userAgent, navigator.maxTouchPoints)
 const canShowQr = !ios(navigator.userAgent, navigator.maxTouchPoints)
-const shareItems = computed<ShareItem[]>(() => props.share.items ?? [])
-const hasMimicry = computed(() => shareItems.value.some((item) => Boolean(item.productId)))
-const { limit: shareListLimit, choosePageSize: chooseShareListPageSize } = usePageSizing(
+const hostingItems = computed<HostingItem[]>(() => props.hosting.items ?? [])
+const hasMimicry = computed(() => hostingItems.value.some((item) => Boolean(item.productId)))
+const { limit: hostingListLimit, choosePageSize: chooseHostingListPageSize } = usePageSizing(
   () => 'versions',
 )
-const shareListPager = useClientPagination(() => shareItems.value, {
-  pageSize: shareListLimit,
-  choosePageSize: chooseShareListPageSize,
+const hostingListPager = useClientPagination(() => hostingItems.value, {
+  pageSize: hostingListLimit,
+  choosePageSize: chooseHostingListPageSize,
 })
-const shareListColumns = computed<TableColumn[]>(() => [
+const hostingListColumns = computed<TableColumn[]>(() => [
   {
     key: 'name',
-    label: t.value.shareMimicryListTitle,
-    class: 'share-list-col-name',
+    label: t.value.hostingMimicryListTitle,
+    class: 'hosting-list-col-name',
     sortable: false,
   },
 ])
 watch(
-  () => props.share.id,
+  () => props.hosting.id,
   () => {
-    shareListPager.pageIndex.value = 0
+    hostingListPager.pageIndex.value = 0
   },
 )
-function shareRowIcon(item: ShareItem): string {
+function hostingRowIcon(item: HostingItem): string {
   return item.productId ? item.bundleIcon : item.icon
 }
-function shareRowMimic(item: ShareItem): string {
+function hostingRowMimic(item: HostingItem): string {
   return item.productId && item.bundleName && item.bundleName !== item.name ? item.bundleName : ''
 }
-function shareRowMeta(item: ShareItem): string {
+function hostingRowMeta(item: HostingItem): string {
   const ver = formatVersion(item.version, item.minimumOs, '')
   return [item.releasedAt ? purchaseDate(item.releasedAt) : '', ver].filter(Boolean).join('; ')
 }
@@ -117,21 +117,21 @@ const qrSrc = ref('')
 let qrObserved = false
 
 function syncQr() {
-  if (!canShowQr || failure.value || !props.share.qrUrl) {
+  if (!canShowQr || failure.value || !props.hosting.qrUrl) {
     qrSrc.value = ''
     qrState.value = 'unavailable'
     return
   }
-  qrSrc.value = renderQrSvgDataUrl(installationLink(props.share.qrUrl, linkTrace, language.value))
+  qrSrc.value = renderQrSvgDataUrl(installationLink(props.hosting.qrUrl, linkTrace, language.value))
   qrState.value = qrSrc.value ? 'ready' : 'unavailable'
   if (qrState.value === 'ready' && !qrObserved) {
     qrObserved = true
-    installation.observe(props.share.url, linkTrace)
+    installation.observe(props.hosting.url, linkTrace)
   }
 }
 
 syncQr()
-watch([() => props.share.qrUrl, failure, language], syncQr)
+watch([() => props.hosting.qrUrl, failure, language], syncQr)
 
 const { isPending: copied, start: showCopied } = useTimeoutFn(() => {}, copiedNoticeMs, {
   immediate: false,
@@ -141,17 +141,17 @@ function install(event: MouseEvent) {
   // Set the native link synchronously: iOS must receive the handoff during
   // the user's activation, without waiting for Vue's DOM update or the API.
   const link = event.currentTarget as HTMLAnchorElement
-  link.href = installation.start(props.share.url, language.value)
+  link.href = installation.start(props.hosting.url, language.value)
 }
 
 async function copy() {
   if (copying.value) return
   copying.value = true
   try {
-    await copyText(installationLink(props.share.url, linkTrace, language.value))
+    await copyText(installationLink(props.hosting.url, linkTrace, language.value))
     if (alive()) {
       showCopied()
-      installation.observe(props.share.url, linkTrace)
+      installation.observe(props.hosting.url, linkTrace)
     }
   } catch {
     if (alive()) fail('copy_failed')
@@ -161,12 +161,12 @@ async function copy() {
 }
 </script>
 <template>
-  <Modal :title="failure ? t.actionFailed : t.shareTitle" @close="emit('close')">
+  <Modal :title="failure ? t.actionFailed : t.hostingTitle" @close="emit('close')">
     <MessageContent v-if="failure" :code="failure" @close="emit('close')" />
     <template v-else>
-      <div v-if="share.targetAccount" class="share-target-banner">
-        <span class="share-target-label">{{ t.shareTargetKey }}</span>
-        <strong class="share-target-value mono">{{ share.targetAccount }}</strong>
+      <div v-if="hosting.targetAccount" class="hosting-target-banner">
+        <span class="hosting-target-label">{{ t.hostingTargetKey }}</span>
+        <strong class="hosting-target-value mono">{{ hosting.targetAccount }}</strong>
       </div>
       <div v-if="installation.visible" class="install-feedback">
         <p
@@ -180,34 +180,34 @@ async function copy() {
         <p class="muted">{{ t.installHomeScreen }}</p>
       </div>
       <template v-if="canInstall">
-        <p v-if="!installation.visible">{{ t.shareText }}</p>
-        <p>{{ t.shareFallback }}</p>
+        <p v-if="!installation.visible">{{ t.hostingText }}</p>
+        <p>{{ t.hostingFallback }}</p>
       </template>
       <template v-else>
         <template v-if="qrState !== 'unavailable'">
-          <p>{{ t.shareQrIntro(publicMode) }}</p>
-          <div class="share-qr-box">
+          <p>{{ t.hostingQrIntro(publicMode) }}</p>
+          <div class="hosting-qr-box">
             <img
               v-if="qrSrc"
-              class="share-qr-image"
+              class="hosting-qr-image"
               :src="qrSrc"
-              :alt="t.shareQrAlt"
+              :alt="t.hostingQrAlt"
               width="200"
               height="200"
             />
           </div>
-          <p>{{ t.shareQrCopyAlternative }}</p>
+          <p>{{ t.hostingQrCopyAlternative }}</p>
         </template>
         <template v-else>
-          <p>{{ t.shareSafariRequired(publicMode) }}</p>
-          <p>{{ t.shareCopyAlternative }}</p>
+          <p>{{ t.hostingSafariRequired(publicMode) }}</p>
+          <p>{{ t.hostingCopyAlternative }}</p>
         </template>
       </template>
-      <div class="share-actions">
+      <div class="hosting-actions">
         <a
           v-if="canInstall"
           class="button wide"
-          :href="share.url"
+          :href="hosting.url"
           target="_blank"
           rel="noopener noreferrer"
           @click="install"
@@ -226,41 +226,41 @@ async function copy() {
           <span aria-live="polite">{{ copied ? t.copied : t.copy }}</span>
         </button>
       </div>
-      <div v-if="shareItems.length > 0" class="share-apps-section">
-        <div class="share-apps-table-host">
+      <div v-if="hostingItems.length > 0" class="hosting-apps-section">
+        <div class="hosting-apps-table-host">
           <DataTable
-            :columns="shareListColumns"
+            :columns="hostingListColumns"
             dense
             scrollable
-            wrapper-class="share-apps-table-wrap"
-            :aria-label="t.shareMimicryListTitle"
-            :empty="!shareItems.length"
+            wrapper-class="hosting-apps-table-wrap"
+            :aria-label="t.hostingMimicryListTitle"
+            :empty="!hostingItems.length"
             :empty-text="t.noValue"
             :pagination="
-              shareItems.length > 1
-                ? { ...shareListPager.pagination(false), pending: '' }
+              hostingItems.length > 1
+                ? { ...hostingListPager.pagination(false), pending: '' }
                 : undefined
             "
-            @page-size="shareListPager.choosePageSize"
-            @navigate="shareListPager.navigate"
+            @page-size="hostingListPager.choosePageSize"
+            @navigate="hostingListPager.navigate"
           >
             <TableRow
-              v-for="item in shareListPager.pagedItems.value"
+              v-for="item in hostingListPager.pagedItems.value"
               :key="item.id"
               :label="item.name"
             >
-              <td class="share-list-col-name">
-                <div class="share-bundle-row">
-                  <AppArtwork :src="shareRowIcon(item)" class="share-bundle-icon" />
-                  <div class="share-bundle-info">
-                    <div class="share-row-title">
+              <td class="hosting-list-col-name">
+                <div class="hosting-bundle-row">
+                  <AppArtwork :src="hostingRowIcon(item)" class="hosting-bundle-icon" />
+                  <div class="hosting-bundle-info">
+                    <div class="hosting-row-title">
                       <strong>{{ item.name }}</strong>
-                      <span v-if="shareRowMimic(item)" class="share-row-mimic">
-                        → {{ shareRowMimic(item) }}
+                      <span v-if="hostingRowMimic(item)" class="hosting-row-mimic">
+                        → {{ hostingRowMimic(item) }}
                       </span>
                     </div>
-                    <small v-if="shareRowMeta(item)" class="muted tabular">
-                      {{ shareRowMeta(item) }}
+                    <small v-if="hostingRowMeta(item)" class="muted tabular">
+                      {{ hostingRowMeta(item) }}
                     </small>
                   </div>
                 </div>
@@ -268,14 +268,14 @@ async function copy() {
             </TableRow>
           </DataTable>
         </div>
-        <p v-if="hasMimicry" class="muted share-product-note">{{ t.storeProductMimicryNote }}</p>
+        <p v-if="hasMimicry" class="muted hosting-product-note">{{ t.storeProductMimicryNote }}</p>
       </div>
     </template>
   </Modal>
 </template>
 
 <style scoped>
-.share-target-banner {
+.hosting-target-banner {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -285,79 +285,79 @@ async function copy() {
   background: color-mix(in srgb, var(--selected) 45%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
 }
-.share-target-label {
+.hosting-target-label {
   font-size: 11px;
   color: var(--accent);
 }
-.share-target-value {
+.hosting-target-value {
   font-size: var(--xs);
   font-weight: var(--medium);
   color: var(--text);
   overflow-wrap: anywhere;
 }
-.share-bundle-row {
+.hosting-bundle-row {
   display: flex;
   align-items: center;
   gap: var(--s2);
 }
-.share-bundle-icon {
+.hosting-bundle-icon {
   width: 24px;
   height: 24px;
   border-radius: 6px;
   flex-shrink: 0;
 }
-.share-bundle-icon :deep(svg) {
+.hosting-bundle-icon :deep(svg) {
   width: 15px;
   height: 15px;
 }
-.share-bundle-info {
+.hosting-bundle-info {
   display: grid;
   gap: 2px;
   min-width: 0;
   font-size: var(--sm);
 }
-.share-row-title {
+.hosting-row-title {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: var(--s1);
 }
-.share-bundle-info strong {
+.hosting-bundle-info strong {
   font-weight: var(--medium);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.share-row-mimic {
+.hosting-row-mimic {
   font-size: var(--xs);
   color: var(--muted);
   font-weight: var(--normal);
   overflow-wrap: anywhere;
 }
-.share-product-note {
+.hosting-product-note {
   margin: 0;
   font-size: var(--xs);
   line-height: 1.45;
 }
-.share-apps-section {
+.hosting-apps-section {
   display: grid;
   gap: var(--s2);
   margin-top: var(--s3);
   min-width: 0;
 }
-.share-apps-table-host {
+.hosting-apps-table-host {
   min-width: 0;
 }
-.share-apps-table-host :deep(.share-apps-table-wrap) {
+.hosting-apps-table-host :deep(.hosting-apps-table-wrap) {
   overflow: auto;
   max-height: min(40vh, 260px);
 }
-.share-apps-table-host :deep(th.share-list-col-name) {
+.hosting-apps-table-host :deep(th.hosting-list-col-name) {
   width: auto;
 }
-.share-apps-table-host :deep(.page-size) {
+.hosting-apps-table-host :deep(.page-size) {
   flex-wrap: wrap;
 }
-.share-qr-box {
+.hosting-qr-box {
   width: 216px;
   height: 216px;
   margin: var(--s3) auto;
@@ -369,7 +369,7 @@ async function copy() {
   align-items: center;
   justify-content: center;
 }
-.share-qr-image {
+.hosting-qr-image {
   display: block;
   width: 200px;
   height: 200px;
@@ -397,7 +397,7 @@ async function copy() {
   background: var(--danger-bg);
 }
 @media (max-width: 600px) {
-  .share-apps-table-host :deep(tbody tr) {
+  .hosting-apps-table-host :deep(tbody tr) {
     grid-template-columns: minmax(0, 1fr);
     padding: var(--s2) var(--s3);
   }

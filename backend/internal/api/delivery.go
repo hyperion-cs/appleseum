@@ -11,21 +11,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hyperion-cs/appleseum/applekit/hosting"
+	applehosting "github.com/hyperion-cs/appleseum/applekit/hosting"
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/artwork"
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/hosting"
 	"appleseum/backend/internal/rawlog"
-	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/wire"
 )
 
 // hostingRequest describes a request by the addresses an installation link depends on.
-func hostingRequest(r *http.Request) hosting.Request {
+func hostingRequest(r *http.Request) applehosting.Request {
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	request := hosting.Request{Host: r.Host, ClientIp: net.ParseIP(peer)}
+	request := applehosting.Request{Host: r.Host, ClientIp: net.ParseIP(peer)}
 	if local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && local != nil {
 		request.LocalIp = local.IP
 	}
@@ -46,7 +46,7 @@ func (a *Server) allowed(host string, manifestAlias bool) bool {
 			return false
 		}
 	}
-	host, err := hosting.NormalizeHost(host)
+	host, err := applehosting.NormalizeHost(host)
 	switch {
 	case err != nil:
 		return false
@@ -67,12 +67,12 @@ func (a *Server) allowed(host string, manifestAlias bool) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 }
 
-// delivery serves what a device needs to install a share: the manifest and
-// the IPAs it lists. Nothing here needs a session; a share id is the secret.
+// delivery serves what a device needs to install a hosting session: the manifest and
+// the IPAs it lists. Nothing here needs a session; a hosting id is the secret.
 func (a *Server) delivery() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /manifests/{manifest}", a.manifest)
-	mux.HandleFunc("GET /packages/{share}/{file}", a.sharedFile)
+	mux.HandleFunc("GET /packages/{hosting}/{file}", a.hostedFile)
 	return a.debug.Trace("Hosting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		manifest := strings.HasPrefix(r.URL.Path, "/manifests/") && strings.HasSuffix(r.URL.Path, ".plist")
 		switch {
@@ -155,10 +155,10 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	}
 	a.ensureStoreProjections(r.Context())
 	unlock := a.library.LockFilesRead()
-	apps, files, packages, err := sharing.Manifest(r.Context(), a.db, id)
+	apps, files, packages, err := hosting.ManifestApps(r.Context(), a.db, id)
 	unlock()
 	if err == nil {
-		defer a.beginShareDelivery(id)()
+		defer a.beginHostingDelivery(id)()
 	}
 	// Only a traced GET belongs to an installation attempt; HEAD probes do not.
 	finish, delivered := func(bool) {}, false
@@ -172,7 +172,7 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 			apps[i].Metadata.Name = a.manifestTitle(r.Context(), file, lang)
 			apps[i].Path = a.prefixed(tracedPath(apps[i].Path, trace))
 			if a.resolveHostedIconPath(r.Context(), file) != "" {
-				apps[i].IconPath = a.prefixed(sharing.IconPath(id, file.Id))
+				apps[i].IconPath = a.prefixed(hosting.IconPath(id, file.Id))
 			}
 		}
 	}
@@ -193,15 +193,15 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *Server) sharedFile(w http.ResponseWriter, r *http.Request) {
-	share := r.PathValue("share")
+func (a *Server) hostedFile(w http.ResponseWriter, r *http.Request) {
+	hostingId := r.PathValue("hosting")
 	rawFile := r.PathValue("file")
 	if file, isPng := strings.CutSuffix(rawFile, ".png"); isPng {
-		a.sharedIcon(w, r, share, file)
+		a.hostedIcon(w, r, hostingId, file)
 		return
 	}
 	file, isIpa := strings.CutSuffix(rawFile, ".ipa")
-	if !isIpa || !wire.Uuid(share) || !wire.Uuid(file) {
+	if !isIpa || !wire.Uuid(hostingId) || !wire.Uuid(file) {
 		http.NotFound(w, r)
 		return
 	}
@@ -210,13 +210,13 @@ func (a *Server) sharedFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.library.LockFilesRead()()
-	path, sinfs, err := sharing.File(r.Context(), a.db, share, file)
+	path, sinfs, err := hosting.File(r.Context(), a.db, hostingId, file)
 	if err != nil {
 		rawlog.Log("delivery file lookup error=%s", rawlog.Error(err))
 		deliveryFailure(w, r, err)
 		return
 	}
-	defer a.beginShareDelivery(share)()
+	defer a.beginHostingDelivery(hostingId)()
 	content, modTime, size, err := openServedIpa(path, sinfs)
 	if err != nil {
 		rawlog.Log("delivery file open overlay=%t error=%s", len(sinfs) > 0, rawlog.Error(err))
@@ -233,7 +233,7 @@ func (a *Server) sharedFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// A traced GET counts even when the file fails halfway: the device asked for it.
 	if trace != "" && r.Method == http.MethodGet {
-		observed := &deliveryProgress{ResponseWriter: w, transfer: a.progress.File(share, trace, file, size)}
+		observed := &deliveryProgress{ResponseWriter: w, transfer: a.progress.File(hostingId, trace, file, size)}
 		defer observed.finish(r)
 		w = observed
 	}
@@ -241,20 +241,20 @@ func (a *Server) sharedFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, file+".ipa", modTime, content)
 }
 
-func (a *Server) sharedIcon(w http.ResponseWriter, r *http.Request, share, file string) {
-	if !wire.Uuid(share) || !wire.Uuid(file) {
+func (a *Server) hostedIcon(w http.ResponseWriter, r *http.Request, hostingId, file string) {
+	if !wire.Uuid(hostingId) || !wire.Uuid(file) {
 		http.NotFound(w, r)
 		return
 	}
 	a.ensureStoreProjections(r.Context())
 	defer a.library.LockFilesRead()()
-	hosted, err := a.db.HostedPackage(r.Context(), share, file)
+	hosted, err := a.db.HostedPackage(r.Context(), hostingId, file)
 	if err != nil {
 		rawlog.Log("delivery icon lookup error=%s", rawlog.Error(err))
 		deliveryFailure(w, r, err)
 		return
 	}
-	defer a.beginShareDelivery(share)()
+	defer a.beginHostingDelivery(hostingId)()
 	iconPath := a.resolveHostedIconPath(r.Context(), hosted)
 	if iconPath == "" {
 		http.NotFound(w, r)

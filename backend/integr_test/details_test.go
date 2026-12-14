@@ -251,14 +251,14 @@ func TestRenameBundleAndExportFilename(t *testing.T) {
 		t.Fatalf("unexpected exported filename: %q", params["filename"])
 	}
 
-	var preflight wire.SharePreflight
-	h.request(t, "POST", "/api/shares/preflight", wire.Selection{Ids: []string{id}}, 200, &preflight)
+	var preflight wire.HostingPreflight
+	h.request(t, "POST", "/api/hostings/preflight", wire.Selection{Ids: []string{id}}, 200, &preflight)
 	if len(preflight.Items) != 1 || preflight.Items[0].Name != "Моё Приложение" {
-		t.Fatalf("expected renamed app in share preflight, got %+v", preflight.Items)
+		t.Fatalf("expected renamed app in hosting preflight, got %+v", preflight.Items)
 	}
 
-	var started wire.Share
-	h.request(t, "POST", "/api/shares", wire.ShareRequest{Ids: []string{id}}, 201, &started)
+	var started wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{Ids: []string{id}}, 201, &started)
 	mResp, err := h.client.Get(h.dist.URL + "/manifests/" + started.Id + ".plist")
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +271,7 @@ func TestRenameBundleAndExportFilename(t *testing.T) {
 	if !strings.Contains(string(manifestBody), "Моё Приложение") || strings.Contains(string(manifestBody), "Original App") {
 		t.Fatalf("expected renamed title in manifest, got:\n%s", manifestBody)
 	}
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{started.Id}}, 204, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{started.Id}}, 204, nil)
 
 	// Saving the original name clears custom_name rather than storing a redundant override.
 	h.request(t, "PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "  Original App  "}, 200, &details)

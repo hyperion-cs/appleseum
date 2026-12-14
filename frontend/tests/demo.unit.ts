@@ -113,37 +113,37 @@ test('canceling and deleting queued downloads starts the next file without touch
   assert.equal((await request('/state').json()).downloadsActive, false)
 })
 
-test('virtual shares, profile, account and device operations stay inside the mock', async () => {
+test('virtual hostings, profile, account and device operations stay inside the mock', async () => {
   const { request } = createDemo()
   const library: LibraryPage = await request('/library').json()
   const file = library.items[0]
-  const shared = request('/shares', 'POST', { ids: [file.id] })
-  assert.equal(shared.status, 201)
-  const share = await shared.json()
-  assert.match(share.url, /^about:blank#/)
-  assert.equal((await request('/state').json()).shareCount, 1)
-  assert.equal(request('/shares', 'POST', { ids: [file.id] }).status, 409)
-  request('/shares/stop', 'POST', { ids: [share.id] })
-  assert.equal((await request('/state').json()).shareCount, 0)
-  const second = await request('/shares', 'POST', { ids: [file.id] }).json()
+  const hosted = request('/hostings', 'POST', { ids: [file.id] })
+  assert.equal(hosted.status, 201)
+  const hosting = await hosted.json()
+  assert.match(hosting.url, /^about:blank#/)
+  assert.equal((await request('/state').json()).hostingCount, 1)
+  assert.equal(request('/hostings', 'POST', { ids: [file.id] }).status, 409)
+  request('/hostings/stop', 'POST', { ids: [hosting.id] })
+  assert.equal((await request('/state').json()).hostingCount, 0)
+  const second = await request('/hostings', 'POST', { ids: [file.id] }).json()
   const refused = request('/library/delete', 'POST', { ids: [file.id] })
   assert.equal(refused.status, 409)
-  assert.deepEqual(await refused.json(), { code: 'shared_files' })
+  assert.deepEqual(await refused.json(), { code: 'hosted_files' })
   assert.equal((await request('/library').json()).total, 8)
-  assert.equal((await request('/state').json()).shareCount, 1)
-  request('/shares/stop', 'POST', { ids: [second.id] })
+  assert.equal((await request('/state').json()).hostingCount, 1)
+  request('/hostings/stop', 'POST', { ids: [second.id] })
   request('/library/delete', 'POST', { ids: [file.id] })
   assert.equal((await request('/library').json()).total, 7)
-  assert.equal((await request('/state').json()).shareCount, 0)
+  assert.equal((await request('/state').json()).hostingCount, 0)
   const remainingFile = ((await request('/library').json()) as LibraryPage).items[0]
-  await request('/shares', 'POST', { ids: [remainingFile.id] }).json()
-  assert.equal((await request('/state').json()).shareCount, 1)
+  await request('/hostings', 'POST', { ids: [remainingFile.id] }).json()
+  assert.equal((await request('/state').json()).hostingCount, 1)
   assert.equal(
-    request('/library/delete', 'POST', { ids: [remainingFile.id], stopShares: true }).status,
+    request('/library/delete', 'POST', { ids: [remainingFile.id], stopHostings: true }).status,
     204,
   )
   assert.equal((await request('/library').json()).total, 6)
-  assert.equal((await request('/state').json()).shareCount, 0)
+  assert.equal((await request('/state').json()).hostingCount, 0)
   request('/logout', 'POST')
   assert.equal((await request('/state').json()).account, null)
   request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
@@ -234,38 +234,39 @@ test('mock IPA uploads report progress, become library entries and support cance
   )
 })
 
-test('share pages, matching selection, settings and bulk stop follow the live API', async () => {
+test('hosting pages, matching selection, settings and bulk stop follow the live API', async () => {
   const { request } = createDemo()
   const library: LibraryPage = await request('/library').json()
   for (const file of library.items)
-    assert.equal(request('/shares', 'POST', { ids: [file.id] }).status, 201)
+    assert.equal(request('/hostings', 'POST', { ids: [file.id] }).status, 201)
   assert.equal(
-    request('/shares', 'POST', { ids: library.items.slice(0, 2).map((file) => file.id) }).status,
+    request('/hostings', 'POST', { ids: library.items.slice(0, 2).map((file) => file.id) }).status,
     409,
   )
-  const first = await request('/shares?limit=3&sort=name&direction=asc').json()
+  const first = await request('/hostings?limit=3&sort=name&direction=asc').json()
   assert.equal(first.total, 8)
   assert.equal(first.items.length, 3)
   assert.ok(first.next)
-  assert.equal((await request('/shares/' + first.items[0].id).json()).name, first.items[0].name)
-  const selected = await request('/shares/selection', 'POST', {
+  assert.equal((await request('/hostings/' + first.items[0].id).json()).name, first.items[0].name)
+  const selected = await request('/hostings/selection', 'POST', {
     ids: [],
     filter: { query: first.items[0].name, delisted: false, mine: false },
   }).json()
   assert.deepEqual(selected.ids, [first.items[0].id])
   const settings = { sort: 'name', direction: 'asc' }
   const before: State = await request('/state').json()
-  request('/table-settings/shares', 'PUT', settings)
+  request('/table-settings/hosting', 'PUT', settings)
   const after: State = await request('/state').json()
-  assert.deepEqual(after.tables.shares.value, settings)
+  assert.deepEqual(after.tables.hosting.value, settings)
   assert.deepEqual(after.tables.library, before.tables.library)
   assert.equal(
-    request('/shares/stop', 'POST', { ids: first.items.map((share: { id: string }) => share.id) })
-      .status,
+    request('/hostings/stop', 'POST', {
+      ids: first.items.map((hosting: { id: string }) => hosting.id),
+    }).status,
     204,
   )
-  assert.equal((await request('/state').json()).shareCount, 5)
-  assert.equal(request('/shares/' + first.items[0].id).status, 404)
+  assert.equal((await request('/state').json()).hostingCount, 5)
+  assert.equal(request('/hostings/' + first.items[0].id).status, 404)
 })
 
 test('bulk demo requests reject more than 512 IDs without changing the library', async () => {
@@ -275,7 +276,7 @@ test('bulk demo requests reject more than 512 IDs without changing the library',
   for (const [path, body] of [
     ['/library/selection', selection],
     ['/downloads', { selection }],
-    ['/shares', selection],
+    ['/hostings', selection],
     ['/library/delete', selection],
   ] as const) {
     const response = request(path, 'POST', body)
@@ -293,7 +294,7 @@ const filtered = (query: unknown) => ({
 test('demo tables and bulk actions enforce the same Unicode search minimum', async () => {
   const { request } = createDemo()
   for (const query of ['a', 'ё', '🙂']) {
-    for (const path of ['/catalog', '/store/catalog', '/library', '/shares'])
+    for (const path of ['/catalog', '/store/catalog', '/library', '/hostings'])
       assert.equal(request(path + '?q=' + encodeURIComponent(query)).status, 400)
     assert.equal(request('/library/selection', 'POST', filtered(query)).status, 400)
     assert.equal(request('/store/selection', 'POST', filtered(query)).status, 400)

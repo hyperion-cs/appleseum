@@ -206,30 +206,30 @@ func TestPublicBrowserIsolationAndSharedLibraryRights(t *testing.T) {
 	}
 }
 
-func TestPublicManifestUrlsAndMultipleShares(t *testing.T) {
+func TestPublicManifestUrlsAndMultipleHostings(t *testing.T) {
 	_, ts, _ := publicAppWithSharedApps(t, true)
 	one, two := newBrowser(t, ts), newBrowser(t, ts)
 	one.login("one@example.test", "fixture")
 	two.login("two@example.test", "fixture")
 	item := one.download("1")
-	var first, second wire.Share
-	one.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &first)
-	rawDuplicate := two.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 409, nil)
-	if !bytes.Contains(rawDuplicate, []byte("sharing_duplicate")) {
-		t.Fatal("duplicate share was not rejected")
+	var first, second wire.Hosting
+	one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &first)
+	rawDuplicate := two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 409, nil)
+	if !bytes.Contains(rawDuplicate, []byte("hosting_duplicate")) {
+		t.Fatal("duplicate hosting was not rejected")
 	}
-	rawDuplicate = one.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 409, nil)
-	if !bytes.Contains(rawDuplicate, []byte("sharing_duplicate")) {
-		t.Fatal("creator's duplicate share was not rejected")
+	rawDuplicate = one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 409, nil)
+	if !bytes.Contains(rawDuplicate, []byte("hosting_duplicate")) {
+		t.Fatal("creator's duplicate hosting was not rejected")
 	}
 	other := two.download("2")
-	two.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id, other.Id}}, 201, &second)
-	two.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{first.Id}}, 404, nil)
+	two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id, other.Id}}, 201, &second)
+	two.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{first.Id}}, 404, nil)
 	if first.Id == second.Id || first.Count != 1 || second.Count != 2 {
-		t.Fatal("overlapping sets must remain independent shares")
+		t.Fatal("overlapping sets must remain independent hostings")
 	}
-	if one.state().ShareCount != 1 || two.state().ShareCount != 1 {
-		t.Fatal("deduplication changed share visibility or ownership")
+	if one.state().HostingCount != 1 || two.state().HostingCount != 1 {
+		t.Fatal("deduplication changed hosting visibility or ownership")
 	}
 	link, err := url.Parse(first.Url)
 	if err != nil {
@@ -315,9 +315,9 @@ func TestPublicLocalActionsDoNotNeedSessionKey(t *testing.T) {
 	b.request("GET", "/api/admin/device", nil, 200, &device)
 	device.Settings.Locale, device.Settings.TimeZone = "ru-KZ", "Asia/Almaty"
 	b.request("PUT", "/api/admin/device", device.Settings, 200, nil)
-	var share wire.Share
-	b.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &share)
-	b.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	var hosting wire.Hosting
+	b.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
+	b.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 	var saved []byte
 	if err := conn.QueryRow("SELECT secrets FROM sessions WHERE secrets IS NOT NULL LIMIT 1").Scan(&saved); err != nil || !bytes.Equal(saved, sealed) {
 		t.Fatal("local operations rewrote Apple secrets", err)
@@ -454,14 +454,14 @@ func TestPublicRestartRestoresAppleButInvalidatesTemporaryRoot(t *testing.T) {
 	another.request("POST", "/api/library/delete", wire.Selection{Ids: []string{item.Id}}, 204, nil)
 }
 
-func TestPublicRootCancelsForeignDownloadAndStopsForeignShare(t *testing.T) {
+func TestPublicRootCancelsForeignDownloadAndStopsForeignHosting(t *testing.T) {
 	app, ts, _ := publicApp(t)
 	user, other, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
 	user.login("one@example.test", "fixture")
 	other.login("two@example.test", "fixture")
 	item := user.download("1")
-	var share wire.Share
-	user.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &share)
+	var hosting wire.Hosting
+	user.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
 	user.request("POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"32"}}}, 202, nil)
 	var jobs wire.LibraryPage
 	user.request("GET", "/api/library", nil, 200, &jobs)
@@ -477,7 +477,7 @@ func TestPublicRootCancelsForeignDownloadAndStopsForeignShare(t *testing.T) {
 	other.request("POST", "/api/downloads/"+id+"/cancel", nil, 404, nil)
 	root.login("root@appleseum", app.ServicePassword())
 	root.request("POST", "/api/downloads/"+id+"/cancel", nil, 202, nil)
-	root.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+	root.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 	root.request("POST", "/api/library/delete", wire.Selection{Ids: []string{item.Id}}, 204, nil)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -534,11 +534,11 @@ func TestPublicLibraryVisibility(t *testing.T) {
 			two.request("POST", "/api/library/selection", wire.Selection{Ids: []string{item.Id}}, selectionStatus, nil)
 			var exported wire.FileExport
 			two.request("POST", "/api/library/export", wire.Selection{Ids: []string{item.Id}}, fileStatus, &exported)
-			var share wire.Share
-			two.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, fileStatus, &share)
+			var hosting wire.Hosting
+			two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, fileStatus, &hosting)
 			if shared {
 				two.request("GET", exported.Url, nil, 200, nil)
-				two.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
+				two.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
 				two.request("POST", "/api/library/delete", wire.Selection{Ids: []string{item.Id}}, 403, nil)
 			}
 
@@ -763,7 +763,7 @@ func TestPublicLibraryDeduplicatesBlobsAcrossAccountsAndSharedLibrary(t *testing
 			t.Fatalf("expected 1 deduplicated version group, got %+v", vers)
 		}
 
-		// Sharing the other user's row blocks root deletion unless stopShares is set.
+		// Hosting the other user's row blocks root deletion unless StopHostings is set.
 		otherId := idB
 		if rootId == idB {
 			otherId = idA
@@ -772,13 +772,13 @@ func TestPublicLibraryDeduplicatesBlobsAcrossAccountsAndSharedLibrary(t *testing
 		if otherId == idA {
 			twoOrOne = one
 		}
-		twoOrOne.request("POST", "/api/shares", wire.Selection{Ids: []string{otherId}}, 201, nil)
+		twoOrOne.request("POST", "/api/hostings", wire.Selection{Ids: []string{otherId}}, 201, nil)
 
 		rawErr := root.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{Ids: []string{rootId}}, 409, nil)
-		if !bytes.Contains(rawErr, []byte("shared_files")) {
-			t.Fatalf("expected shared_files when non-representative copy is shared: %s", rawErr)
+		if !bytes.Contains(rawErr, []byte("hosted_files")) {
+			t.Fatalf("expected hosted_files when non-representative copy is hosted: %s", rawErr)
 		}
-		root.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{Ids: []string{rootId}, StopShares: true}, 204, nil)
+		root.request("POST", "/api/library/delete", wire.LibraryDeleteRequest{Ids: []string{rootId}, StopHostings: true}, 204, nil)
 
 		for _, b := range []*browser{one, two, root} {
 			b.request("GET", "/api/library", nil, 200, &page)
@@ -789,8 +789,8 @@ func TestPublicLibraryDeduplicatesBlobsAcrossAccountsAndSharedLibrary(t *testing
 		if files := listPackageIpaFiles(t, dir); len(files) != 0 {
 			t.Fatalf("expected blob removed from disk after root delete, got %v", files)
 		}
-		if root.state().ShareCount != 0 {
-			t.Fatal("expected active share stopped on root delete")
+		if root.state().HostingCount != 0 {
+			t.Fatal("expected active hosting stopped on root delete")
 		}
 	})
 
@@ -850,7 +850,7 @@ func TestPublicLibraryDeduplicatesBlobsAcrossAccountsAndSharedLibrary(t *testing
 	})
 }
 
-func TestPublicServiceAccountCannotCreateSharesButCanExportAndManageShares(t *testing.T) {
+func TestPublicServiceAccountCannotCreateHostingsButCanExportAndManageHostings(t *testing.T) {
 	app, ts, _ := publicApp(t)
 	user, root := newBrowser(t, ts), newBrowser(t, ts)
 	user.login("one@example.test", "fixture")
@@ -860,25 +860,25 @@ func TestPublicServiceAccountCannotCreateSharesButCanExportAndManageShares(t *te
 	r.Header.Set("Origin", "https://"+publicHost)
 	pkgId := doImport(t, user.client, r, 201)
 
-	var share wire.Share
-	user.request("POST", "/api/shares", wire.Selection{Ids: []string{pkgId}}, 201, &share)
+	var hosting wire.Hosting
+	user.request("POST", "/api/hostings", wire.Selection{Ids: []string{pkgId}}, 201, &hosting)
 
 	root.login("root@appleseum", app.ServicePassword())
-	root.request("POST", "/api/shares", wire.Selection{Ids: []string{pkgId}}, 404, nil)
-	root.request("POST", "/api/shares/preflight", wire.Selection{Ids: []string{pkgId}}, 200, nil)
+	root.request("POST", "/api/hostings", wire.Selection{Ids: []string{pkgId}}, 404, nil)
+	root.request("POST", "/api/hostings/preflight", wire.Selection{Ids: []string{pkgId}}, 200, nil)
 
 	var exported wire.FileExport
 	root.request("POST", "/api/library/export", wire.Selection{Ids: []string{pkgId}}, 201, &exported)
 	root.request("GET", exported.Url, nil, 200, nil)
 
-	var shares wire.SharePage
-	root.request("GET", "/api/shares", nil, 200, &shares)
-	if shares.Total != 1 || shares.Items[0].Id != share.Id {
-		t.Fatalf("expected root to list user share, got %+v", shares)
+	var hostings wire.HostingPage
+	root.request("GET", "/api/hostings", nil, 200, &hostings)
+	if hostings.Total != 1 || hostings.Items[0].Id != hosting.Id {
+		t.Fatalf("expected root to list user hosting, got %+v", hostings)
 	}
-	root.request("POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
-	if root.state().ShareCount != 0 {
-		t.Fatal("expected root to stop foreign share")
+	root.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
+	if root.state().HostingCount != 0 {
+		t.Fatal("expected root to stop foreign hosting")
 	}
 }
 
@@ -916,8 +916,8 @@ func TestPublicModeCapsPageSizeAt256(t *testing.T) {
 	user.request("GET", fmt.Sprintf("/api/catalog?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
 	root.request("GET", fmt.Sprintf("/api/library?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
 	root.request("GET", fmt.Sprintf("/api/library?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
-	root.request("GET", fmt.Sprintf("/api/shares?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
-	root.request("GET", fmt.Sprintf("/api/shares?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
+	root.request("GET", fmt.Sprintf("/api/hostings?limit=%d", wire.PublicMaxPageSize), nil, 200, nil)
+	root.request("GET", fmt.Sprintf("/api/hostings?limit=%d", wire.PublicMaxPageSize+1), nil, 400, nil)
 	user.request("POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.PublicMaxPageSize}, 200, nil)
 	user.request("POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.PublicMaxPageSize + 1}, 400, nil)
 }
@@ -951,7 +951,7 @@ func TestPublicModeAllowsRenameOnlyForRoot(t *testing.T) {
 	}
 }
 
-func TestPublicModeStopsIdleShares(t *testing.T) {
+func TestPublicModeStopsIdleHostings(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
 		t.Fatal(err)
@@ -960,8 +960,8 @@ func TestPublicModeStopsIdleShares(t *testing.T) {
 		DataDir:            dir,
 		Public:             true,
 		Admin:              true,
-		ShareIdleTimeout:   180 * time.Millisecond,
-		ShareSweepInterval: 30 * time.Millisecond,
+		HostingIdleTimeout:   180 * time.Millisecond,
+		HostingSweepInterval: 30 * time.Millisecond,
 		Apple: &testApple{
 			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
 				return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
@@ -982,14 +982,14 @@ func TestPublicModeStopsIdleShares(t *testing.T) {
 	user.login("one@example.test", "fixture")
 	item := user.download("1")
 
-	var first wire.Share
-	user.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &first)
+	var first wire.Hosting
+	user.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &first)
 
-	// UI polling on /api/shares/{id} and /api/shares/{id}/progress/{trace} must not keep an idle share alive.
+	// UI polling on /api/hostings/{id} and /api/hostings/{id}/progress/{trace} must not keep an idle hosting session alive.
 	deadline := time.Now().Add(2 * time.Second)
 	expired := false
 	for time.Now().Before(deadline) {
-		r, err := http.NewRequest("GET", ts.URL+"/api/shares/"+first.Id, nil)
+		r, err := http.NewRequest("GET", ts.URL+"/api/hostings/"+first.Id, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1004,31 +1004,31 @@ func TestPublicModeStopsIdleShares(t *testing.T) {
 			expired = true
 			break
 		}
-		user.request("GET", "/api/shares/"+first.Id+"/progress/abc1234", nil, 200, nil)
+		user.request("GET", "/api/hostings/"+first.Id+"/progress/abc1234", nil, 200, nil)
 		time.Sleep(35 * time.Millisecond)
 	}
 	if !expired {
-		t.Fatal("expected idle share to auto-stop despite UI polling")
+		t.Fatal("expected idle hosting session to auto-stop despite UI polling")
 	}
 	user.request("GET", "/manifests/"+first.Id+".plist", nil, 404, nil)
-	if count := user.state().ShareCount; count != 0 {
-		t.Fatalf("expected ShareCount=0 after expiry, got %d", count)
+	if count := user.state().HostingCount; count != 0 {
+		t.Fatalf("expected HostingCount=0 after expiry, got %d", count)
 	}
 
-	// Device manifest/delivery activity keeps the share alive past the idle timeout.
-	var second wire.Share
-	user.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &second)
+	// Device manifest/delivery activity keeps the hosting session alive past the idle timeout.
+	var second wire.Hosting
+	user.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &second)
 	for range 5 {
 		time.Sleep(60 * time.Millisecond)
 		user.request("GET", "/manifests/"+second.Id+".plist", nil, 200, nil)
-		user.request("GET", "/api/shares/"+second.Id, nil, 200, nil)
+		user.request("GET", "/api/hostings/"+second.Id, nil, 200, nil)
 	}
 
-	// Stopping device requests allows the second share to auto-stop.
+	// Stopping device requests allows the second hosting session to auto-stop.
 	deadline = time.Now().Add(2 * time.Second)
 	expired = false
 	for time.Now().Before(deadline) {
-		r, err := http.NewRequest("GET", ts.URL+"/api/shares/"+second.Id, nil)
+		r, err := http.NewRequest("GET", ts.URL+"/api/hostings/"+second.Id, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1046,13 +1046,13 @@ func TestPublicModeStopsIdleShares(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	if !expired {
-		t.Fatal("expected second share to auto-stop after delivery stopped")
+		t.Fatal("expected second hosting session to auto-stop after delivery stopped")
 	}
-	if count := user.state().ShareCount; count != 0 {
-		t.Fatalf("expected ShareCount=0 after second share expiry, got %d", count)
+	if count := user.state().HostingCount; count != 0 {
+		t.Fatalf("expected HostingCount=0 after second hosting expiry, got %d", count)
 	}
 
-	// Local mode shares never auto-stop even with short timeouts configured.
+	// Local mode hosting sessions never auto-stop even with short timeouts configured.
 	localDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(localDir, "packages"), 0700); err != nil {
 		t.Fatal(err)
@@ -1060,8 +1060,8 @@ func TestPublicModeStopsIdleShares(t *testing.T) {
 	localApp, err := newTestServer(server.Config{
 		DataDir:            localDir,
 		Public:             false,
-		ShareIdleTimeout:   50 * time.Millisecond,
-		ShareSweepInterval: 20 * time.Millisecond,
+		HostingIdleTimeout:   50 * time.Millisecond,
+		HostingSweepInterval: 20 * time.Millisecond,
 		Artwork:            func(context.Context, string) ([]byte, error) { return testIcon(), nil },
 	})
 	if err != nil {
@@ -1084,29 +1084,29 @@ func TestPublicModeStopsIdleShares(t *testing.T) {
 	imp := importRequest(t, localTs.URL, st.Csrf, "keep.ipa", raw)
 	localId := doImport(t, localClient, imp, 201)
 
-	shareBody, _ := json.Marshal(wire.Selection{Ids: []string{localId}})
-	startReq, _ := http.NewRequest("POST", localTs.URL+"/api/shares", bytes.NewReader(shareBody))
+	hostingBody, _ := json.Marshal(wire.Selection{Ids: []string{localId}})
+	startReq, _ := http.NewRequest("POST", localTs.URL+"/api/hostings", bytes.NewReader(hostingBody))
 	startReq.Header.Set("X-CSRF-Token", st.Csrf)
 	startReq.Header.Set("Content-Type", "application/json")
 	startResp, err := localClient.Do(startReq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var localShare wire.Share
-	_ = json.NewDecoder(startResp.Body).Decode(&localShare)
+	var localHosting wire.Hosting
+	_ = json.NewDecoder(startResp.Body).Decode(&localHosting)
 	startResp.Body.Close()
 	if startResp.StatusCode != 201 {
-		t.Fatalf("local start share failed: %d", startResp.StatusCode)
+		t.Fatalf("local start hosting failed: %d", startResp.StatusCode)
 	}
 
 	time.Sleep(150 * time.Millisecond)
-	checkReq, _ := http.NewRequest("GET", localTs.URL+"/api/shares/"+localShare.Id, nil)
+	checkReq, _ := http.NewRequest("GET", localTs.URL+"/api/hostings/"+localHosting.Id, nil)
 	checkResp, err := localClient.Do(checkReq)
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkResp.Body.Close()
 	if checkResp.StatusCode != 200 {
-		t.Fatalf("expected local share to stay alive, got %d", checkResp.StatusCode)
+		t.Fatalf("expected local hosting session to stay alive, got %d", checkResp.StatusCode)
 	}
 }

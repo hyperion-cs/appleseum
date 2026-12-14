@@ -17,7 +17,7 @@ const (
 )
 
 // The newest rows come first unless the list is asked for by name.
-var defSorts = map[wire.Table]string{wire.CatalogTable: "purchasedAt", wire.SharesTable: "createdAt"}
+var defSorts = map[wire.Table]string{wire.CatalogTable: "purchasedAt", wire.HostingTable: "createdAt"}
 
 func oneOf(value string, allowed ...string) bool { return slices.Contains(allowed, value) }
 

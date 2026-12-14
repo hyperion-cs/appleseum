@@ -19,7 +19,7 @@
   --on-segment-active: #ffffff;
   --danger: #bd1d2c;
   --danger-bg: #f8e8ea;
-  --sharing: #a44700;
+  --hosting: #a44700;
   --warning: #844000;
   --warning-bg: #fff0dc;
   --success: #227641;
@@ -89,7 +89,7 @@
   --segment-active: #3b4049;
   --danger: #ff8d98;
   --danger-bg: #34282e;
-  --sharing: #ffad5c;
+  --hosting: #ffad5c;
   --warning: #ffd08d;
   --warning-bg: #392b17;
   --success: #7ddaa0;
@@ -199,9 +199,9 @@ a.button.primary:hover {
   color: var(--danger);
   border-color: var(--danger);
 }
-.sharing-button {
-  color: var(--sharing);
-  border-color: var(--sharing);
+.hosting-button {
+  color: var(--hosting);
+  border-color: var(--hosting);
 }
 .wide {
   width: 100%;
@@ -647,7 +647,7 @@ th:nth-child(2) {
   margin-top: var(--s6);
 }
 .menu-actions,
-.share-actions {
+.hosting-actions {
   display: flex;
   flex-direction: column;
   gap: var(--s3);

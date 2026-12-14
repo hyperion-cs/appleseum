@@ -14,8 +14,8 @@ import (
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/hosting"
 	"appleseum/backend/internal/library"
-	"appleseum/backend/internal/sharing"
 	"appleseum/backend/internal/wire"
 )
 
@@ -112,23 +112,23 @@ func (a Actor) Scope() db.Scope {
 // locally, to a signed-in or the service account publicly.
 func (a Actor) Library() bool { return !a.Public || a.SignedIn || a.Service }
 
-// ShareOwner is who the actor's shares belong to; it survives sign-out and session expiry.
-func (a Actor) ShareOwner() sharing.Owner {
+// HostingOwner is who the actor's hosting sessions belong to; it survives sign-out and session expiry.
+func (a Actor) HostingOwner() hosting.Owner {
 	switch {
 	case !a.Public:
-		return sharing.Owner{Id: "local"}
+		return hosting.Owner{Id: "local"}
 	case a.Service:
-		return sharing.Owner{Id: "service", Name: ServiceLogin}
+		return hosting.Owner{Id: "service", Name: ServiceLogin}
 	case !a.SignedIn:
-		return sharing.Owner{}
+		return hosting.Owner{}
 	}
-	return sharing.Owner{Id: "account:" + a.Owner, Name: a.Email}
+	return hosting.Owner{Id: "account:" + a.Owner, Name: a.Email}
 }
 
-// ShareScope is the visibility of shares: by share owner rather than by library owner.
-func (a Actor) ShareScope() db.Scope {
+// HostingScope is the visibility of hosting sessions: by hosting owner rather than by library owner.
+func (a Actor) HostingScope() db.Scope {
 	scope := a.Scope()
-	scope.Owner = a.ShareOwner().Id
+	scope.Owner = a.HostingOwner().Id
 	return scope
 }
 
@@ -359,7 +359,7 @@ func (w *Workspace) State(ctx context.Context) (wire.State, error) {
 		}
 	}
 	state.StorageError = w.r.library.StorageError()
-	state.ShareCount, err = w.r.db.ShareCount(ctx, actor.ShareScope())
+	state.HostingCount, err = w.r.db.HostingCount(ctx, actor.HostingScope())
 	return state, err
 }
 

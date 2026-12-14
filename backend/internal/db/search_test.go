@@ -119,13 +119,13 @@ func TestSearchUpdatesAndRollbacks(t *testing.T) {
  INSERT INTO sessions(id,scope,csrf) VALUES('fixture','local','fixture');
  INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES('same','fixture',1,'Catalog',0);
  INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES('same','fixture',1,'Package','',1);
- INSERT INTO shares(id,creator_session_id,owner_id,owner_name,created_at) VALUES('same','fixture','fixture','Owner','')`); err != nil {
+ INSERT INTO hostings(id,creator_session_id,owner_id,owner_name,created_at) VALUES('same','fixture','fixture','Owner','')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []struct {
 		source searchSource
 		name   string
-	}{{catalogSearch, "catalog"}, {packageSearch, "package"}, {shareSearch, "owner"}} {
+	}{{catalogSearch, "catalog"}, {packageSearch, "package"}, {hostingSearch, "owner"}} {
 		for _, size := range []int{2, 3, len(item.name)} {
 			if got := searchResults(t, s.conn, item.source, item.name[:size]); !slices.Equal(got, []string{"same"}) {
 				t.Fatal(item, size, got)
@@ -292,8 +292,8 @@ func TestSmartNormalizationSearchAndMigration(t *testing.T) {
 	if got := searchResults(t, upgraded.conn, packageSearch, "сбер банк"); !slices.Equal(got, []string{"p1"}) {
 		t.Fatalf("v2->v3 package search: got %v", got)
 	}
-	if got := searchResults(t, upgraded.conn, shareSearch, "ежик"); !slices.Equal(got, []string{"s1"}) {
-		t.Fatalf("v2->v3 share search: got %v", got)
+	if got := searchResults(t, upgraded.conn, hostingSearch, "ежик"); !slices.Equal(got, []string{"s1"}) {
+		t.Fatalf("v2->v3 hosting search: got %v", got)
 	}
 }
 
@@ -323,7 +323,7 @@ func TestSearchScopesAndBulkActions(t *testing.T) {
 		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,?,?,'Needle','',1)", id, owner, i+1); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.CreateShare(ctx, NewShare{Id: id, SessionId: "fixture", Owner: owner, Name: owner, Packages: []string{id}, Limit: 8}); err != nil {
+		if err := s.CreateHosting(ctx, NewHosting{Id: id, SessionId: "fixture", Owner: owner, Name: owner, Packages: []string{id}, Limit: 8}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -349,21 +349,21 @@ func TestSearchScopesAndBulkActions(t *testing.T) {
 		}
 	}
 	owner := Scope{Owner: "owner", Public: true}
-	ids, err := s.SelectShares(ctx, owner, "Needle")
+	ids, err := s.SelectHostings(ctx, owner, "Needle")
 	if err != nil || !slices.Equal(ids, []string{first}) {
-		t.Fatal("share selection leaks another owner", ids, err)
+		t.Fatal("hosting selection leaks another owner", ids, err)
 	}
 	root := Scope{Public: true, Service: true}
-	ids, err = s.SelectShares(ctx, root, "Needle")
+	ids, err = s.SelectHostings(ctx, root, "Needle")
 	if err != nil || len(ids) != 2 {
 		t.Fatal("root search misses another owner", ids, err)
 	}
-	if err = s.StopShares(ctx, owner, wire.Selection{Filter: &wire.Filter{Query: "Needle"}}); err != nil {
+	if err = s.StopHostings(ctx, owner, wire.Selection{Filter: &wire.Filter{Query: "Needle"}}); err != nil {
 		t.Fatal(err)
 	}
-	ids, err = s.SelectShares(ctx, root, "Needle")
+	ids, err = s.SelectHostings(ctx, root, "Needle")
 	if err != nil || !slices.Equal(ids, []string{second}) {
-		t.Fatal("scoped stop removed another owner's share", ids, err)
+		t.Fatal("scoped stop removed another owner's hosting", ids, err)
 	}
 }
 

@@ -49,8 +49,8 @@ const launchCommand = computed(() =>
 
 function eventTarget(event: DebugEvent) {
   const hosting: Record<string, string> = {
-    sharing_started: t.value.debugSharingStarted,
-    sharing_stopped: t.value.debugSharingStopped,
+    hosting_started: t.value.debugHostingStarted,
+    hosting_stopped: t.value.debugHostingStopped,
   }
   return (event.source === 'Hosting' && hosting[event.target]) || event.target
 }

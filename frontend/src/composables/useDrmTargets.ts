@@ -1,9 +1,9 @@
-import type { Account, DrmKeySummary, SharePreflight } from '../api/types.ts'
+import type { Account, DrmKeySummary, HostingPreflight } from '../api/types.ts'
 import { t } from '../i18n/index.ts'
 
 export const otherAccountOption = '__other__'
 
-export interface ShareTargetCandidate {
+export interface HostingTargetCandidate {
   value: string
   label: string
   detail?: string
@@ -26,7 +26,7 @@ export function drmTargetOptions(
     detail: k.current ? t.value.drmKeyringCurrentAccount : undefined,
   }))
   if (!serviceMode) {
-    options.push({ value: otherAccountOption, label: t.value.shareTargetOtherAccount })
+    options.push({ value: otherAccountOption, label: t.value.hostingTargetOtherAccount })
   }
   return options
 }
@@ -44,11 +44,11 @@ export function formatSinfTargetLabel(accountHint: string, userHex: string): str
   return hexTag
 }
 
-export function buildShareTargets(
-  preflight: SharePreflight,
+export function buildHostingTargets(
+  preflight: HostingPreflight,
   currentAccount?: Account | null,
-): ShareTargetCandidate[] {
-  const candidates: ShareTargetCandidate[] = []
+): HostingTargetCandidate[] {
+  const candidates: HostingTargetCandidate[] = []
   const seenHex = new Set<string>()
 
   for (const k of preflight.keys) {
@@ -71,7 +71,7 @@ export function buildShareTargets(
     candidates.push({
       value: `current:${currentHex}`,
       label: name ? `${name} (0x${currentHex})` : `0x${currentHex}`,
-      detail: t.value.shareTargetCurrentNoKey,
+      detail: t.value.hostingTargetCurrentNoKey,
       userHex: currentHex,
       dsid: '',
       hint: name ? `${name}; 0x${currentHex}` : `0x${currentHex}`,
@@ -86,7 +86,7 @@ export function buildShareTargets(
     candidates.push({
       value: `sinf:${hex}`,
       label: formatSinfTargetLabel(item.accountHint, hex),
-      detail: t.value.shareTargetFromFileNoKey,
+      detail: t.value.hostingTargetFromFileNoKey,
       userHex: hex,
       dsid: '',
       hint: item.accountHint || `0x${hex}`,
@@ -96,20 +96,20 @@ export function buildShareTargets(
   return candidates
 }
 
-export function shareTargetSelectOptions(
-  candidates: readonly ShareTargetCandidate[],
+export function hostingTargetSelectOptions(
+  candidates: readonly HostingTargetCandidate[],
 ): Array<{ value: string; label: string; detail?: string }> {
   const options: Array<{ value: string; label: string; detail?: string }> = candidates.map((c) => ({
     value: c.value,
     label: c.label,
     detail: c.detail,
   }))
-  options.push({ value: otherAccountOption, label: t.value.shareTargetOtherAccount })
+  options.push({ value: otherAccountOption, label: t.value.hostingTargetOtherAccount })
   return options
 }
 
-export function defaultShareTargetValue(
-  candidates: readonly ShareTargetCandidate[],
+export function defaultHostingTargetValue(
+  candidates: readonly HostingTargetCandidate[],
   keys: readonly DrmKeySummary[],
 ): string {
   const currentKey = keys.find((k) => k.current)

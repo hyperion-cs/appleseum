@@ -7,8 +7,8 @@ import type {
   ExportMode,
   FileExport,
   Selection,
-  SharePreflight,
-  SharePreflightItem,
+  HostingPreflight,
+  HostingPreflightItem,
 } from '../api/types.ts'
 import ChoiceSelect from '../components/ChoiceSelect.vue'
 import Modal from '../components/Modal.vue'
@@ -28,14 +28,14 @@ import OneTimeDrmDialog from './OneTimeDrmDialog.vue'
 
 const props = defineProps<{
   selection: Selection
-  initialPreflight: SharePreflight
+  initialPreflight: HostingPreflight
   serviceMode?: boolean
 }>()
 
 const emit = defineEmits<{ updated: []; close: [] }>()
 
 const alive = useAlive()
-const preflight = ref<SharePreflight>(props.initialPreflight)
+const preflight = ref<HostingPreflight>(props.initialPreflight)
 const mode = ref<ExportMode>('portable')
 const targetDsid = ref(defaultTargetDsid(props.initialPreflight.keys))
 const showAcquire = ref(false)
@@ -87,7 +87,7 @@ const unbindableBoundItems = computed(() =>
   ),
 )
 
-function boundReason(item: SharePreflightItem) {
+function boundReason(item: HostingPreflightItem) {
   const account = item.accountHint || (item.sinfUserHex ? '0x' + item.sinfUserHex : '')
   if (item.canUnbind && item.canManage) return t.value.exportIssueBoundCanUnbind(account)
   if (!item.canManage) return t.value.exportIssueBoundReadOnly(account)
@@ -106,7 +106,7 @@ const issueRows = computed<IssueRow[]>(() => {
         name: item.name,
         icon: item.icon,
         tone: 'danger',
-        reason: t.value.shareIssueMissingLicense,
+        reason: t.value.hostingIssueMissingLicense,
       })
       continue
     }
@@ -139,7 +139,7 @@ function onSelectTarget(value: string) {
 }
 
 async function reloadPreflight() {
-  const updated = await api.post<SharePreflight>('/shares/preflight', props.selection)
+  const updated = await api.post<HostingPreflight>('/hostings/preflight', props.selection)
   if (!alive()) return false
   preflight.value = updated
   return true
@@ -220,10 +220,10 @@ function onKeyAcquired(key: DrmKeySummary) {
           {{ mode === 'portable' ? t.exportModePortableHint : t.exportModeAccountHint }}
         </p>
         <label v-if="mode === 'account' && preflight.keys.length > 0" class="export-key-field">
-          <span>{{ t.shareTargetKey }}</span>
+          <span>{{ t.hostingTargetKey }}</span>
           <ChoiceSelect
             :model-value="targetDsid"
-            :label="t.shareTargetKey"
+            :label="t.hostingTargetKey"
             :options="exportKeyOptions"
             :disabled="busy"
             @update:model-value="onSelectTarget"
@@ -252,7 +252,7 @@ function onKeyAcquired(key: DrmKeySummary) {
         :rows="issueRows"
         :unbind-label="
           unbindableBoundItems.length > 0
-            ? t.shareUnbindAll(unbindableBoundItems.length)
+            ? t.hostingUnbindAll(unbindableBoundItems.length)
             : undefined
         "
         :unbinding="busyAction === 'unbind'"

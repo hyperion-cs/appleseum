@@ -651,8 +651,8 @@ func TestBlobCacheCowUnbindOnSharedBlob(t *testing.T) {
 		t.Fatalf("expected userA and userB imports to share 1 blob")
 	}
 
-	var share wire.Share
-	userA.request(http.MethodPost, "/api/shares", wire.ShareRequest{Ids: []string{idA}}, http.StatusCreated, &share)
+	var hosting wire.Hosting
+	userA.request(http.MethodPost, "/api/hostings", wire.HostingRequest{Ids: []string{idA}}, http.StatusCreated, &hosting)
 	userA.request(http.MethodPost, "/api/library/unbind/"+idA, nil, http.StatusOK, nil)
 
 	if packageDiskPath(t, dir, idA) == sharedPath {
@@ -665,14 +665,14 @@ func TestBlobCacheCowUnbindOnSharedBlob(t *testing.T) {
 		t.Fatalf("User B's original shared blob was deleted during User A's Unbind: %v", err)
 	}
 
-	resp, err := userA.client.Get(dist.URL + "/packages/" + share.Id + "/" + idA + ".ipa")
+	resp, err := userA.client.Get(dist.URL + "/packages/" + hosting.Id + "/" + idA + ".ipa")
 	if err != nil {
 		t.Fatal(err)
 	}
 	delivered, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("active share download failed after CoW unbind: %d", resp.StatusCode)
+		t.Fatalf("active hosting download failed after CoW unbind: %d", resp.StatusCode)
 	}
 	checkArchiveSinfAndNoManifest(t, delivered, uint32(dsid), 5, modelKey, true)
 

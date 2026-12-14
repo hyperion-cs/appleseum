@@ -26,12 +26,12 @@ func TestInstallationProgressFlow(t *testing.T) {
 		sizes[id] = int64(len(data))
 		total += int64(len(data))
 	}
-	var share wire.Share
-	h.request(t, "POST", "/api/shares", wire.Selection{Ids: ids}, 201, &share)
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: ids}, 201, &hosting)
 	read := func(trace string) wire.InstallationProgress {
 		t.Helper()
 		var got wire.InstallationProgress
-		raw := h.request(t, "GET", "/api/shares/"+share.Id+"/progress/"+trace, nil, 200, &got)
+		raw := h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/"+trace, nil, 200, &got)
 		if bytes.Contains(raw, []byte(`"files"`)) || bytes.Contains(raw, []byte(`"name"`)) {
 			t.Fatal("progress exposes an unbounded file list")
 		}
@@ -57,7 +57,7 @@ func TestInstallationProgressFlow(t *testing.T) {
 		}
 		return body
 	}
-	manifestPath := "/manifests/" + share.Id + ".plist?trace_id=abc1234"
+	manifestPath := "/manifests/" + hosting.Id + ".plist?trace_id=abc1234"
 	request("HEAD", h.dist.URL+manifestPath, "", 200)
 	if read("abc1234").Stage != wire.InstallWaiting {
 		t.Fatal("HEAD created an installation attempt")
@@ -111,20 +111,20 @@ func TestInstallationProgressFlow(t *testing.T) {
 	if got := read("xyz9876"); got.Stage != wire.InstallWaiting {
 		t.Fatal("other trace saw progress")
 	}
-	request("GET", h.dist.URL+"/manifests/"+share.Id+".plist?trace_id=invalid!", "", 400)
-	h.request(t, "GET", "/api/shares/"+share.Id+"/progress/invalid!", nil, 404, nil)
-	h.request(t, "POST", "/api/shares/stop", wire.Selection{Ids: []string{share.Id}}, 204, nil)
-	h.request(t, "GET", "/api/shares/"+share.Id+"/progress/abc1234", nil, 404, nil)
+	request("GET", h.dist.URL+"/manifests/"+hosting.Id+".plist?trace_id=invalid!", "", 400)
+	h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/invalid!", nil, 404, nil)
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
+	h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/abc1234", nil, 404, nil)
 }
 
-func TestInstallationProgressRespectsShareScope(t *testing.T) {
+func TestInstallationProgressRespectsHostingScope(t *testing.T) {
 	_, ts, _ := publicAppWithSharedApps(t, true)
 	one, two := newBrowser(t, ts), newBrowser(t, ts)
 	one.login("one@example.test", "fixture")
 	two.login("two@example.test", "fixture")
 	item := one.download("1")
-	var share wire.Share
-	one.request("POST", "/api/shares", wire.Selection{Ids: []string{item.Id}}, 201, &share)
-	one.request("GET", "/api/shares/"+share.Id+"/progress/abc1234", nil, 200, nil)
-	two.request("GET", "/api/shares/"+share.Id+"/progress/abc1234", nil, 404, nil)
+	var hosting wire.Hosting
+	one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
+	one.request("GET", "/api/hostings/"+hosting.Id+"/progress/abc1234", nil, 200, nil)
+	two.request("GET", "/api/hostings/"+hosting.Id+"/progress/abc1234", nil, 404, nil)
 }

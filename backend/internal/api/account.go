@@ -58,11 +58,11 @@ func (a *Server) saveLibraryView(r *http.Request, v visit, view wire.LibraryView
 	return a.db.SaveLibraryView(r.Context(), v.space.Id, view)
 }
 
-func (a *Server) saveShareView(r *http.Request, v visit, view wire.ShareView) (wire.Saved[wire.ShareView], error) {
-	if err := sortable(v, wire.SharesTable, view.Sort); err != nil {
-		return wire.Saved[wire.ShareView]{}, err
+func (a *Server) saveHostingView(r *http.Request, v visit, view wire.HostingView) (wire.Saved[wire.HostingView], error) {
+	if err := sortable(v, wire.HostingTable, view.Sort); err != nil {
+		return wire.Saved[wire.HostingView]{}, err
 	}
-	return a.db.SaveShareView(r.Context(), v.space.Id, view)
+	return a.db.SaveHostingView(r.Context(), v.space.Id, view)
 }
 
 func (a *Server) login(w http.ResponseWriter, r *http.Request, v visit) error {

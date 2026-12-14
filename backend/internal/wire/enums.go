@@ -31,7 +31,7 @@ const (
 	CatalogTable Table = "catalog"
 	StoreTable   Table = "store"
 	LibraryTable Table = "library"
-	SharesTable  Table = "shares"
+	HostingTable Table = "hosting"
 )
 
 const (
@@ -177,7 +177,7 @@ var Themes = []Theme{Light, Dark}
 // Table names a list whose sorting and filters are saved per browser session.
 type Table string
 
-var TableNames = []Table{CatalogTable, StoreTable, LibraryTable, SharesTable}
+var TableNames = []Table{CatalogTable, StoreTable, LibraryTable, HostingTable}
 
 type Direction string
 
