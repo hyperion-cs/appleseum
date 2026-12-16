@@ -979,6 +979,7 @@ export function createDemo(now: () => number = Date.now) {
           icon: selected[0].icon,
           url: 'about:blank#' + key,
           qrUrl: 'about:blank#' + key,
+          resolveWebrtc: false,
           items: selected.map((file) => ({
             id: file.id,
             name: file.name,

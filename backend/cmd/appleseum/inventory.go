@@ -34,7 +34,7 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 	for _, route := range addresses.Routes {
 		rawlog.Log("route address network=%s destination=%s ip=%s error=%s", route.Network, route.Destination, route.Ip, rawlog.Error(route.Err))
 	}
-	if addresses.InterfaceError != nil {
+	if addresses.InterfaceError != nil && !ish {
 		if len(addresses.All) > 1 {
 			logWarning("Could not detect network interfaces; using localhost and available IPs")
 		} else {
@@ -46,12 +46,15 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 	for _, ip := range addresses.All {
 		hosts = append(hosts, ip.String())
 	}
-	if ish && !o.public && o.resolver != hosting.Nip {
+	if ish && !o.public {
 		discover := rawlog.Begin("startup discover Bonjour name")
 		name, err := hosting.BonjourName(ctx)
 		discover()
 		rawlog.Log("Bonjour name=%q error=%s", name, rawlog.Error(err))
 		applyBonjourDiscovery(o.resolver, name, err, &result)
+		if o.resolver == hosting.Webrtc || o.resolver == hosting.Nip {
+			rawlog.Log("same-device resolver=%s", o.resolver)
+		}
 	}
 	result.hosts = (hosting.Config{
 		Ish: ish, Public: o.public, LocalHosts: hosts,
@@ -65,12 +68,13 @@ func applyBonjourDiscovery(resolver hosting.Resolver, name string, err error, re
 	if err == nil {
 		return
 	}
-	if resolver == hosting.Auto {
+	switch resolver {
+	case hosting.Auto:
 		result.bonjourFallback = true
-		rawlog.Log("Bonjour unavailable; falling back to nip.io")
-		return
+		rawlog.Log("Bonjour unavailable; falling back to WebRTC or nip.io")
+	case hosting.Bonjour, "":
+		result.bonjourErr = err
 	}
-	result.bonjourErr = err
 }
 
 func startMdns(ctx context.Context, o options, ish bool, addresses *hostInventory) *hosting.MdnsResponder {

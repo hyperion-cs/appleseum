@@ -19,7 +19,7 @@ export const ru = {
   importIpa: 'Импорт .ipa',
   importIpaTitle: 'Ручной импорт IPA',
   chooseIpa: 'Выбрать файлы',
-  importHint: 'Выберите файлы .ipa. До 4 ГиБ на файл.',
+  importHint: 'Выберите файлы .ipa. До 4 ГБ на файл.',
   importDropHint: 'Можно также перетащить файлы в это окно.',
   dropIpa: 'Отпустите файлы .ipa для добавления',
   host: 'Раздать',
@@ -29,7 +29,7 @@ export const ru = {
   mineOnly: 'Только мои',
   downloadsEmpty: 'Скачанные приложения появятся здесь.',
   confirmDelete: 'Удалить выбранные приложения?',
-  confirmDeleteAll: 'Удалить всё в разделе «Загрузки»?',
+  confirmDeleteAll: 'Удалить всё в разделе "Загрузки"?',
   stopHostingsAndDelete: 'Остановить раздачи и удалить',
   deleteText:
     'Файлы будут удалены с этого сервера. Приложения, уже установленные на iPhone/iPad, затронуты не будут.',
@@ -164,8 +164,8 @@ export const ru = {
       : 'Привязано к аккаунту — можно отвязать',
   exportIssueBoundNeedKey: (account: string) =>
     account
-      ? `Привязано к аккаунту (${account}) — нет DRM-ключа (получить можно в «Деталях»), файл останется с данными аккаунта`
-      : 'Привязано к аккаунту — нет DRM-ключа (получить можно в «Деталях»), файл останется с данными аккаунта',
+      ? `Привязано к аккаунту (${account}) — нет DRM-ключа (получить можно в "Деталях"), файл останется с данными аккаунта`
+      : 'Привязано к аккаунту — нет DRM-ключа (получить можно в "Деталях"), файл останется с данными аккаунта',
   exportIssueBoundReadOnly: (account: string) =>
     account
       ? `Чужой файл, привязан к аккаунту (${account}) — файл останется с данными аккаунта`
@@ -246,7 +246,7 @@ export const en: typeof ru = {
   importIpa: 'Import .ipa',
   importIpaTitle: 'Manual IPA import',
   chooseIpa: 'Choose files',
-  importHint: 'Choose .ipa files. Up to 4 GiB per file.',
+  importHint: 'Choose .ipa files. Up to 4 GB per file.',
   importDropHint: 'You can also drag and drop files into this window.',
   dropIpa: 'Drop .ipa files to add them',
   host: 'Start hosting',

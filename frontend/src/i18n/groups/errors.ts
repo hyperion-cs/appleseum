@@ -14,7 +14,7 @@ export const ru = {
     copy_failed: 'Не удалось скопировать ссылку. Повторите попытку.',
 
     invalid_ipa: 'Не удалось прочитать приложение. Выберите корректный файл .ipa.',
-    import_too_large: 'Файл превышает лимит 4 ГиБ.',
+    import_too_large: 'Файл превышает лимит 4 ГБ.',
     import_busy: 'Сервер добавляет другие IPA. Повторите попытку чуть позже.',
     import_failed: 'Не удалось добавить IPA. Повторите попытку.',
     reauthentication_failed: 'Повторный вход не восстановил доступ к Apple. Войдите заново.',
@@ -52,7 +52,7 @@ export const ru = {
       'На сервере недостаточно свободного места. Освободите место; очередь продолжится автоматически.',
     queue_full:
       'Очередь заполнена. Выберите меньше приложений или дождитесь завершения скачиваний.',
-    file_too_large: 'Файл превышает лимит 4 ГиБ.',
+    file_too_large: 'Файл превышает лимит 4 ГБ.',
     download_timeout: 'Скачивание не завершилось за 30 минут.',
     storage_failed: 'Не удалось сохранить данные на сервере.',
     invalid_drm_key: 'Некорректный DRM-ключ. Проверьте его и попробуйте ещё раз.',
@@ -66,7 +66,7 @@ export const ru = {
     hosting_limit: 'Можно запустить не больше 8 раздач. Остановите одну из активных.',
     hosting_duplicate: 'Раздача с таким набором файлов уже запущена.',
     delivery_verification_failed:
-      'Не удалось подтвердить подлинность элемента доставки. Используйте два устройства: одно для раздачи, другое для установки.',
+      'Локальная установка на этом устройстве недоступна. Используйте режим "два устройства".',
     hosted_files:
       'Некоторые выбранные файлы используются в раздачах. Сначала остановите эти раздачи.',
     rate_limited: 'Слишком много попыток. Повторите немного позже.',
@@ -124,7 +124,7 @@ export const en: typeof ru = {
     copy_failed: 'Could not copy the link. Please try again.',
 
     invalid_ipa: 'Could not read this app. Choose a valid .ipa file.',
-    import_too_large: 'This file exceeds the 4 GiB limit.',
+    import_too_large: 'This file exceeds the 4 GB limit.',
     import_busy: 'The server is adding other IPAs. Try again shortly.',
     import_failed: 'Could not add this IPA. Please try again.',
     reauthentication_failed:
@@ -163,7 +163,7 @@ export const en: typeof ru = {
     storage_full:
       'The server is out of free space. Free some space; the queue will resume automatically.',
     queue_full: 'The queue is full. Select fewer apps or wait for downloads to finish.',
-    file_too_large: 'The file exceeds the 4 GiB limit.',
+    file_too_large: 'The file exceeds the 4 GB limit.',
     download_timeout: 'The download did not finish within 30 minutes.',
     storage_failed: 'Could not save data on this server.',
     invalid_drm_key: 'Invalid DRM key. Check it and try again.',
@@ -176,7 +176,7 @@ export const en: typeof ru = {
     hosting_limit: 'You can host up to 8 sets of files. Stop an existing session first.',
     hosting_duplicate: 'The same set of files is already being hosted.',
     delivery_verification_failed:
-      'A delivery component could not be authenticated. Use two devices: one to host apps and another to install them.',
+      'Installation on this device is unavailable. Use "two devices" mode.',
     hosted_files: 'Some selected files are being hosted. Stop those hosting sessions first.',
     rate_limited: 'Too many attempts. Try again shortly.',
     version_unavailable: 'Version unavailable',

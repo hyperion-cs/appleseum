@@ -61,8 +61,8 @@ func run() error {
 		return nil
 	}
 	ish := applekit.RunningInIsh()
-	if ish && o.public {
-		return errors.New("--public is not supported in iSH")
+	if err := validatePlatformOptions(o, ish); err != nil {
+		return err
 	}
 	if err := prepareIshRuntime(ish); err != nil {
 		return err
@@ -294,11 +294,11 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, rootPassword s
 		return
 	}
 	if addresses.bonjourFallback {
-		fmt.Fprintln(w, styleText(caps.color, ansiYellow, "Bonjour unavailable; using nip.io for same-device installation."))
+		fmt.Fprintln(w, styleText(caps.color, ansiYellow, "Bonjour unavailable; using WebRTC or nip.io for same-device installation."))
 	}
 	if addresses.bonjourErr != nil {
 		fmt.Fprintln(w, styleText(caps.color, ansiBoldRed, "Same-device installation unavailable."))
-		fmt.Fprintln(w, styleText(caps.color, ansiBoldRed, "Restart with --localhost-resolver=nip to enable it."))
+		fmt.Fprintln(w, styleText(caps.color, ansiBoldRed, "Restart with --localhost-resolver=auto, webrtc or nip to enable it."))
 	}
 	if addresses.mdnsWarning != "" {
 		fmt.Fprintln(w, styleText(caps.color, ansiYellow, addresses.mdnsWarning))

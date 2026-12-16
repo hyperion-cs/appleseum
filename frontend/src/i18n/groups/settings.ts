@@ -14,7 +14,7 @@ export const ru = {
     'Версия macOS виртуального устройства. Список зависит от модели; номер сборки подставляется автоматически. Можно менять без выхода: идентификаторы устройства и сессия сохраняются.',
   deviceId: 'ID устройства',
   deviceIdHelp:
-    'Идентификатор виртуального устройства, от имени которого утилита обращается к Apple. Создаётся автоматически и сохраняется между запусками; меняется при смене модели или кнопкой «Создать новое устройство».',
+    'Идентификатор виртуального устройства, от имени которого утилита обращается к Apple. Создаётся автоматически и сохраняется между запусками; меняется при смене модели или кнопкой "Создать новое устройство".',
   deviceGuidHelp:
     'Короткий идентификатор того же виртуального устройства для запросов и скачиваний. Вычисляется из ID устройства и меняется вместе с ним.',
   deviceName: 'Имя устройства',
@@ -86,7 +86,7 @@ export const en: typeof ru = {
     'The virtual device’s macOS version. Available versions depend on the model; the build number is filled in automatically. Editable without signing out: device identifiers and the session are kept.',
   deviceId: 'Device ID',
   deviceIdHelp:
-    'Identifies the virtual device this utility presents to Apple. Generated automatically and kept across restarts; replaced when changing the model or using “Create a new device”.',
+    'Identifies the virtual device this utility presents to Apple. Generated automatically and kept across restarts; replaced when changing the model or using "Create a new device".',
   deviceGuidHelp:
     'A short identifier for the same virtual device, used for requests and downloads. Derived from the device ID and changes with it.',
   deviceName: 'Device name',

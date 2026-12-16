@@ -109,6 +109,14 @@ func (a *Server) iconUrl(name string) string {
 	return a.prefixed(library.IconUrl(name))
 }
 
+func (a *Server) csp() string {
+	if !a.cfg.Install.WebrtcEnabled() {
+		return contentSecurityPolicy
+	}
+	port := cmp.Or(a.cfg.Install.HttpPort, "80")
+	return strings.Replace(contentSecurityPolicy, "connect-src 'self'", "connect-src 'self' http://*.local:"+port, 1)
+}
+
 // Handler serves the interface, the API and, in public mode, hosted files.
 func (a *Server) Handler() http.Handler {
 	front := a.debug.Trace("API", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,11 +128,17 @@ func (a *Server) Handler() http.Handler {
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("Referrer-Policy", "no-referrer")
 		header.Set("X-Frame-Options", "DENY")
-		header.Set("Content-Security-Policy", contentSecurityPolicy)
+		header.Set("Content-Security-Policy", a.csp())
 		a.mux.ServeHTTP(w, r)
 	}))
 	packages := a.delivery()
 	dispatch := func(w http.ResponseWriter, r *http.Request) {
+		if id, host, ok := a.matchWebrtcPrepare(r); ok {
+			a.debug.Trace("Hosting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				a.prepareHostingWebrtc(w, r, id, host)
+			})).ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/packages/") || a.cfg.Public && strings.HasPrefix(r.URL.Path, "/manifests/") {
 			// A large IPA transfer may outlive the API's write timeout.
 			http.NewResponseController(w).SetWriteDeadline(time.Time{})

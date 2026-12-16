@@ -41,6 +41,7 @@ func TestParseOptions(t *testing.T) {
 		{"--public", "--debug"},
 		{"--public", "--store-admin"},
 		{"--public", "--https", "8443"},
+		{"--public", "--localhost-resolver", "auto"},
 		{"--shared-library"},
 		{"--url-prefix", "/app"},
 		{"--public", "--url-prefix", ""},
@@ -78,11 +79,24 @@ func TestParseOptions(t *testing.T) {
 			t.Fatalf("parseOptions(%q) accepted --version with other flags", args)
 		}
 	}
-	for _, resolver := range []string{"auto", "bonjour", "nip"} {
+	for _, resolver := range []string{"auto", "bonjour", "webrtc", "nip"} {
 		o, err = parseOptions([]string{"--localhost-resolver=" + resolver})
-		if err != nil || string(o.resolver) != resolver {
+		if err != nil || string(o.resolver) != resolver || !o.explicitResolver {
 			t.Fatalf("--localhost-resolver=%s options = %+v, %v", resolver, o, err)
 		}
+		if err := validatePlatformOptions(o, false); err == nil {
+			t.Fatalf("--localhost-resolver=%s must be rejected outside iSH", resolver)
+		}
+		if err := validatePlatformOptions(o, true); err != nil {
+			t.Fatalf("--localhost-resolver=%s failed in iSH: %v", resolver, err)
+		}
+	}
+	defOpts, err := parseOptions(nil)
+	if err != nil || defOpts.explicitResolver {
+		t.Fatalf("default options = %+v, %v", defOpts, err)
+	}
+	if err := validatePlatformOptions(defOpts, false); err != nil {
+		t.Fatalf("default options outside iSH: %v", err)
 	}
 	o, err = parseOptions([]string{"--store-admin"})
 	if err != nil || !o.storeAdmin {
@@ -102,8 +116,8 @@ func TestParseOptions(t *testing.T) {
 	if !strings.Contains(helpText.String(), "--idle-timeout") {
 		t.Fatal("usage must document --idle-timeout")
 	}
-	if !strings.Contains(helpText.String(), "--localhost-resolver auto|bonjour|nip") {
-		t.Fatal("usage must document --localhost-resolver auto|bonjour|nip")
+	if !strings.Contains(helpText.String(), "--localhost-resolver auto|bonjour|webrtc|nip") {
+		t.Fatal("usage must document --localhost-resolver auto|bonjour|webrtc|nip")
 	}
 	if strings.Contains(helpText.String(), "--launcher") {
 		t.Fatal("usage must not mention internal --launcher flag")

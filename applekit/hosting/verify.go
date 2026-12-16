@@ -29,7 +29,7 @@ func (e *ManifestHostError) Error() string {
 func (e *ManifestHostError) Unwrap() error { return e.Err }
 
 func (h Config) manifestHostCheck(r Request) (string, net.IP) {
-	if !h.Ish || h.Public || h.effectiveResolver() != Nip {
+	if !h.NipFallbackAllowed() {
 		return "", nil
 	}
 	u, _ := url.Parse(h.url(r, true, "/"))
@@ -44,6 +44,11 @@ func (h Config) manifestHostCheck(r Request) (string, net.IP) {
 func (h Config) RequiresManifestHostCheck(r Request) bool {
 	host, _ := h.manifestHostCheck(r)
 	return host != ""
+}
+
+// RequiresCreationManifestHostCheck reports whether hosting creation must verify DNS upfront.
+func (h Config) RequiresCreationManifestHostCheck(r Request) bool {
+	return h.Resolver == Nip && h.RequiresManifestHostCheck(r)
 }
 
 // VerifyManifestHost checks a nip.io alias using the caller's system DNS.

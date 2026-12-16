@@ -17,11 +17,11 @@ import (
 
 // options is the validated command line.
 type options struct {
-	settings, storeAdmin, public, sharedLibrary, version bool
-	debug                                                debugMode
-	data, urlPrefix, launcher                            string
-	idleTimeout                                          time.Duration
-	resolver                                             hosting.Resolver
+	settings, storeAdmin, public, sharedLibrary, version, explicitResolver bool
+	debug                                                                  debugMode
+	data, urlPrefix, launcher                                              string
+	idleTimeout                                                            time.Duration
+	resolver                                                               hosting.Resolver
 	// http and https are host:port; https is empty in public mode, where a proxy terminates TLS.
 	http, https string
 }
@@ -74,6 +74,7 @@ func parseOptions(args []string) (options, error) {
 		explicitHttps = explicitHttps || option.Name == "https"
 		explicitData = explicitData || option.Name == "data"
 		explicitUrlPrefix = explicitUrlPrefix || option.Name == "url-prefix"
+		o.explicitResolver = o.explicitResolver || option.Name == "localhost-resolver"
 	})
 	switch {
 	case explicitData && o.data == "":
@@ -86,6 +87,8 @@ func parseOptions(args []string) (options, error) {
 		return o, errors.New("--store-admin cannot be combined with --public")
 	case o.public && (o.debug == debugWeb || explicitHttps):
 		return o, errors.New("--public cannot be combined with --debug=web or --https")
+	case o.public && o.explicitResolver:
+		return o, errors.New("--localhost-resolver cannot be combined with --public")
 	case o.sharedLibrary && !o.public:
 		return o, errors.New("--shared-library requires --public")
 	}
@@ -113,6 +116,16 @@ func parseOptions(args []string) (options, error) {
 		*option.address = address
 	}
 	return o, nil
+}
+
+func validatePlatformOptions(o options, ish bool) error {
+	if ish && o.public {
+		return errors.New("--public is not supported in iSH")
+	}
+	if !ish && o.explicitResolver {
+		return errors.New("--localhost-resolver is only supported in iSH")
+	}
+	return nil
 }
 
 // addresses are the configured listeners, HTTP first.
@@ -166,13 +179,12 @@ Options:
     Cannot be specified with --public.
     Default: %[6]s; disabled with --public
 
-  --localhost-resolver auto|bonjour|nip
-    Hostname resolver for same-device installation in iSH.
-    auto: try the device's local Bonjour service, then fall back to nip (default).
-    bonjour: use only the device's local Bonjour service.
-    nip: resolve the local IP via nip.io.
-    Warning: nip uses third-party DNS outside this device and Apple;
-    no HTTP requests are sent to nip.io.
+  --localhost-resolver auto|bonjour|webrtc|nip
+    Hostname resolver for the installation manifest in local "one device" mode via iSH.
+    auto: tries resolvers in order — bonjour, webrtc, nip (default);
+    bonjour: use only the device's local Bonjour service;
+    webrtc: use only a temporary local .local name via Safari WebRTC;
+    nip: hostname for the local IP via nip.io (uses third-party DNS; no HTTP requests).
 
   --public
     Use separate browser sessions.

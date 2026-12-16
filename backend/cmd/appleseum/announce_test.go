@@ -43,7 +43,7 @@ func TestAnnounceBonjour(t *testing.T) {
 				t.Fatal(output)
 			}
 			if unavailable {
-				if !strings.Contains(output, "Same-device installation unavailable.") || !strings.Contains(output, "--localhost-resolver=nip") || !strings.Contains(output, "http://"+httpAddress) {
+				if !strings.Contains(output, "Same-device installation unavailable.") || !strings.Contains(output, "--localhost-resolver=auto, webrtc or nip") || !strings.Contains(output, "http://"+httpAddress) {
 					t.Fatal(output)
 				}
 			} else if !strings.Contains(output, "Available at:\n  - http://phone-example.local:"+port(httpAddress)+"\n  - http://"+httpAddress) {
@@ -445,7 +445,7 @@ func TestAnnounceColors(t *testing.T) {
 	})
 
 	t.Run("iSH auto fallback warning is yellow", func(t *testing.T) {
-		const wantMsg = "Bonjour unavailable; using nip.io for same-device installation."
+		const wantMsg = "Bonjour unavailable; using WebRTC or nip.io for same-device installation."
 		addresses := hostInventory{
 			console:         []net.IP{net.ParseIP("127.0.0.1")},
 			bonjourFallback: true,
@@ -473,7 +473,7 @@ func TestAnnounceColors(t *testing.T) {
 
 		for _, want := range []string{
 			styleText(true, ansiBoldRed, "Same-device installation unavailable."),
-			styleText(true, ansiBoldRed, "Restart with --localhost-resolver=nip to enable it."),
+			styleText(true, ansiBoldRed, "Restart with --localhost-resolver=auto, webrtc or nip to enable it."),
 		} {
 			if !strings.Contains(output, want) {
 				t.Fatalf("missing red iSH warning %q:\n%s", want, output)
@@ -578,6 +578,10 @@ func TestApplyBonjourDiscovery(t *testing.T) {
 		{name: "auto falls back", resolver: hosting.Auto, err: discoverErr, wantFallback: true},
 		{name: "explicit bonjour fails", resolver: hosting.Bonjour, err: discoverErr, wantErr: true},
 		{name: "zero resolver fails", err: discoverErr, wantErr: true},
+		{name: "webrtc succeeds", resolver: hosting.Webrtc, bonjour: "phone.local", wantBonjour: "phone.local"},
+		{name: "webrtc unavailable silent", resolver: hosting.Webrtc, err: discoverErr},
+		{name: "nip succeeds", resolver: hosting.Nip, bonjour: "phone.local", wantBonjour: "phone.local"},
+		{name: "nip unavailable silent", resolver: hosting.Nip, err: discoverErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got hostInventory

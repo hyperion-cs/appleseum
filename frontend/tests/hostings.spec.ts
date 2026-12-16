@@ -85,7 +85,7 @@ for (const width of [375, 1_280]) {
   })
 }
 
-test('install link opens in a new tab without displaying its raw URL', async ({ page }) => {
+test('install link opens in place without displaying its raw URL', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'userAgent', {
       value:
@@ -100,13 +100,12 @@ test('install link opens in a new tab without displaying its raw URL', async ({ 
   const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
   await expect(dialog).toBeVisible()
   const open = dialog.getByRole('link', { name: 'Установить', exact: true })
-  await expect(open).toHaveAttribute('target', '_blank')
+  await expect(open).not.toHaveAttribute('target', '_blank')
   await expect(open).toHaveAttribute('href', /^itms-services:\/\//)
   await expect(dialog.getByRole('textbox')).toHaveCount(0)
   await expect(
     dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }),
   ).toBeVisible()
-  await expect(open).toHaveAttribute('rel', 'noopener noreferrer')
 })
 
 test('copy install link over HTTP without displaying a link field', async ({ page }) => {
@@ -265,7 +264,11 @@ for (const width of [375, 1_280]) {
     await page.getByRole('button', { name: 'Раздать', exact: true }).click()
     const error = page.getByRole('alert')
     await expect(error).toHaveText(
-      'Не удалось подтвердить подлинность элемента доставки. Используйте два устройства: одно для раздачи, другое для установки.',
+      'Локальная установка на этом устройстве недоступна. Используйте режим "два устройства".',
+    )
+    await expect(error.getByRole('link', { name: 'режим "два устройства"' })).toHaveAttribute(
+      'href',
+      'https://github.com/hyperion-cs/appleseum/blob/main/README_RU.md#2.1.1-two-devices',
     )
     await expect(selected).toHaveAttribute('aria-checked', 'true')
     const failure = page.getByRole('dialog', { name: 'Действие не выполнено', exact: true })
@@ -276,7 +279,11 @@ for (const width of [375, 1_280]) {
     await page.getByRole('button', { name: 'English', exact: true }).click()
     await page.getByRole('button', { name: 'Start hosting', exact: true }).click()
     await expect(error).toHaveText(
-      'A delivery component could not be authenticated. Use two devices: one to host apps and another to install them.',
+      'Installation on this device is unavailable. Use "two devices" mode.',
+    )
+    await expect(error.getByRole('link', { name: '"two devices" mode' })).toHaveAttribute(
+      'href',
+      'https://github.com/hyperion-cs/appleseum/blob/main/README.md#2.1.1-two-devices',
     )
     await expect(selected).toHaveAttribute('aria-checked', 'true')
   })

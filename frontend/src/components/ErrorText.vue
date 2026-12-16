@@ -19,5 +19,17 @@ defineProps<{
     </a>
     {{ t.storeUnsupportedVersionAfter }}
   </template>
+  <template v-else-if="code === 'delivery_verification_failed'">
+    <span>{{ t.deliveryVerificationBefore }}</span>
+    <a
+      class="details-meta-link"
+      :href="t.deliveryVerificationUrl"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {{ t.deliveryVerificationLink }}
+    </a>
+    <span>{{ t.deliveryVerificationAfter }}</span>
+  </template>
   <template v-else>{{ errorText(code) }}</template>
 </template>

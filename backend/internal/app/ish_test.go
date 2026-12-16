@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +17,9 @@ import (
 
 	"github.com/hyperion-cs/appleseum/applekit/hosting"
 	"howett.net/plist"
+
+	"appleseum/backend/internal/rawlog"
+	"appleseum/backend/internal/wire"
 )
 
 func TestIshLocalInstallationHttpFlow(t *testing.T) {
@@ -220,6 +225,8 @@ func TestBonjourHostPolicyAndCertificate(t *testing.T) {
 		{name: "default", resolver: ""},
 		{name: "bonjour", resolver: hosting.Bonjour},
 		{name: "auto", resolver: hosting.Auto},
+		{name: "webrtc", resolver: hosting.Webrtc},
+		{name: "nip", resolver: hosting.Nip},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			config := hosting.Config{Ish: true, Resolver: tc.resolver, BonjourName: "phone-example.local", LocalHosts: []string{"localhost", "127.0.0.1"}}
@@ -262,6 +269,175 @@ func TestBonjourHostPolicyAndCertificate(t *testing.T) {
 			}
 			if err := leaf.VerifyHostname("other.local"); err == nil {
 				t.Fatal("certificate covers an unlisted Bonjour name")
+			}
+		})
+	}
+}
+
+func TestWebrtcPrepareManifestAndCsp(t *testing.T) {
+	const (
+		hostingId  = "00000000-0000-4000-8000-000000000011"
+		fileId     = "00000000-0000-4000-8000-000000000012"
+		webrtcHost = "12345678-1234-4123-8123-123456789abc.local"
+	)
+	logPath := filepath.Join(t.TempDir(), "debug.log")
+	stopLog, err := rawlog.Start(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopLog()
+
+	dir := dataDir(t)
+	hosts := (hosting.Config{Resolver: hosting.Auto, Ish: true, LocalHosts: []string{"localhost", "127.0.0.1", "192.168.50.10"}}).Hosts()
+	s, err := New(Config{Resolver: hosting.Auto, Ish: true, DataDir: dir, Hosts: hosts, HttpPort: "8080", ManifestPort: "8443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	db := database(t, dir)
+	payload := []byte("synthetic package payload")
+	if err := os.WriteFile(filepath.Join(dir, "packages", fileId+".ipa"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"INSERT INTO accounts(id) VALUES('fixture')",
+		fmt.Sprintf("INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,size) VALUES('%s','fixture',1,'Synthetic app','2026-01-01','test.example.app','1',%d)", fileId, len(payload)),
+		fmt.Sprintf("INSERT INTO hostings(id,created_at) VALUES('%s','2026-01-01')", hostingId),
+		fmt.Sprintf("INSERT INTO hosting_packages(hosting_id,package_id) VALUES('%s','%s')", hostingId, fileId),
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "http://"+webrtcHost+":8080/api/hostings/"+hostingId+"/prepare", nil)
+	req.RemoteAddr = "192.168.50.10:12345"
+	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.168.50.10"), Port: 8_080}))
+	req.Header.Set("Origin", "http://127.0.0.1:8080")
+	out := httptest.NewRecorder()
+	s.Handler().ServeHTTP(out, req)
+	if out.Code != http.StatusOK || out.Header().Get("Access-Control-Allow-Origin") != "http://127.0.0.1:8080" {
+		t.Fatalf("webrtc prepare = %d headers=%v body=%s", out.Code, out.Header(), out.Body.String())
+	}
+	var prepared wire.HostingPrepared
+	if err := json.Unmarshal(out.Body.Bytes(), &prepared); err != nil || !strings.Contains(prepared.Url, webrtcHost+"%3A8443") {
+		t.Fatalf("prepared url = %+v, err=%v", prepared, err)
+	}
+
+	// Wrong origin and non-same-device peer are rejected.
+	badOrigin := httptest.NewRequest(http.MethodPost, "http://"+webrtcHost+":8080/api/hostings/"+hostingId+"/prepare", nil)
+	badOrigin.RemoteAddr = "127.0.0.1:12345"
+	badOrigin = badOrigin.WithContext(context.WithValue(badOrigin.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8_080}))
+	badOrigin.Header.Set("Origin", "http://evil.example.test:8080")
+	badOriginOut := httptest.NewRecorder()
+	s.Handler().ServeHTTP(badOriginOut, badOrigin)
+	if badOriginOut.Code != http.StatusForbidden {
+		t.Fatalf("wrong origin status = %d, want 403", badOriginOut.Code)
+	}
+
+	badPeer := httptest.NewRequest(http.MethodPost, "http://"+webrtcHost+":8080/api/hostings/"+hostingId+"/prepare", nil)
+	badPeer.RemoteAddr = "192.168.50.11:12345"
+	badPeer = badPeer.WithContext(context.WithValue(badPeer.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.168.50.10"), Port: 8_080}))
+	badPeer.Header.Set("Origin", "http://127.0.0.1:8080")
+	badPeerOut := httptest.NewRecorder()
+	s.Handler().ServeHTTP(badPeerOut, badPeer)
+	if badPeerOut.Code != http.StatusForbidden {
+		t.Fatalf("foreign peer status = %d, want 403", badPeerOut.Code)
+	}
+
+	// WebRTC host is rejected on non-manifest HTTP routes and on HTTPS from another device.
+	for _, target := range []string{"/api/state", "/packages/" + hostingId + "/" + fileId + ".ipa", "/manifests/" + hostingId + ".plist"} {
+		plainReq := httptest.NewRequest(http.MethodGet, "http://"+webrtcHost+":8080"+target, nil)
+		plainReq.RemoteAddr = "127.0.0.1:12345"
+		plainOut := httptest.NewRecorder()
+		s.Handler().ServeHTTP(plainOut, plainReq)
+		if plainOut.Code == http.StatusOK {
+			t.Fatalf("plain HTTP accepted WebRTC host on %s", target)
+		}
+	}
+
+	tlsServer := httptest.NewUnstartedServer(s.Distribution())
+	tlsServer.TLS, err = hosting.Tls(hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsServer.StartTLS()
+	defer tlsServer.Close()
+
+	manifestReq, _ := http.NewRequest(http.MethodGet, tlsServer.URL+"/manifests/"+hostingId+".plist", nil)
+	manifestReq.Host = webrtcHost + ":8443"
+	manifestResp, err := tlsServer.Client().Do(manifestReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBody, _ := io.ReadAll(manifestResp.Body)
+	manifestResp.Body.Close()
+	if manifestResp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTPS manifest via WebRTC host = %d", manifestResp.StatusCode)
+	}
+	var doc struct {
+		Items []struct {
+			Assets []struct {
+				Url string `plist:"url"`
+			} `plist:"assets"`
+		} `plist:"items"`
+	}
+	if _, err := plist.Unmarshal(manifestBody, &doc); err != nil || len(doc.Items) != 1 || len(doc.Items[0].Assets) != 1 {
+		t.Fatalf("manifest parse: %v", err)
+	}
+	if got := doc.Items[0].Assets[0].Url; got != "http://127.0.0.1:8080/packages/"+hostingId+"/"+fileId+".ipa" {
+		t.Fatalf("manifest IPA URL = %q, want 127.0.0.1", got)
+	}
+
+	// Non-same-device request to Distribution must reject <uuid>.local.
+	foreignManifestReq := httptest.NewRequest(http.MethodGet, "https://"+webrtcHost+":8443/manifests/"+hostingId+".plist", nil)
+	foreignManifestReq.TLS = &tls.ConnectionState{}
+	foreignManifestReq.RemoteAddr = "192.168.50.11:12345"
+	foreignManifestReq = foreignManifestReq.WithContext(context.WithValue(foreignManifestReq.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.168.50.10"), Port: 8_443}))
+	foreignOut := httptest.NewRecorder()
+	s.Distribution().ServeHTTP(foreignOut, foreignManifestReq)
+	if foreignOut.Code != http.StatusNotFound {
+		t.Fatalf("foreign HTTPS manifest with WebRTC host = %d, want 404", foreignOut.Code)
+	}
+
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "webrtc host verified host="+fmt.Sprintf("%q", webrtcHost)) {
+		t.Fatalf("raw debug log missing verified WebRTC host:\n%s", raw)
+	}
+
+	// CSP allows http://*.local:<port> only when WebrtcEnabled().
+	for _, tc := range []struct {
+		name      string
+		cfg       Config
+		wantLocal bool
+	}{
+		{"ish auto without bonjour", Config{Ish: true, Resolver: hosting.Auto, HttpPort: "8080"}, true},
+		{"ish strict webrtc", Config{Ish: true, Resolver: hosting.Webrtc, HttpPort: "8080"}, true},
+		{"ish auto with bonjour", Config{Ish: true, Resolver: hosting.Auto, BonjourName: "phone.local", HttpPort: "8080"}, false},
+		{"ish nip", Config{Ish: true, Resolver: hosting.Nip, HttpPort: "8080"}, false},
+		{"desktop", Config{Ish: false, HttpPort: "8080"}, false},
+		{"public", Config{Public: true, HttpPort: "8080"}, false},
+	} {
+		t.Run("csp/"+tc.name, func(t *testing.T) {
+			cfg := tc.cfg
+			cfg.DataDir = dataDir(t)
+			cfg.Hosts = []string{"localhost", "127.0.0.1"}
+			srv, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/health", nil)
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, r)
+			csp := w.Header().Get("Content-Security-Policy")
+			hasLocal := strings.Contains(csp, "connect-src 'self' http://*.local:8080")
+			if hasLocal != tc.wantLocal {
+				t.Fatalf("CSP = %q, wantLocal=%t", csp, tc.wantLocal)
 			}
 		})
 	}

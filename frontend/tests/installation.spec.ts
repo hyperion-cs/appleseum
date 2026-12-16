@@ -146,7 +146,7 @@ test('the install dialog keeps one colored status block with consistent typograp
   await page.clock.runFor(1_100)
   await expect(dialog.getByRole('status')).toContainText('Все файлы переданы')
   await expectStatusBlock(page, dialog, 'success')
-  await expect(dialog.locator('.install-feedback')).toContainText('экране «Домой»')
+  await expect(dialog.locator('.install-feedback')).toContainText('экране "Домой"')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await install.tap()
   await expect.poll(() => control.traces.at(-1)).not.toBe(trace)
@@ -182,7 +182,7 @@ for (const delay of [
     await expect(dialog.getByRole('status')).toHaveCount(0)
     await expectStatusBlock(page, dialog, 'warning')
     await expect(page.getByRole('dialog')).toHaveCount(1)
-    await expect(dialog.locator('.install-feedback')).toContainText('экране «Домой»')
+    await expect(dialog.locator('.install-feedback')).toContainText('экране "Домой"')
     const before = control.traces.length
     await page.clock.runFor(3_100)
     await expect.poll(() => control.traces.length).toBeGreaterThan(before)
@@ -241,7 +241,7 @@ for (const failure of [
     await expect(dialog.getByRole('alert')).toHaveText(new RegExp(failure.text))
     await expect(dialog.getByRole('status')).toHaveCount(0)
     await expectStatusBlock(page, dialog, failure.kind === 'manifestFailed' ? 'danger' : 'warning')
-    await expect(dialog).toContainText('экране «Домой»')
+    await expect(dialog).toContainText('экране "Домой"')
     const before = control.traces.length
     await page.clock.runFor(15_000)
     expect(control.traces).toHaveLength(before)

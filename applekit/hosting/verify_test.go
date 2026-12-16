@@ -152,5 +152,22 @@ func TestManifestDnsVerificationAutoResolver(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		if h.RequiresCreationManifestHostCheck(sameReq) {
+			t.Fatal("auto resolver should defer nip check until prepare fallback")
+		}
+	})
+
+	t.Run("skips DNS check in strict WebRTC mode", func(t *testing.T) {
+		h := Config{Resolver: Webrtc, Ish: true, LocalHosts: []string{"127.0.0.1"}, HttpPort: "8080", ManifestPort: "8443"}
+		r := Request{Host: "127.0.0.1:8080", LocalIp: net.ParseIP("127.0.0.1"), ClientIp: net.ParseIP("127.0.0.1")}
+		if h.RequiresManifestHostCheck(r) || h.RequiresCreationManifestHostCheck(r) {
+			t.Fatal("WebRTC resolver must not require nip.io DNS check")
+		}
+		if err := h.VerifyManifestHost(context.Background(), r, func(context.Context, string) ([]net.IPAddr, error) {
+			t.Fatal("queried DNS in WebRTC mode")
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

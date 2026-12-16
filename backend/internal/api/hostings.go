@@ -4,8 +4,13 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
+	applehosting "github.com/hyperion-cs/appleseum/applekit/hosting"
+
+	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/hosting"
 	"appleseum/backend/internal/rawlog"
@@ -15,11 +20,13 @@ import (
 
 // describe completes a hosting session for the interface: its installation link, remote QR target, and icon address.
 func (a *Server) describe(r *http.Request, item *wire.Hosting) {
+	request := hostingRequest(r)
 	manifestPath := a.prefixed(hosting.ManifestPath(item.Id))
-	item.Url = a.cfg.Install.InstallUrl(hostingRequest(r), manifestPath)
-	if qrUrl, ok := a.cfg.Install.RemoteInstallUrl(hostingRequest(r), manifestPath); ok {
+	item.Url = a.cfg.Install.InstallUrl(request, manifestPath)
+	if qrUrl, ok := a.cfg.Install.RemoteInstallUrl(request, manifestPath); ok {
 		item.QrUrl = qrUrl
 	}
+	item.ResolveWebrtc = a.cfg.Install.WebrtcEnabled() && a.cfg.Install.SameDevice(request)
 	item.Icon = a.iconUrl(item.Icon)
 }
 
@@ -148,8 +155,10 @@ func (a *Server) startHosting(r *http.Request, v visit, input wire.HostingReques
 	if v.actor.Service {
 		return wire.Hosting{}, fault.NotFound
 	}
-	if err := a.verifyManifestHost(r, v); err != nil {
-		return wire.Hosting{}, err
+	if a.cfg.Install.RequiresCreationManifestHostCheck(hostingRequest(r)) {
+		if err := a.verifyManifestHost(r, v); err != nil {
+			return wire.Hosting{}, err
+		}
 	}
 	a.ensureStoreProjections(r.Context())
 	if err := a.library.EnsureNormalized(r.Context(), v.actor.Scope(), input.Selection()); err != nil {
@@ -263,4 +272,105 @@ func (a *Server) installationProgress(r *http.Request, v visit) (wire.Installati
 		return wire.InstallationProgress{}, err
 	}
 	return a.progress.Snapshot(id, trace), nil
+}
+
+func (a *Server) matchWebrtcPrepare(r *http.Request) (string, string, bool) {
+	if !a.cfg.Install.WebrtcEnabled() {
+		return "", "", false
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/hostings/")
+	if !ok {
+		return "", "", false
+	}
+	id, ok := strings.CutSuffix(rest, "/prepare")
+	if !ok || id == "" || strings.Contains(id, "/") {
+		return "", "", false
+	}
+	hostName, _, validPort := splitHostOptionalPort(r.Host)
+	if !validPort {
+		return "", "", false
+	}
+	webrtcHost, valid := applehosting.ValidateWebrtcHost(hostName)
+	if !valid {
+		return "", "", false
+	}
+	return id, webrtcHost, true
+}
+
+func (a *Server) validLocalOrigin(origin string) bool {
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return false
+	}
+	if !a.allowed(u.Host, false) {
+		return false
+	}
+	return cmp.Or(u.Port(), "80") == cmp.Or(a.cfg.Install.HttpPort, "80")
+}
+
+func (a *Server) prepareHostingWebrtc(w http.ResponseWriter, r *http.Request, id, webrtcHost string) {
+	r.Pattern = "POST /api/hostings/{id}/prepare"
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.limiter.Allow(Action, addressIdentity(r)) {
+		a.fail(w, fault.RateLimited)
+		return
+	}
+	if !wire.Uuid(id) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	request := hostingRequest(r)
+	if !a.cfg.Install.SameDevice(request) {
+		rawlog.Log("webrtc prepare rejected host=%q reason=peer", webrtcHost)
+		a.fail(w, errForbidden)
+		return
+	}
+	origin := r.Header.Get("Origin")
+	if !a.validLocalOrigin(origin) {
+		rawlog.Log("webrtc prepare rejected host=%q reason=origin", webrtcHost)
+		a.fail(w, errForbidden)
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Vary", "Origin")
+	if _, err := a.db.Hosting(r.Context(), db.Scope{}, id); err != nil {
+		a.fail(w, err)
+		return
+	}
+	rawlog.Log("webrtc host verified host=%q", webrtcHost)
+	installUrl := a.cfg.Install.InstallUrlForHost(request, a.prefixed(hosting.ManifestPath(id)), webrtcHost)
+	writeJson(w, http.StatusOK, wire.HostingPrepared{Url: installUrl})
+}
+
+func (a *Server) prepareHosting(r *http.Request, v visit) (wire.HostingPrepared, error) {
+	id := r.PathValue("id")
+	if !wire.Uuid(id) {
+		return wire.HostingPrepared{}, fault.NotFound
+	}
+	if _, err := a.db.Hosting(r.Context(), v.actor.HostingScope(), id); err != nil {
+		return wire.HostingPrepared{}, err
+	}
+	request := hostingRequest(r)
+	manifestPath := a.prefixed(hosting.ManifestPath(id))
+	if !a.cfg.Install.WebrtcEnabled() || !a.cfg.Install.SameDevice(request) {
+		return wire.HostingPrepared{Url: a.cfg.Install.InstallUrl(request, manifestPath)}, nil
+	}
+	if a.cfg.Install.NipFallbackAllowed() {
+		rawlog.Log("webrtc host unavailable; falling back to nip")
+		if err := a.verifyManifestHost(r, v); err != nil {
+			return wire.HostingPrepared{}, err
+		}
+		return wire.HostingPrepared{Url: a.cfg.Install.InstallUrl(request, manifestPath)}, nil
+	}
+	rawlog.Log("webrtc host unavailable; no fallback")
+	return wire.HostingPrepared{}, fault.DeliveryVerificationFailed
 }

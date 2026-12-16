@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
-import type { InstallationStage, Hosting, HostingItem } from '../api/types.ts'
+import { apiErrorCode } from '../api/errors.ts'
+import { api } from '../api/http.ts'
+import type { InstallationStage, Hosting, HostingItem, HostingPrepared } from '../api/types.ts'
 import { useAlive } from '../composables/lifetime.ts'
 import { useClientPagination } from '../composables/useClientPagination.ts'
 import { useInstallation } from '../composables/useInstallation.ts'
@@ -12,8 +14,10 @@ import { copyText } from '../platform/browser.ts'
 import { ios, iosSafari } from '../platform/device.ts'
 import { installationLink, installationTrace } from '../platform/installation.ts'
 import { renderQrSvgDataUrl } from '../platform/qr.ts'
+import { resolveWebrtcHosting } from '../platform/webrtcHost.ts'
 import AppArtwork from '../components/AppArtwork.vue'
 import DataTable from '../components/DataTable.vue'
+import ErrorText from '../components/ErrorText.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import MessageContent from '../components/MessageContent.vue'
@@ -137,21 +141,67 @@ const { isPending: copied, start: showCopied } = useTimeoutFn(() => {}, copiedNo
   immediate: false,
 })
 
+const needsPrepare = Boolean(props.hosting.resolveWebrtc) && canInstall
+const resolvedUrl = ref(needsPrepare ? '' : props.hosting.url)
+const preparing = ref(needsPrepare)
+const prepareError = ref('')
+const prepareAbort = needsPrepare ? new AbortController() : undefined
+let closeWebrtcPeer: (() => void) | undefined
+
+if (prepareAbort) {
+  void (async () => {
+    try {
+      const result = await resolveWebrtcHosting(props.hosting.id, prepareAbort.signal)
+      if (prepareAbort.signal.aborted || !alive()) {
+        result?.close()
+        return
+      }
+      if (result) {
+        resolvedUrl.value = result.url
+        closeWebrtcPeer = result.close
+        return
+      }
+      const prepared = await api.post<HostingPrepared>(
+        `/hostings/${props.hosting.id}/prepare`,
+        undefined,
+        prepareAbort.signal,
+      )
+      if (!prepareAbort.signal.aborted && alive()) resolvedUrl.value = prepared.url
+    } catch (err) {
+      if (prepareAbort.signal.aborted || !alive()) return
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      prepareError.value = apiErrorCode(err, 'delivery_verification_failed')
+    } finally {
+      if (alive()) preparing.value = false
+    }
+  })()
+}
+
+onScopeDispose(() => {
+  prepareAbort?.abort()
+  closeWebrtcPeer?.()
+  closeWebrtcPeer = undefined
+})
+
 function install(event: MouseEvent) {
+  if (!resolvedUrl.value) {
+    event.preventDefault()
+    return
+  }
   // Set the native link synchronously: iOS must receive the handoff during
   // the user's activation, without waiting for Vue's DOM update or the API.
   const link = event.currentTarget as HTMLAnchorElement
-  link.href = installation.start(props.hosting.url, language.value)
+  link.href = installation.start(resolvedUrl.value, language.value)
 }
 
 async function copy() {
-  if (copying.value) return
+  if (copying.value || preparing.value || prepareError.value || !resolvedUrl.value) return
   copying.value = true
   try {
-    await copyText(installationLink(props.hosting.url, linkTrace, language.value))
+    await copyText(installationLink(resolvedUrl.value, linkTrace, language.value))
     if (alive()) {
       showCopied()
-      installation.observe(props.hosting.url, linkTrace)
+      installation.observe(resolvedUrl.value, linkTrace)
     }
   } catch {
     if (alive()) fail('copy_failed')
@@ -168,6 +218,9 @@ async function copy() {
         <span class="hosting-target-label">{{ t.hostingTargetKey }}</span>
         <strong class="hosting-target-value mono">{{ hosting.targetAccount }}</strong>
       </div>
+      <p v-if="prepareError" class="installation-status installation-status-danger" role="alert">
+        <ErrorText :code="prepareError" />
+      </p>
       <div v-if="installation.visible" class="install-feedback">
         <p
           class="installation-status"
@@ -180,8 +233,8 @@ async function copy() {
         <p class="muted">{{ t.installHomeScreen }}</p>
       </div>
       <template v-if="canInstall">
-        <p v-if="!installation.visible">{{ t.hostingText }}</p>
-        <p>{{ t.hostingFallback }}</p>
+        <p v-if="!installation.visible && !prepareError">{{ t.hostingText }}</p>
+        <p v-if="!prepareError">{{ t.hostingFallback }}</p>
       </template>
       <template v-else>
         <template v-if="qrState !== 'unavailable'">
@@ -204,12 +257,14 @@ async function copy() {
         </template>
       </template>
       <div class="hosting-actions">
+        <button v-if="canInstall && preparing" class="wide" disabled aria-busy="true">
+          <span class="spinner" aria-hidden="true"></span>
+          {{ t.hostingPreparing }}
+        </button>
         <a
-          v-if="canInstall"
+          v-else-if="canInstall && !prepareError"
           class="button wide"
-          :href="hosting.url"
-          target="_blank"
-          rel="noopener noreferrer"
+          :href="resolvedUrl"
           @click="install"
         >
           <Icon name="download" :size="18" />
@@ -217,7 +272,7 @@ async function copy() {
         </a>
         <button
           class="wide"
-          :disabled="copying"
+          :disabled="copying || preparing || Boolean(prepareError)"
           :aria-busy="copying"
           :class="{ pending: copying }"
           @click="copy"
@@ -395,6 +450,10 @@ async function copy() {
 .installation-status-danger {
   color: var(--danger);
   background: var(--danger-bg);
+}
+.installation-status-danger :deep(a) {
+  color: inherit;
+  text-decoration: underline;
 }
 @media (max-width: 600px) {
   .hosting-apps-table-host :deep(tbody tr) {

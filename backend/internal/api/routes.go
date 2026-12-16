@@ -110,6 +110,7 @@ func (a *Server) table() []route {
 
 		{"GET /api/hostings", Read, reader, noKey, out(http.StatusOK, a.hostingsPage)},
 		{"GET /api/hostings/{id}/progress/{trace}", Read, reader, noKey, out(http.StatusOK, a.installationProgress)},
+		{"POST /api/hostings/{id}/prepare", Action, reader, noKey, out(http.StatusOK, a.prepareHosting)},
 		{"GET /api/hostings/{id}", Read, reader, noKey, out(http.StatusOK, a.hosting)},
 		{"POST /api/hostings/preflight", Read, reader, keyOffered, in(http.StatusOK, a.preflightHosting)},
 		{"POST /api/hostings", Action, reader, keyOffered, in(http.StatusCreated, a.startHosting)},

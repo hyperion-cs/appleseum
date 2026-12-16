@@ -18,9 +18,15 @@ export const ru = {
   hostingQrAlt: 'QR-код для установки приложений',
   hostingQrCopyAlternative:
     'Либо скопируйте ссылку и вставьте её в адресную строку Safari на устройстве.',
-  hostingText: 'Нажмите «Установить» и подтвердите установку в системном окне iOS.',
+  hostingText: 'Нажмите "Установить" и подтвердите установку в системном окне iOS.',
   copy: 'Скопировать ссылку',
   install: 'Установить',
+  hostingPreparing: 'Подготовка…',
+  deliveryVerificationBefore: 'Локальная установка на этом устройстве недоступна. Используйте ',
+  deliveryVerificationLink: 'режим "два устройства"',
+  deliveryVerificationAfter: '.',
+  deliveryVerificationUrl:
+    'https://github.com/hyperion-cs/appleseum/blob/main/README_RU.md#2.1.1-two-devices',
   installConfirm: 'Подтвердите установку в системном окне iOS.',
   installManifest: 'Загрузка манифеста…',
   installWaitingIpa: 'Манифест передан. Ожидаем начала скачивания.',
@@ -30,12 +36,12 @@ export const ru = {
     `Все запрошенные файлы переданы. Ещё ${count} шт. устройство не запросило — вероятно, они уже установлены. Раздачу можно остановить, если она больше не нужна.`,
   installNothingRequested:
     'Устройство не стало скачивать приложения — вероятно, они уже установлены. Раздачу можно остановить, если она больше не нужна.',
-  installHomeScreen: 'Завершение установки проверьте на экране «Домой». Браузер можно свернуть.',
+  installHomeScreen: 'Завершение установки проверьте на экране "Домой". Браузер можно свернуть.',
   hostingFallback:
     'Если установка не началась, можно попробовать скопировать ссылку и вставить её в адресную строку Safari.',
   copied: 'Скопировано',
   stop: 'Остановить',
-  stopHostingText: 'Ссылка установки станет недоступна. Приложения останутся в разделе «Загрузки».',
+  stopHostingText: 'Ссылка установки станет недоступна. Приложения останутся в разделе "Загрузки".',
   hostingPrepareTitle: 'Подготовка к раздаче',
   hostingTargetKey: 'Целевой аккаунт Apple',
   hostingTargetHint: 'Выберите тот аккаунт Apple, который используется на целевом устройстве.',
@@ -64,8 +70,8 @@ export const ru = {
     account ? `Другой аккаунт (${account}) — можно отвязать` : 'Другой аккаунт — можно отвязать',
   hostingIssueForeignNeedKey: (account: string) =>
     account
-      ? `Привязано к аккаунту (${account}), для которого нет DRM-ключа — получить его можно в «Деталях» приложения`
-      : 'Привязано к другому аккаунту, для которого нет DRM-ключа — получить его можно в «Деталях» приложения',
+      ? `Привязано к аккаунту (${account}), для которого нет DRM-ключа — получить его можно в "Деталях" приложения`
+      : 'Привязано к другому аккаунту, для которого нет DRM-ключа — получить его можно в "Деталях" приложения',
   hostingSigReasonUnsigned: 'Нет подписи кода',
   hostingSigReasonSelfSigned: 'Самоподписано / сторонний сертификат',
   hostingSigReasonInvalid: 'Подпись повреждена',
@@ -123,6 +129,12 @@ export const en: typeof ru = {
   hostingText: 'Tap Install, then confirm the installation in the iOS system prompt.',
   copy: 'Copy link',
   install: 'Install',
+  hostingPreparing: 'Preparing…',
+  deliveryVerificationBefore: 'Installation on this device is unavailable. Use ',
+  deliveryVerificationLink: '"two devices" mode',
+  deliveryVerificationAfter: '.',
+  deliveryVerificationUrl:
+    'https://github.com/hyperion-cs/appleseum/blob/main/README.md#2.1.1-two-devices',
   installConfirm: 'Confirm the installation in the iOS system prompt.',
   installManifest: 'Downloading the manifest…',
   installWaitingIpa: 'Manifest sent. Waiting for the download to start.',

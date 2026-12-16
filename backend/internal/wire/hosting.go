@@ -22,8 +22,13 @@ type Hosting struct {
 	Id            string        `json:"id"`
 	Url           string        `json:"url"`
 	QrUrl         string        `json:"qrUrl,omitempty"`
+	ResolveWebrtc bool          `json:"resolveWebrtc"`
 	Count         int           `json:"count"`
 	Items         []HostingItem `json:"items"`
+}
+
+type HostingPrepared struct {
+	Url string `json:"url"`
 }
 
 type HostingPage = Page[Hosting]

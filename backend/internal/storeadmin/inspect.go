@@ -63,7 +63,7 @@ func inspectCandidate(ipaPath string, currentIdx storeindex.Index, allowSameVers
 	if info.Size() <= 0 || info.Size() > MaxAssetBytes {
 		return wire.StoreCheckResult{
 			Size:     uint64(max(0, info.Size())),
-			Errors:   []string{"IPA size must be between 1 byte and 2 GiB"},
+			Errors:   []string{"IPA size must be between 1 byte and 2 GB"},
 			Warnings: []string{},
 		}, InspectResult{}, nil
 	}

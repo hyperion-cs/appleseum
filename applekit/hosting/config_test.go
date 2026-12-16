@@ -327,7 +327,7 @@ func TestRemoteHostSubstitutionAndReachability(t *testing.T) {
 }
 
 func TestResolverUnmarshalText(t *testing.T) {
-	for _, want := range []hosting.Resolver{hosting.Auto, hosting.Bonjour, hosting.Nip} {
+	for _, want := range []hosting.Resolver{hosting.Auto, hosting.Bonjour, hosting.Webrtc, hosting.Nip} {
 		var r hosting.Resolver
 		if err := r.UnmarshalText([]byte(want)); err != nil || r != want {
 			t.Fatalf("UnmarshalText(%q) = (%q, %v)", want, r, err)
@@ -424,4 +424,117 @@ func firstManifestAssetUrl(t *testing.T, body []byte) string {
 		t.Fatalf("manifest missing asset URL: %s", body)
 	}
 	return doc.Items[0].Assets[0].Url
+}
+
+func TestWebrtcResolverAndSameDevicePackageHost(t *testing.T) {
+	const validHost = "12345678-1234-4123-8123-123456789abc.local"
+	for _, tc := range []struct {
+		raw, want string
+		ok        bool
+	}{
+		{validHost, validHost, true},
+		{strings.ToUpper(validHost) + ".", validHost, true},
+		{"other.local", "", false},
+		{"12345678-1234-4123-8123-123456789abg.local", "", false},
+		{"12345678123441238123123456789abc.local", "", false},
+		{validHost + ".example.test", "", false},
+		{"7f000001.nip.io", "", false},
+	} {
+		got, ok := hosting.ValidateWebrtcHost(tc.raw)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("ValidateWebrtcHost(%q) = (%q, %t), want (%q, %t)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	localHosts := []string{"localhost", "127.0.0.1", "192.168.50.10", "::1"}
+	webrtcCfg := hosting.Config{
+		Ish:          true,
+		Resolver:     hosting.Webrtc,
+		BonjourName:  "phone-example.local",
+		LocalHosts:   localHosts,
+		HttpPort:     "8080",
+		ManifestPort: "8443",
+	}
+	if !webrtcCfg.WebrtcEnabled() || webrtcCfg.NipFallbackAllowed() {
+		t.Fatalf("unexpected WebRTC capabilities: webrtc=%t nip=%t", webrtcCfg.WebrtcEnabled(), webrtcCfg.NipFallbackAllowed())
+	}
+	if !slices.Contains(webrtcCfg.Hosts(), "phone-example.local") {
+		t.Fatalf("strict WebRTC Hosts() should keep Bonjour web UI host: %v", webrtcCfg.Hosts())
+	}
+	for _, host := range webrtcCfg.Hosts() {
+		if strings.HasSuffix(host, ".nip.io") {
+			t.Fatalf("strict WebRTC Hosts() should omit nip.io: %v", webrtcCfg.Hosts())
+		}
+	}
+	nipCfg := hosting.Config{
+		Ish:          true,
+		Resolver:     hosting.Nip,
+		BonjourName:  "phone-example.local",
+		LocalHosts:   localHosts,
+		HttpPort:     "8080",
+		ManifestPort: "8443",
+	}
+	if !slices.Contains(nipCfg.Hosts(), "phone-example.local") {
+		t.Fatalf("strict Nip Hosts() should keep Bonjour web UI host: %v", nipCfg.Hosts())
+	}
+	nipInstall, _ := url.Parse(nipCfg.InstallUrl(hosting.Request{Host: "phone-example.local:8080", ClientIp: net.ParseIP("192.168.50.10"), LocalIp: net.ParseIP("192.168.50.10")}, "/manifests/hosting.plist"))
+	if manifest, _ := url.Parse(nipInstall.Query().Get("url")); manifest.Host != "c0a8320a.nip.io:8443" {
+		t.Fatalf("Nip InstallUrl over Bonjour UI host = %s, want c0a8320a.nip.io:8443", manifest.Host)
+	}
+	if !webrtcCfg.ManifestOnlyHost(validHost) || webrtcCfg.ManifestOnlyHost("other.local") {
+		t.Fatal("ManifestOnlyHost did not restrict WebRTC hosts to canonical <uuid>.local")
+	}
+
+	autoEmpty := hosting.Config{
+		Ish:          true,
+		Resolver:     hosting.Auto,
+		LocalHosts:   localHosts,
+		HttpPort:     "8080",
+		ManifestPort: "8443",
+	}
+	if !autoEmpty.WebrtcEnabled() || !autoEmpty.NipFallbackAllowed() {
+		t.Fatal("auto without Bonjour must enable WebRTC and retain nip.io fallback")
+	}
+	if !slices.Contains(autoEmpty.Hosts(), "7f000001.nip.io") || !autoEmpty.ManifestOnlyHost(validHost) {
+		t.Fatal("auto without Bonjour must allow both nip.io and WebRTC hosts")
+	}
+
+	sameReq := hosting.Request{Host: "192.168.50.10:8080", ClientIp: net.ParseIP("192.168.50.10"), LocalIp: net.ParseIP("192.168.50.10")}
+	otherReq := hosting.Request{Host: "192.168.50.10:8080", ClientIp: net.ParseIP("192.168.50.11"), LocalIp: net.ParseIP("192.168.50.10")}
+	link, _ := url.Parse(webrtcCfg.InstallUrlForHost(sameReq, "/manifests/hosting.plist?trace_id=abc1234", validHost))
+	manifestUrl, _ := url.Parse(link.Query().Get("url"))
+	if manifestUrl.Scheme != "https" || manifestUrl.Host != validHost+":8443" || manifestUrl.Query().Get("trace_id") != "abc1234" {
+		t.Fatalf("InstallUrlForHost = %s", manifestUrl)
+	}
+
+	apps := []hosting.App{{Metadata: ipa.Metadata{Bundle: "test.example.app", Version: "1"}, Path: "/packages/h/app.ipa", IconPath: "/packages/h/app.png"}}
+	for _, tc := range []struct {
+		name string
+		cfg  hosting.Config
+		host string
+	}{
+		{"bonjour", hosting.Config{Ish: true, Resolver: hosting.Bonjour, BonjourName: "phone-example.local", LocalHosts: localHosts, HttpPort: "8080", ManifestPort: "8443"}, "phone-example.local:8443"},
+		{"webrtc", webrtcCfg, validHost + ":8443"},
+		{"nip", hosting.Config{Ish: true, Resolver: hosting.Nip, LocalHosts: localHosts, HttpPort: "8080", ManifestPort: "8443"}, "c0a8320a.nip.io:8443"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := sameReq
+			req.Host = tc.host
+			body, err := tc.cfg.Manifest(req, apps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := firstManifestAssetUrl(t, body); got != "http://127.0.0.1:8080/packages/h/app.ipa" {
+				t.Fatalf("same-device %s IPA URL = %q, want 127.0.0.1", tc.name, got)
+			}
+			other := otherReq
+			otherBody, err := tc.cfg.Manifest(other, apps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := firstManifestAssetUrl(t, otherBody); got != "http://192.168.50.10:8080/packages/h/app.ipa" {
+				t.Fatalf("other-device %s IPA URL = %q, want 192.168.50.10", tc.name, got)
+			}
+		})
+	}
 }

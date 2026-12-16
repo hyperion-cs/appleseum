@@ -32,30 +32,49 @@ func hostingRequest(r *http.Request) applehosting.Request {
 	return request
 }
 
+func splitHostOptionalPort(host string) (name, port string, ok bool) {
+	if n, p, err := net.SplitHostPort(host); err == nil {
+		if _, err := strconv.ParseUint(p, 10, 16); err != nil {
+			return "", "", false
+		}
+		return n, p, true
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		n := host[1 : len(host)-1]
+		if net.ParseIP(n) == nil {
+			return "", "", false
+		}
+		return n, "", true
+	}
+	return host, "", true
+}
+
 // allowed reports whether a Host header names this server. Outside public mode
 // that is localhost, a configured host or a private address.
 func (a *Server) allowed(host string, manifestAlias bool) bool {
-	if name, port, err := net.SplitHostPort(host); err == nil {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return false
-		}
-		host = name
-	}
-	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		if host = host[1 : len(host)-1]; net.ParseIP(host) == nil {
-			return false
-		}
-	}
-	host, err := applehosting.NormalizeHost(host)
-	switch {
-	case err != nil:
+	return a.allowedHost(host, manifestAlias, nil)
+}
+
+func (a *Server) allowedHost(host string, manifestAlias bool, sameDevice func() bool) bool {
+	name, _, ok := splitHostOptionalPort(host)
+	if !ok {
 		return false
-	case a.cfg.Public:
+	}
+	host, err := applehosting.NormalizeHost(name)
+	if err != nil {
+		return false
+	}
+	if a.cfg.Public {
 		return true
+	}
 	// iSH DNS aliases exist only for HTTPS manifests, never for the interface, the API or IPAs.
-	case !manifestAlias && a.cfg.Install.ManifestOnlyHost(host):
+	if !manifestAlias && a.cfg.Install.ManifestOnlyHost(host) {
 		return false
-	case host == "localhost":
+	}
+	if _, ok := applehosting.ValidateWebrtcHost(host); manifestAlias && a.cfg.Install.WebrtcEnabled() && ok {
+		return sameDevice != nil && sameDevice()
+	}
+	if host == "localhost" {
 		return true
 	}
 	for _, known := range a.cfg.Install.LocalHosts {
@@ -74,9 +93,9 @@ func (a *Server) delivery() http.Handler {
 	mux.HandleFunc("GET /manifests/{manifest}", a.manifest)
 	mux.HandleFunc("GET /packages/{hosting}/{file}", a.hostedFile)
 	return a.debug.Trace("Hosting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		manifest := strings.HasPrefix(r.URL.Path, "/manifests/") && strings.HasSuffix(r.URL.Path, ".plist")
+		manifestAlias := r.TLS != nil && strings.HasPrefix(r.URL.Path, "/manifests/") && strings.HasSuffix(r.URL.Path, ".plist")
 		switch {
-		case !a.allowed(r.Host, manifest && r.TLS != nil):
+		case !a.allowedHost(r.Host, manifestAlias, func() bool { return a.cfg.Install.SameDevice(hostingRequest(r)) }):
 			http.NotFound(w, r)
 		case r.Method != http.MethodGet && r.Method != http.MethodHead:
 			w.Header().Set("Allow", "GET, HEAD")

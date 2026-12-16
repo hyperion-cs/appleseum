@@ -11,7 +11,7 @@ export const ru = {
   profileDrmAbsent: 'Отсутствует',
   profileDrmRetry: 'Получить',
   profileDrmLimitHint:
-    'Освободите слот на другом Mac (App Store / iTunes) и нажмите «Получить» — или импортируйте готовый ключ в Настройках.',
+    'Освободите слот на другом Mac (App Store / iTunes) и нажмите "Получить" — или импортируйте готовый ключ в Настройках.',
   profileLoading: 'Загружаем данные профиля…',
   profileSignedInAt: 'Вход выполнен',
   profileAutoRelogin: 'Автоматический повторный вход',

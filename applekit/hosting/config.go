@@ -16,11 +16,12 @@ import (
 const (
 	Auto    Resolver = "auto"
 	Bonjour Resolver = "bonjour"
+	Webrtc  Resolver = "webrtc"
 	Nip     Resolver = "nip"
 )
 
 // Resolver selects the hostname used for same-device installation.
-// Auto uses BonjourName when available and falls back to Nip when empty;
+// Auto uses BonjourName when available, then Safari WebRTC, then Nip;
 // its zero value selects Bonjour.
 type Resolver string
 
@@ -29,11 +30,36 @@ func (r Resolver) MarshalText() ([]byte, error) { return []byte(r), nil }
 // UnmarshalText accepts only the known resolvers, so configuration can be read directly into one.
 func (r *Resolver) UnmarshalText(text []byte) error {
 	switch value := Resolver(text); value {
-	case Auto, Bonjour, Nip:
+	case Auto, Bonjour, Webrtc, Nip:
 		*r = value
 		return nil
 	}
-	return fmt.Errorf("resolver must be %s, %s or %s", Auto, Bonjour, Nip)
+	return fmt.Errorf("resolver must be %s, %s, %s or %s", Auto, Bonjour, Webrtc, Nip)
+}
+
+// ValidateWebrtcHost reports whether host is a canonical lowercase <uuid>.local name.
+func ValidateWebrtcHost(host string) (string, bool) {
+	normalized, err := NormalizeHost(host)
+	if err != nil {
+		return "", false
+	}
+	id, ok := strings.CutSuffix(normalized, ".local")
+	if !ok || len(id) != 36 {
+		return "", false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return "", false
+			}
+			continue
+		}
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return "", false
+		}
+	}
+	return normalized, true
 }
 
 // Config describes caller-owned HTTP endpoints without depending on its server.
@@ -67,40 +93,86 @@ type App struct {
 func (h Config) Hosts() []string {
 	hosts := slices.Clone(h.LocalHosts)
 	if h.Ish && !h.Public {
-		for _, own := range h.LocalHosts {
-			if alias := h.sameDeviceHost(net.ParseIP(own)); alias != "" && !slices.Contains(hosts, alias) {
-				hosts = append(hosts, alias)
+		if h.BonjourName != "" && !slices.Contains(hosts, h.BonjourName) {
+			hosts = append(hosts, h.BonjourName)
+		}
+		if h.NipFallbackAllowed() {
+			for _, own := range h.LocalHosts {
+				if alias := nipHost(net.ParseIP(own)); alias != "" && !slices.Contains(hosts, alias) {
+					hosts = append(hosts, alias)
+				}
 			}
 		}
 	}
 	return hosts
 }
 
-func (h Config) effectiveResolver() Resolver {
-	if h.Resolver == Nip || (h.Resolver == Auto && h.BonjourName == "") {
-		return Nip
+// WebrtcEnabled reports whether Safari WebRTC .local resolution is enabled for this config.
+func (h Config) WebrtcEnabled() bool {
+	return h.Ish && !h.Public && (h.Resolver == Webrtc || (h.Resolver == Auto && h.BonjourName == ""))
+}
+
+// NipFallbackAllowed reports whether nip.io aliases may be used for same-device installation.
+func (h Config) NipFallbackAllowed() bool {
+	return h.Ish && !h.Public && (h.Resolver == Nip || (h.Resolver == Auto && h.BonjourName == ""))
+}
+
+// SameDevice reports whether r originates from this device itself.
+func (h Config) SameDevice(r Request) bool {
+	if r.ClientIp == nil || r.LocalIp == nil {
+		return false
 	}
-	return Bonjour
+	return r.ClientIp.IsLoopback() || r.ClientIp.Equal(r.LocalIp) || slices.ContainsFunc(h.LocalHosts, func(own string) bool {
+		return r.ClientIp.Equal(net.ParseIP(own))
+	})
 }
 
 // sameDeviceHost is the name iOS uses to reach this server on the same device
 // through the local address: the Bonjour name, or that address's nip.io alias.
 func (h Config) sameDeviceHost(local net.IP) string {
-	if h.effectiveResolver() == Nip {
+	switch {
+	case h.Resolver == Webrtc:
+		return ""
+	case h.NipFallbackAllowed():
 		return nipHost(local)
+	default:
+		return h.BonjourName
 	}
-	return h.BonjourName
 }
 
 // ManifestOnlyHost identifies normalized names reserved for local HTTPS manifests.
 // Callers must still check their host allowlist before accepting these names.
 func (h Config) ManifestOnlyHost(host string) bool {
-	return !h.Public && (host == "nip.io" || strings.HasSuffix(host, ".nip.io"))
+	if h.Public {
+		return false
+	}
+	if host == "nip.io" || strings.HasSuffix(host, ".nip.io") {
+		return true
+	}
+	if h.WebrtcEnabled() {
+		_, ok := ValidateWebrtcHost(host)
+		return ok
+	}
+	return false
 }
 
 // InstallUrl returns an install link for the manifest at the supplied path.
 func (h Config) InstallUrl(r Request, manifestPath string) string {
 	return InstallUrl(h.url(r, true, manifestPath))
+}
+
+// InstallUrlForHost returns an install link using an explicit manifest hostname.
+func (h Config) InstallUrlForHost(r Request, manifestPath, host string) string {
+	if host == "" {
+		return h.InstallUrl(r, manifestPath)
+	}
+	path, query, _ := strings.Cut(manifestPath, "?")
+	return InstallUrl((&url.URL{
+		Scheme:   "https",
+		Host:     net.JoinHostPort(host, h.ManifestPort),
+		Path:     path,
+		RawQuery: query,
+	}).String())
 }
 
 // RemoteInstallUrl returns an install link reachable from another device, or
@@ -152,13 +224,17 @@ func (h Config) url(r Request, manifest bool, path string) string {
 		if ip := h.nipAddress(host); ip != nil {
 			host = ip.String()
 		}
-		if manifest && r.ClientIp != nil && r.LocalIp != nil {
-			self := r.ClientIp.IsLoopback() || r.ClientIp.Equal(r.LocalIp) || slices.ContainsFunc(h.LocalHosts, func(own string) bool {
-				return r.ClientIp.Equal(net.ParseIP(own))
-			})
+		if !manifest && h.SameDevice(r) {
+			if slices.Contains(h.LocalHosts, "127.0.0.1") {
+				host = "127.0.0.1"
+			} else if r.LocalIp != nil && !r.LocalIp.IsUnspecified() {
+				host = r.LocalIp.String()
+			}
+		}
+		if manifest && h.SameDevice(r) {
 			alias := h.sameDeviceHost(r.LocalIp)
 			// Never emit a name absent from the allowlist and TLS inventory.
-			if self && alias != "" && slices.Contains(h.Hosts(), alias) {
+			if alias != "" && slices.Contains(h.Hosts(), alias) {
 				host = alias
 			}
 		}
@@ -168,7 +244,7 @@ func (h Config) url(r Request, manifest bool, path string) string {
 
 // nipAddress is the local address that host, a nip.io alias, stands for.
 func (h Config) nipAddress(host string) net.IP {
-	if h.effectiveResolver() != Nip {
+	if !h.NipFallbackAllowed() {
 		return nil
 	}
 	host = strings.TrimSuffix(host, ".")

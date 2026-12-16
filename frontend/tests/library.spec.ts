@@ -252,7 +252,7 @@ test('delete all keeps its warning open and cancellation preserves downloads', a
 
   await open()
   const dialog = page.getByRole('dialog', {
-    name: 'Удалить всё в разделе «Загрузки»?',
+    name: 'Удалить всё в разделе "Загрузки"?',
     exact: true,
   })
   await expect(dialog).toContainText('Файлы будут удалены с этого сервера')
@@ -300,11 +300,11 @@ for (const width of [320, 1_280]) {
     await page.getByRole('button', { name: 'Ещё', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Экспорт .ipa', exact: true })).toBeDisabled()
     await expect(button).toBeEnabled()
-    await expect(page.getByText('Выберите файлы .ipa. До 4 ГиБ на файл.')).toHaveCount(0)
+    await expect(page.getByText('Выберите файлы .ipa. До 4 ГБ на файл.')).toHaveCount(0)
     await button.click()
     const dialog = page.getByRole('dialog', { name: 'Ручной импорт IPA', exact: true })
     await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText('Выберите файлы .ipa. До 4 ГиБ на файл.')
+    await expect(dialog).toContainText('Выберите файлы .ipa. До 4 ГБ на файл.')
     await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     expect(imports).toBe(0)

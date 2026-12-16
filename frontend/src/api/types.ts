@@ -558,6 +558,7 @@ export interface Hosting {
   id: string
   url: string
   qrUrl: string
+  resolveWebrtc: boolean
   count: number
   items: HostingItem[]
 }
@@ -565,6 +566,9 @@ export interface InstallationProgress {
   stage: InstallationStage
   percent: number
   skipped: number
+}
+export interface HostingPrepared {
+  url: string
 }
 export interface HostingPreflightItem {
   id: string

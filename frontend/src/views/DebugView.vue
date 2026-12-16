@@ -79,7 +79,7 @@ function closeDialog() {
     <div v-if="log.info" class="debug-summary panel">
       <span>{{ log.info.runtime }}</span>
       <span>{{ t.debugUptime }}: {{ decimal(log.info.uptimeSeconds) }} s</span>
-      <span>{{ t.debugMemory }}: {{ decimal(log.info.heapBytes / bytesPerMebibyte) }} MiB</span>
+      <span>{{ t.debugMemory }}: {{ decimal(log.info.heapBytes / bytesPerMebibyte) }} MB</span>
       <span>{{ t.debugGoroutines }}: {{ log.info.goroutines }}</span>
       <span class="debug-session">
         <span v-if="state.account" class="connection-dot" aria-hidden="true"></span>

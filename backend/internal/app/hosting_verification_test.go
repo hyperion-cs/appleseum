@@ -208,3 +208,89 @@ func TestHostingDnsLookupDoesNotBlockState(t *testing.T) {
 		t.Fatal("hosting failed after DNS check", out.Code, out.Body.String())
 	}
 }
+
+func TestAutoAndStrictWebrtcPrepareFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		resolver hosting.Resolver
+		ips      []net.IPAddr
+		dnsErr   error
+		wantCode int
+		wantNip  bool
+		wantDns  bool
+	}{
+		{name: "auto nip fallback succeeds", resolver: hosting.Auto, ips: []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, wantCode: 200, wantNip: true, wantDns: true},
+		{name: "auto nip fallback fails", resolver: hosting.Auto, dnsErr: &net.DNSError{Err: "no such host", IsNotFound: true}, wantCode: 502, wantDns: true},
+		{name: "strict webrtc skips nip", resolver: hosting.Webrtc, wantCode: 502, wantDns: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := dataDir(t)
+			hosts := (hosting.Config{Resolver: tc.resolver, Ish: true, LocalHosts: []string{"127.0.0.1", "192.168.50.10"}}).Hosts()
+			dnsCalls := 0
+			a, err := New(Config{
+				Resolver: tc.resolver,
+				DataDir:  dir,
+				Ish:      true,
+				Hosts:    hosts,
+				ManifestLookup: func(context.Context, string) ([]net.IPAddr, error) {
+					dnsCalls++
+					return tc.ips, tc.dnsErr
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			db := database(t, dir)
+			seedHostings(t, db, dir)
+			if _, err = db.Exec("DELETE FROM hostings"); err != nil {
+				t.Fatal(err)
+			}
+			token := csrf(t, a)
+			doReq := func(method, path, peer, body string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest(method, "http://127.0.0.1:8080"+path, strings.NewReader(body))
+				r.RemoteAddr = net.JoinHostPort(peer, "10000")
+				r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8_080}))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("X-CSRF-Token", token)
+				out := httptest.NewRecorder()
+				a.Handler().ServeHTTP(out, r)
+				return out
+			}
+
+			// Creation on same device returns resolveWebrtc: true without calling nip DNS.
+			createOut := doReq("POST", "/api/hostings", "127.0.0.1", `{"ids":["`+lifecyclePackage+`"]}`)
+			var created wire.Hosting
+			if createOut.Code != 201 || json.Unmarshal(createOut.Body.Bytes(), &created) != nil || !created.ResolveWebrtc || dnsCalls != 0 {
+				t.Fatalf("create same-device = %d %+v dnsCalls=%d", createOut.Code, created, dnsCalls)
+			}
+
+			// Same-origin prepare represents WebRTC failure -> backend runs nip fallback or fails.
+			prepOut := doReq("POST", "/api/hostings/"+created.Id+"/prepare", "127.0.0.1", "")
+			if prepOut.Code != tc.wantCode {
+				t.Fatalf("prepare status = %d, want %d; body=%s", prepOut.Code, tc.wantCode, prepOut.Body.String())
+			}
+			if (dnsCalls > 0) != tc.wantDns {
+				t.Fatalf("dnsCalls = %d, wantDns=%t", dnsCalls, tc.wantDns)
+			}
+			if tc.wantCode == 200 {
+				var prepared wire.HostingPrepared
+				if err := json.Unmarshal(prepOut.Body.Bytes(), &prepared); err != nil || tc.wantNip && !strings.Contains(prepared.Url, "7f000001.nip.io") {
+					t.Fatalf("prepared = %+v err=%v", prepared, err)
+				}
+			} else if !strings.Contains(prepOut.Body.String(), `"code":"delivery_verification_failed"`) {
+				t.Fatalf("unexpected error body: %s", prepOut.Body.String())
+			}
+
+			// Second device gets resolveWebrtc: false.
+			if _, err = db.Exec("DELETE FROM hostings"); err != nil {
+				t.Fatal(err)
+			}
+			otherOut := doReq("POST", "/api/hostings", "192.168.50.11", `{"ids":["`+lifecyclePackage+`"]}`)
+			var other wire.Hosting
+			if otherOut.Code != 201 || json.Unmarshal(otherOut.Body.Bytes(), &other) != nil || other.ResolveWebrtc {
+				t.Fatalf("create other-device = %d %+v", otherOut.Code, other)
+			}
+		})
+	}
+}
