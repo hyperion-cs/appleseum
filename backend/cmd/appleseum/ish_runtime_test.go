@@ -14,11 +14,11 @@ func TestIshRuntimeDefaultsPreserveEnvironmentAndExplicitSettings(t *testing.T) 
 		debug   string
 		changed bool
 	}{
-		{"defaults", []string{"PATH=/bin", "TOKEN=private"}, "2", "madvdontneed=0,asyncpreemptoff=1", true},
-		{"retain diagnostics", []string{"GODEBUG=gctrace=1", "GOMAXPROCS=1"}, "1", "gctrace=1,madvdontneed=0,asyncpreemptoff=1", true},
-		{"complete", []string{"GOMAXPROCS=2", "GODEBUG=asyncpreemptoff=1,madvdontneed=0"}, "2", "asyncpreemptoff=1,madvdontneed=0", false},
-		{"explicit overrides", []string{"GOMAXPROCS=6", "GODEBUG=madvdontneed=1,asyncpreemptoff=0,gctrace=1"}, "6", "madvdontneed=1,asyncpreemptoff=0,gctrace=1", false},
-		{"empty means default", []string{"GOMAXPROCS=", "GODEBUG="}, "2", "madvdontneed=0,asyncpreemptoff=1", true},
+		{"defaults", []string{"PATH=/bin", "TOKEN=private"}, "2", "madvdontneed=0,asyncpreemptoff=1,updatemaxprocs=0", true},
+		{"retain diagnostics", []string{"GODEBUG=gctrace=1", "GOMAXPROCS=1"}, "1", "gctrace=1,madvdontneed=0,asyncpreemptoff=1,updatemaxprocs=0", true},
+		{"complete", []string{"GOMAXPROCS=2", "GODEBUG=updatemaxprocs=0,asyncpreemptoff=1,madvdontneed=0"}, "2", "updatemaxprocs=0,asyncpreemptoff=1,madvdontneed=0", false},
+		{"explicit overrides", []string{"GOMAXPROCS=6", "GODEBUG=madvdontneed=1,asyncpreemptoff=0,updatemaxprocs=1,gctrace=1"}, "6", "madvdontneed=1,asyncpreemptoff=0,updatemaxprocs=1,gctrace=1", false},
+		{"empty means default", []string{"GOMAXPROCS=", "GODEBUG="}, "2", "madvdontneed=0,asyncpreemptoff=1,updatemaxprocs=0", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := append([]string(nil), tc.before...)
@@ -51,5 +51,27 @@ func TestIshRuntimeDefaultsPreserveEnvironmentAndExplicitSettings(t *testing.T) 
 				t.Fatal("compatibility settings would cause repeated restarts")
 			}
 		})
+	}
+}
+
+func TestApplyBakedIshRuntime(t *testing.T) {
+	called := 0
+	got := 0
+	set := func(n int) int {
+		called++
+		got = n
+		return 1
+	}
+	if !applyBakedIshRuntime("", set) || called != 1 || got != defIshGomaxprocs {
+		t.Fatalf("empty GOMAXPROCS: called=%d got=%d", called, got)
+	}
+	if !applyBakedIshRuntime("0", set) || called != 2 || got != defIshGomaxprocs {
+		t.Fatalf("zero GOMAXPROCS: called=%d got=%d", called, got)
+	}
+	if !applyBakedIshRuntime("invalid", set) || called != 3 || got != defIshGomaxprocs {
+		t.Fatalf("invalid GOMAXPROCS: called=%d got=%d", called, got)
+	}
+	if applyBakedIshRuntime("4", set) || called != 3 {
+		t.Fatalf("explicit GOMAXPROCS should not be overwritten: called=%d", called)
 	}
 }

@@ -159,10 +159,19 @@ func removeFiles(dir string, remove func(string) bool) error {
 }
 
 func init() {
-	var mu sync.Mutex
-	sorter := collate.New(language.Russian, collate.IgnoreCase, collate.Numeric)
+	var (
+		mu     sync.Mutex
+		sorter *collate.Collator
+	)
 	// A collator is not safe for concurrent use.
-	if err := sqlite.RegisterCollationUtf8("APP_TEXT", func(a, b string) int { mu.Lock(); defer mu.Unlock(); return sorter.CompareString(a, b) }); err != nil {
+	if err := sqlite.RegisterCollationUtf8("APP_TEXT", func(a, b string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		if sorter == nil {
+			sorter = collate.New(language.Russian, collate.IgnoreCase, collate.Numeric)
+		}
+		return sorter.CompareString(a, b)
+	}); err != nil {
 		panic(err)
 	}
 	if err := sqlite.RegisterDeterministicScalarFunction("fold", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {

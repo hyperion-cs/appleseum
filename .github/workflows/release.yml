@@ -143,11 +143,13 @@ jobs:
           IFS=- read -r GOOS GOARCH _ <<<"$TARGET"
           export GOOS GOARCH
           flags=()
+          ldflags="${{ needs.prepare.outputs.ldflags }}"
           case "$TARGET" in
             # iSH on iOS/iPadOS emulates 32-bit x86 Linux; software floating point is required.
             ios-ish)
               export GOOS=linux GOARCH=386 GO386=softfloat
               flags=(-tags=ishcrypto -overlay=build/ish/overlay.json)
+              ldflags+=" -X=runtime.godebugDefault=madvdontneed=0,asyncpreemptoff=1,updatemaxprocs=0 -X=main.ishRuntimeDefaultsBaked=1"
               ;;
             # Android needs libc networking, provided by CGO and the NDK.
             android-arm64)
@@ -156,7 +158,7 @@ jobs:
               ;;
           esac
           go build "${flags[@]}" -trimpath \
-            -ldflags="${{ needs.prepare.outputs.ldflags }}" \
+            -ldflags="$ldflags" \
             -o build/ ./backend/cmd/appleseum
 
       - name: Test standalone Linux binary

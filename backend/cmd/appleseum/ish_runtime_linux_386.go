@@ -5,11 +5,16 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 )
 
 func prepareIshRuntime(ish bool) error {
 	if !ish {
+		return nil
+	}
+	if ishRuntimeDefaultsBaked != "" {
+		applyBakedIshRuntime(os.Getenv("GOMAXPROCS"), runtime.GOMAXPROCS)
 		return nil
 	}
 	environment, changed := runtimeEnvironmentForIsh(os.Environ())

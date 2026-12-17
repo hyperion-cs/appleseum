@@ -2,10 +2,25 @@ package main
 
 import (
 	"os"
+	"strconv"
 	"strings"
 
 	"appleseum/backend/internal/rawlog"
 )
+
+const (
+	defIshGomaxprocs = 2
+)
+
+var ishRuntimeDefaultsBaked string
+
+func applyBakedIshRuntime(gomaxprocsEnv string, setMaxProcs func(int) int) bool {
+	if n, err := strconv.Atoi(gomaxprocsEnv); err == nil && n > 0 {
+		return false
+	}
+	setMaxProcs(defIshGomaxprocs)
+	return true
+}
 
 // Defaults preserve user overrides. madvdontneed=0 clears pages when iSH's madvise does not.
 // Two Go processors retain parallelism; cooperative preemption avoids asynchronous signals.
@@ -35,10 +50,10 @@ func runtimeEnvironmentForIsh(environment []string) ([]string, bool) {
 	}
 
 	if get("GOMAXPROCS") == "" {
-		set("GOMAXPROCS", "2")
+		set("GOMAXPROCS", strconv.Itoa(defIshGomaxprocs))
 	}
 	debug := get("GODEBUG")
-	for _, setting := range []string{"madvdontneed=0", "asyncpreemptoff=1"} {
+	for _, setting := range []string{"madvdontneed=0", "asyncpreemptoff=1", "updatemaxprocs=0"} {
 		name, _, _ := strings.Cut(setting, "=")
 		present := false
 		for _, option := range strings.Split(debug, ",") {

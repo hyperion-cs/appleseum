@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -103,6 +104,7 @@ func run() error {
 		o.public, o.sharedLibrary, o.settings, o.storeAdmin, ish, o.debug == debugWeb, o.urlPrefix != "", o.resolver)
 	if ish {
 		log.Print("iSH detected")
+		rawlog.Log("iSH runtime baked=%t gomaxprocs=%d", ishRuntimeDefaultsBaked != "", runtime.GOMAXPROCS(0))
 	}
 	addresses := inventory(startupCtx, o, ish)
 	mdnsResponder := startMdns(startupCtx, o, ish, &addresses)
