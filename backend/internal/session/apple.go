@@ -77,9 +77,9 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		code := account.LoginFailure(e)
 		rawlog.Log("auth reauth code=%s still_expired=false error=%s", code, rawlog.Error(e))
 		// Only Apple's explicit refusal asks the user; a network failure is retried later.
-		if code == fault.TwoFactorRequired || errors.Is(e, applekit.ErrCredentialsRejected) || errors.Is(e, applekit.ErrPasswordRejected) {
+		if code == fault.TwoFactorRequired || code == fault.VerificationCodeUnavailable || errors.Is(e, applekit.ErrCredentialsRejected) || errors.Is(e, applekit.ErrPasswordRejected) {
 			w.mu.Lock()
-			w.login.required, w.login.verification, w.login.err = true, code == fault.TwoFactorRequired, code
+			w.login.required, w.login.verification, w.login.err = true, code == fault.TwoFactorRequired || code == fault.VerificationCodeUnavailable, code
 			w.mu.Unlock()
 		}
 		return code

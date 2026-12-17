@@ -203,7 +203,7 @@ func (w *Workspace) OneTimeDrmLogin(ctx context.Context, input wire.OneTimeDrmLo
 	if err != nil {
 		code := account.LoginFailure(err)
 		rawlog.Log("drm one-time login sign_in code=%s error=%s", code, rawlog.Error(err))
-		if code == fault.TwoFactorRequired {
+		if code == fault.TwoFactorRequired || code == fault.VerificationCodeUnavailable {
 			w.mu.Lock()
 			if w.oneTimeEpoch != attemptEpoch || w.ctx.Err() != nil {
 				w.mu.Unlock()
@@ -230,6 +230,12 @@ func (w *Workspace) OneTimeDrmLogin(ctx context.Context, input wire.OneTimeDrmLo
 				timer:        timer,
 			}
 			w.mu.Unlock()
+			if code == fault.VerificationCodeUnavailable {
+				var diagnostic *applekit.LoginError
+				if errors.As(err, &diagnostic) {
+					return wire.DrmKeySummary{}, &LoginFailed{Code: code, Detail: diagnostic.Error()}
+				}
+			}
 			return wire.DrmKeySummary{}, code
 		}
 		if input.Code != "" && errors.Is(err, applekit.ErrVerificationCodeRejected) {

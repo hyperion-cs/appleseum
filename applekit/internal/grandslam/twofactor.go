@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,12 +83,23 @@ func (s Service) trustedDevice(ctx context.Context, session SessionData, cpd map
 		return err
 	}
 	defer clear(raw)
+	rscd, validRscd := headerInt64(response.Header, "X-Apple-I-Rscd")
+	if !validRscd || rscd < 0 || rscd > 999 {
+		rscd, validRscd = 0, false
+	}
+	ercd, validErcd := headerInt64(response.Header, "X-Apple-I-Ercd")
 	var status map[string]any
 	_, decodeErr := plistutil.Unmarshal(raw, &status)
 	ec, validStatus := plistutil.Int64(status["ec"])
-	// Preserve explicit body diagnostics even when HTTP is also an error.
+	// Preserve explicit body and header diagnostics even when HTTP is 200 or also an error.
 	if decodeErr == nil && validStatus && ec != 0 {
-		return &StatusError{HttpStatus: response.StatusCode, Status: Status{Code: ec}}
+		return &StatusError{HttpStatus: response.StatusCode, Status: Status{Code: ec, ServerStatus: rscd}}
+	}
+	if validErcd && ercd != 0 {
+		return &StatusError{HttpStatus: response.StatusCode, Status: Status{Code: ercd, ServerStatus: rscd}}
+	}
+	if validRscd && (rscd < 200 || rscd >= 300) {
+		return &StatusError{HttpStatus: response.StatusCode, Status: Status{ServerStatus: rscd}}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return &HttpError{StatusCode: response.StatusCode}
@@ -103,4 +115,13 @@ func (s Service) trustedDevice(ctx context.Context, session SessionData, cpd map
 	}
 
 	return nil
+}
+
+func headerInt64(h http.Header, key string) (int64, bool) {
+	raw := strings.TrimSpace(h.Get(key))
+	if raw == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	return v, err == nil
 }

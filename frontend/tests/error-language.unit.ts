@@ -69,6 +69,16 @@ test('password rejection asks for a corrected password in both languages', () =>
       message.value,
       'Apple could not verify the device for sign-in. This does not mean the password is incorrect. Try again later.',
     )
+    code.value = 'verification_code_unavailable'
+    assert.equal(
+      message.value,
+      'Apple temporarily limited sending verification codes (possibly due to too many attempts).',
+    )
+    language.value = 'ru'
+    assert.equal(
+      message.value,
+      'Apple временно ограничила отправку кодов (возможно, из-за частых попыток).',
+    )
   } finally {
     language.value = previous
   }

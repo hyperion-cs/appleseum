@@ -59,7 +59,11 @@ async function submitLogin() {
       twoFactor.value = false
       emit('acquired', key)
     } catch (e) {
-      if (alive() && apiErrorCode(e) === 'two_factor_required') {
+      const failureCode = apiErrorCode(e)
+      if (
+        alive() &&
+        (failureCode === 'two_factor_required' || failureCode === 'verification_code_unavailable')
+      ) {
         twoFactor.value = true
       }
       throw e

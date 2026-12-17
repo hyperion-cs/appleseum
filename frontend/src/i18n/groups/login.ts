@@ -20,9 +20,9 @@ export const ru = {
     'Apple приняла запрос кода после проверки входа. Если уведомление задерживается, получите код на доверенном устройстве.',
   codeHelpOfflineTitle: 'Получите код без интернета',
   codeHelpOfflineDevice:
-    'Если уведомление Apple задерживается, можно получить код вручную. Нужно доверенное устройство с iOS 18 / iPadOS 18 или новее, на котором выполнен вход в тот же аккаунт Apple.',
+    'Если уведомление Apple задерживается, можно получить код вручную. Нужно доверенное устройство с iOS/iPadOS 18+, на котором выполнен вход в тот же аккаунт Apple.',
   codeHelpOfflineDisconnect: 'Включите авиарежим и отдельно отключите Wi-Fi.',
-  codeHelpOfflineSettings: 'Откройте "Настройки" → ваше имя → "Вход и безопасность".',
+  codeHelpOfflineSettings: 'Откройте "Настройки" → Ваше имя → "Вход и безопасность".',
   codeHelpOfflineGenerate:
     'В окне "Данные учётной записи недоступны" нажмите "Получить код проверки" и запомните шестизначный код.',
   codeHelpOfflineReturn:
@@ -50,9 +50,9 @@ export const en: typeof ru = {
     'Apple accepted the code request after sign-in verification. If the notification is delayed, get a code on your trusted device.',
   codeHelpOfflineTitle: 'Get a code offline',
   codeHelpOfflineDevice:
-    'If the Apple notification is delayed, get a code manually on a trusted iPhone or iPad with iOS 18 / iPadOS 18 or later, already signed in to the same Apple Account.',
+    'If the Apple notification is delayed, get a code manually on a trusted iPhone or iPad with iOS/iPadOS 18+, already signed in to the same Apple Account.',
   codeHelpOfflineDisconnect: 'Turn on Airplane Mode and separately turn off Wi-Fi.',
-  codeHelpOfflineSettings: 'Open Settings → your name → Sign-In & Security.',
+  codeHelpOfflineSettings: 'Open Settings → Your Name → Sign-In & Security.',
   codeHelpOfflineGenerate:
     'In the Account Details Unavailable dialog, tap Get Verification Code and remember the six-digit code.',
   codeHelpOfflineReturn:

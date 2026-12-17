@@ -21,6 +21,7 @@ export function useSession() {
   const current = ref<State | null>(null)
   const busy = ref(false)
   const twoFactor = ref(false)
+  const codeDeliveryFailed = ref(false)
   const connectionError = ref(false)
   const actionError = ref('')
   const form = reactive({
@@ -56,13 +57,24 @@ export function useSession() {
     if (current.value && next.csrf !== current.value.csrf) preferences.resetPreferences()
     // Apple asks for the password or the code again: restart the form when what it asks changes.
     if (next.auth.state !== 'ready') {
+      const deliveryUnavailable =
+        next.auth.state === 'code' && next.auth.error === 'verification_code_unavailable'
       if (next.auth.state !== current.value?.auth.state) {
         form.email = next.account?.email ?? ''
         clearSecrets()
         twoFactor.value = next.auth.state === 'code'
+        codeDeliveryFailed.value = deliveryUnavailable
+      } else if (deliveryUnavailable) {
+        codeDeliveryFailed.value = true
       }
-      if (next.auth.state !== 'code' && next.auth.error && next.auth.error !== lastLoginFailure)
+      if (
+        (next.auth.state !== 'code' || deliveryUnavailable) &&
+        next.auth.error &&
+        next.auth.error !== lastLoginFailure
+      )
         errorCode.value = next.auth.error
+    } else if (next.account || next.mode.service) {
+      codeDeliveryFailed.value = false
     }
     if (!next.account && next.catalog.error === 'session_expired')
       errorCode.value = 'session_expired'
@@ -104,12 +116,14 @@ export function useSession() {
       applyState(next)
       clearSecrets()
       twoFactor.value = false
+      codeDeliveryFailed.value = false
     } catch (e) {
-      const failure = loginFailure(apiErrorCode(e))
+      const failure = loginFailure(apiErrorCode(e), codeDeliveryFailed.value)
       // A failed read is left to the state poll.
       if (savedVerification.value && !failure.twoFactor)
         await fetchState().then(applyState, () => {})
       twoFactor.value = failure.twoFactor
+      codeDeliveryFailed.value = failure.codeDeliveryFailed
       lastLoginFailure = failure.errorCode
       if (failure.errorCode) actionError.value = failure.errorCode
       form.code = ''
@@ -140,6 +154,7 @@ export function useSession() {
     polled.cancel()
     actionError.value = errorCode.value = ''
     twoFactor.value = false
+    codeDeliveryFailed.value = false
     clearSecrets()
   }
 
@@ -157,13 +172,17 @@ export function useSession() {
   }
 
   watch(signedIn, (value) => {
-    if (!value) twoFactor.value = false
+    if (!value) {
+      twoFactor.value = false
+      codeDeliveryFailed.value = false
+    }
   })
   usePolling(refresh, pollIntervalMs)
   return reactive({
     current,
     busy,
     twoFactor,
+    codeDeliveryFailed,
     form,
     error,
     connectionError,

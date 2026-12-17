@@ -110,3 +110,70 @@ func TestTrustedDeviceRejectsInvalidInputWithoutNetwork(t *testing.T) {
 		t.Fatal("invalid timezone accepted")
 	}
 }
+
+func TestTrustedDeviceHeaderDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		verify       bool
+		ercd         string
+		rscd         string
+		wantCode     int64
+		wantRscd     int64
+		wantErr      error
+		forbidErr    error
+	}{
+		{"request-code-unavailable-28248", false, "-28248", "500", -28_248, 500, ErrVerificationCodeUnavailable, nil},
+		{"request-code-unknown-ercd", false, "-99999", "500", -99_999, 500, nil, ErrVerificationCodeUnavailable},
+		{"request-code-only-rscd-500", false, "", "500", 0, 500, nil, nil},
+		{"request-code-success-rscd-200", false, "", "200", 0, 0, nil, nil},
+		{"request-code-success-rscd-200-ercd-0", false, "0", "200", 0, 0, nil, nil},
+		{"verify-code-html-header-error", true, "-21669", "401", -21_669, 401, ErrVerificationCodeRejected, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := applebackemu.TrustedDeviceOptions{Device: authDevice(testCpd()), Adsid: "synthetic", Idms: "token", Code: "123456"}
+			var (
+				step applebackemu.Step
+				err  error
+			)
+			if tc.verify {
+				step, err = applebackemu.TrustedDeviceVerification(opts)
+			} else {
+				step, err = applebackemu.TrustedDeviceDelivery(opts)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			step.Response.StatusCode = 200
+			step.Response.Header = map[string][]string{"Content-Type": {"text/html;charset=UTF-8"}}
+			if tc.ercd != "" {
+				step.Response.Header["X-Apple-I-Ercd"] = []string{tc.ercd}
+			}
+			if tc.rscd != "" {
+				step.Response.Header["X-Apple-I-Rscd"] = []string{tc.rscd}
+			}
+			step.Response.Body = []byte("<html><body>Apple Auth Application</body></html>")
+			s := testService(t, step)
+			if tc.verify {
+				err = s.VerifyTrustedDeviceCode(context.Background(), SessionData{Adsid: "synthetic", Idms: "token"}, testCpd(), "123456")
+			} else {
+				err = s.RequestTrustedDeviceCode(context.Background(), SessionData{Adsid: "synthetic", Idms: "token"}, testCpd())
+			}
+			if tc.wantCode == 0 && tc.wantRscd == 0 {
+				if err != nil {
+					t.Fatalf("valid response rejected: %v", err)
+				}
+				return
+			}
+			var status *StatusError
+			if !errors.As(err, &status) || status.HttpStatus != 200 || status.Code != tc.wantCode || status.ServerStatus != tc.wantRscd {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("expected %v, got %v", tc.wantErr, err)
+			}
+			if tc.forbidErr != nil && errors.Is(err, tc.forbidErr) {
+				t.Fatalf("unexpectedly matched %v: %v", tc.forbidErr, err)
+			}
+		})
+	}
+}

@@ -83,6 +83,8 @@ func NewLoginError(stage string, err error) *LoginError {
 			result.Reason = "password_rejected"
 		case stage == "verification" && errors.Is(err, grandslam.ErrVerificationCodeRejected):
 			result.Reason = "verification_code_rejected"
+		case stage == "verification_request" && errors.Is(err, grandslam.ErrVerificationCodeUnavailable):
+			result.Reason = "verification_code_unavailable"
 		default:
 			result.Reason = "unrecognized_result"
 		}

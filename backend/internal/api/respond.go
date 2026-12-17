@@ -68,6 +68,7 @@ var statuses = map[fault.Code]int{
 	fault.AppleResponseUnexpected:       http.StatusBadGateway,
 	fault.AppleDeviceVerificationFailed: http.StatusBadGateway,
 	fault.AppleSignInDenied:             http.StatusBadGateway,
+	fault.VerificationCodeUnavailable:   http.StatusBadGateway,
 	fault.DeliveryVerificationFailed:    http.StatusBadGateway,
 	fault.DrmUnavailable:                http.StatusBadGateway,
 	fault.StoreGithubUnavailable:        http.StatusBadGateway,

@@ -20,6 +20,7 @@ import (
 var ErrCredentialsRejected = grandslam.ErrCredentialsRejected
 var ErrPasswordRejected = grandslam.ErrPasswordRejected
 var ErrVerificationCodeRejected = grandslam.ErrVerificationCodeRejected
+var ErrVerificationCodeUnavailable = grandslam.ErrVerificationCodeUnavailable
 
 var ErrVerificationExpired = errors.New("verification must be started again")
 
@@ -177,10 +178,14 @@ func (a *Authenticator) SignIn(ctx context.Context, appleId, password, code stri
 				return nil, errors.New("GrandSlam returned no identity or verification")
 			}
 			stage = "verification_request"
-			if err = flow.RequestVerificationCode(ctx, result.Verification); err != nil {
+			err = flow.RequestVerificationCode(ctx, result.Verification)
+			if err != nil && !errors.Is(err, ErrVerificationCodeUnavailable) {
 				return nil, err
 			}
 			a.pending = &pendingLogin{flow: flow, verification: result.Verification, appleId: appleId, expires: a.now().Add(10 * time.Minute)}
+			if err != nil {
+				return nil, err
+			}
 			return nil, ErrTwoFactorRequired
 		}
 		identity = result.Identity

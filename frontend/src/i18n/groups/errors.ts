@@ -37,6 +37,8 @@ export const ru = {
     password_rejected: 'Введите корректный пароль для этого аккаунта Apple и повторите попытку.',
     verification_code_rejected:
       'Apple не приняла код подтверждения. Проверьте код и введите его снова.',
+    verification_code_unavailable:
+      'Apple временно ограничила отправку кодов (возможно, из-за частых попыток).',
     verification_expired: 'Проверку входа нужно начать заново. Введите Apple ID и пароль.',
     apple_device_verification_failed:
       'Apple не удалось проверить устройство для входа. Это не означает, что пароль неверный. Повторите попытку позже.',
@@ -149,6 +151,8 @@ export const en: typeof ru = {
     password_rejected: 'Enter the correct password for this Apple Account and try again.',
     verification_code_rejected:
       'Apple did not accept the verification code. Check it and enter it again.',
+    verification_code_unavailable:
+      'Apple temporarily limited sending verification codes (possibly due to too many attempts).',
     verification_expired: 'Start sign-in verification again. Enter your Apple ID and password.',
     apple_device_verification_failed:
       'Apple could not verify the device for sign-in. This does not mean the password is incorrect. Try again later.',

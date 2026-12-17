@@ -470,3 +470,39 @@ func TestManualUncheckedLoginRemovesPreviousCredentials(t *testing.T) {
 		t.Fatal("opt-out retained old credentials")
 	}
 }
+
+func TestRememberedLoginStopsAndPromptsCodeWhenCodeDeliveryUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	old := &rememberedApple{fakeApple: fakeApple{owner: "limit"}, reject: true}
+	fresh := &rememberedApple{fakeApple: fakeApple{owner: "limit"}}
+	var logins atomic.Int32
+	h := rememberedHarness(t, server.Config{DataDir: dir, Apple: &testApple{signIn: func(_ context.Context, email, password, code string) (account.Session, error) {
+		if email != "limit@example.test" || password != "remembered-password" {
+			t.Error("lost credentials during verification")
+		}
+		if logins.Add(1) == 1 {
+			return old, nil
+		}
+		if code == "" {
+			return nil, &applekit.LoginError{Stage: "verification_request", Reason: "verification_code_unavailable", Status: 200, Failure: "-28248", Message: "hsc_500"}
+		}
+		return fresh, nil
+	}}})
+	defer stopRemembered(h)
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "limit@example.test", Password: "remembered-password", Remember: true}, 200, nil)
+	catalogResult(t, h)
+	var state wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if state.Auth.State != wire.AuthCode || string(state.Auth.Error) != "verification_code_unavailable" || logins.Load() != 2 {
+		t.Fatal("expected code prompt with verification_code_unavailable", state, logins.Load())
+	}
+	catalogResult(t, h)
+	if logins.Load() != 2 {
+		t.Fatal("pending 2FA initiated another reauth")
+	}
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Code: "123456"}, 200, nil)
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if state.Auth.State != wire.AuthReady || state.Account == nil {
+		t.Fatal("code did not complete remembered login", state)
+	}
+}

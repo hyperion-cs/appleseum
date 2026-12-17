@@ -244,3 +244,41 @@ func TestOneTimeDrmLoginCachesProvisionedIdmsOnDevice(t *testing.T) {
 		t.Fatalf("subsequent OneTimeDrmLogin store missed persisted IdMS: %+v, err=%v", loaded, err)
 	}
 }
+
+func TestOneTimeDrmLoginRetains2FaWhenCodeDeliveryUnavailable(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, nil)
+	w := f.r.Local()
+	release, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	var prevAuth *applekit.Authenticator
+	var sawCode string
+	var sameAuth bool
+	f.r.cfg.Apple = oneTimeAppleMock{
+		signIn: func(_ context.Context, auth *applekit.Authenticator, _, _, code string) (account.Session, error) {
+			if code == "" {
+				prevAuth = auth
+				return nil, &applekit.LoginError{Stage: "verification_request", Reason: "verification_code_unavailable", Status: 200, Failure: "-28248", Message: "hsc_500"}
+			}
+			sawCode = code
+			sameAuth = auth == prevAuth
+			return nil, applekit.ErrVerificationCodeRejected
+		},
+	}
+
+	_, err = w.OneTimeDrmLogin(ctx, wire.OneTimeDrmLoginRequest{Email: "one@example.test", Password: "pw"})
+	if fault.Of(err) != fault.VerificationCodeUnavailable {
+		t.Fatalf("expected verification_code_unavailable, got %v", err)
+	}
+	if w.oneTime.auth == nil || w.oneTime.appleId != "one@example.test" {
+		t.Fatalf("one-time 2FA state was not retained: %+v", w.oneTime)
+	}
+	_, err = w.OneTimeDrmLogin(ctx, wire.OneTimeDrmLoginRequest{Email: "one@example.test", Password: "pw", Code: "123456"})
+	if fault.Of(err) != fault.VerificationCodeRejected || sawCode != "123456" || !sameAuth {
+		t.Fatalf("offline code continuation was not kept: err=%v sawCode=%q sameAuth=%v", err, sawCode, sameAuth)
+	}
+}

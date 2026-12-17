@@ -45,3 +45,48 @@ test('rejected password never opens 2FA; rejected code retains its challenge; ex
     assert.equal(form.errorCode, code)
   }
 })
+
+test('unavailable code delivery keeps 2FA open, preserves password, and marks delivery failed', () => {
+  const form = {
+    password: 'correct-password',
+    code: '',
+    twoFactor: false,
+    errorCode: '',
+    codeDeliveryFailed: false,
+  }
+
+  function receive(code: string) {
+    const failure = loginFailure(code, form.codeDeliveryFailed)
+    form.twoFactor = failure.twoFactor
+    form.codeDeliveryFailed = failure.codeDeliveryFailed
+    form.errorCode = failure.errorCode
+    form.code = ''
+    if (!failure.keepPassword) form.password = ''
+  }
+
+  receive('verification_code_unavailable')
+  assert.equal(form.twoFactor, true)
+  assert.equal(form.password, 'correct-password')
+  assert.equal(form.errorCode, 'verification_code_unavailable')
+  assert.equal(form.codeDeliveryFailed, true)
+
+  form.code = '111111'
+  receive('verification_code_rejected')
+  assert.equal(form.twoFactor, true)
+  assert.equal(form.password, 'correct-password')
+  assert.equal(form.code, '')
+  assert.equal(form.errorCode, 'verification_code_rejected')
+  assert.equal(form.codeDeliveryFailed, true)
+
+  receive('two_factor_required')
+  assert.equal(form.twoFactor, true)
+  assert.equal(form.errorCode, '')
+  assert.equal(form.codeDeliveryFailed, false)
+
+  receive('verification_code_unavailable')
+  assert.equal(form.codeDeliveryFailed, true)
+  receive('verification_expired')
+  assert.equal(form.twoFactor, false)
+  assert.equal(form.password, '')
+  assert.equal(form.codeDeliveryFailed, false)
+})

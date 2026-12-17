@@ -124,7 +124,7 @@ watch(
   </main>
   <Modal v-if="showingCodeHelp" :title="t.codeHelp" @close="showingCodeHelp = false">
     <div class="code-help">
-      <section>
+      <section v-if="!session.codeDeliveryFailed">
         <h3>{{ t.codeHelpCredentialsTitle }}</h3>
         <p>{{ t.codeHelpCredentials }}</p>
       </section>
