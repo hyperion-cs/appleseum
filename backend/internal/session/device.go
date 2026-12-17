@@ -7,6 +7,7 @@ import (
 
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -125,8 +126,10 @@ func (w *Workspace) ChangeDevice(ctx context.Context, change DeviceChange, input
 		result, err = auth.SetDeviceSettings(settings)
 	}
 	if err != nil {
+		rawlog.Log("device change replaces=%t error=%s", replaces, rawlog.Error(err))
 		return none, err
 	}
+	rawlog.Log("device change replaces=%t error=none", replaces)
 	if replaces {
 		w.r.deviceReplaced(device.Id())
 	}

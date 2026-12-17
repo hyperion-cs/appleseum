@@ -32,7 +32,7 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 	discover()
 	rawlog.Log("interface discovery error=%s", rawlog.Error(addresses.InterfaceError))
 	for _, route := range addresses.Routes {
-		rawlog.Log("route address network=%s destination=%s ip=%s error=%s", route.Network, route.Destination, route.Ip, rawlog.Error(route.Err))
+		rawlog.Log("route address network=%s destination=%s ip=%s error=%s", route.Network, route.Destination, logRouteIp(route.Ip), rawlog.Error(route.Err))
 	}
 	if addresses.InterfaceError != nil && !ish {
 		if len(addresses.All) > 1 {
@@ -50,7 +50,7 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 		discover := rawlog.Begin("startup discover Bonjour name")
 		name, err := hosting.BonjourName(ctx)
 		discover()
-		rawlog.Log("Bonjour name=%q error=%s", name, rawlog.Error(err))
+		rawlog.Log("Bonjour found=%t error=%s", name != "", rawlog.Error(err))
 		applyBonjourDiscovery(o.resolver, name, err, &result)
 		if o.resolver == hosting.Webrtc || o.resolver == hosting.Nip {
 			rawlog.Log("same-device resolver=%s", o.resolver)
@@ -164,4 +164,22 @@ func parseBindAddr(address string) (ip netip.Addr, specified, dualStack, ok bool
 		return netip.Addr{}, false, parsed.Is6(), true
 	}
 	return parsed, true, false, true
+}
+
+func logRouteIp(ip net.IP) string {
+	if len(ip) == 0 {
+		return ""
+	}
+	parsed, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return "<invalid>"
+	}
+	parsed = parsed.Unmap()
+	if parsed.IsLoopback() || parsed.IsPrivate() || parsed.IsLinkLocalUnicast() {
+		return parsed.String()
+	}
+	if parsed.Is4() {
+		return "<public-ipv4>"
+	}
+	return "<public-ipv6>"
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"appleseum/backend/internal/product"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -179,11 +180,27 @@ func (s *Service) statusLocked() wire.UpdateStatus {
 }
 
 func (s *Service) fetchLatest(ctx context.Context, etag string) (ok bool, latest string, parsed semver, publishedAt, nextEtag string) {
-	reqCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	status := 0
+	logErr := "none"
+	available := false
+	outcome := ""
+	defer func() {
+		switch {
+		case outcome != "":
+			rawlog.Log("updatecheck status=%d outcome=%s error=%s", status, outcome, logErr)
+		case status == http.StatusOK && logErr == "none":
+			rawlog.Log("updatecheck status=200 available=%t error=none", available)
+		default:
+			rawlog.Log("updatecheck status=%d error=%s", status, logErr)
+		}
+	}()
+
+	reqCtx, cancel := context.WithTimeout(rawlog.TraceHttp(ctx, "updatecheck"), requestTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, s.releaseUrl, nil)
 	if err != nil {
+		logErr = rawlog.Error(err)
 		return false, "", semver{}, "", ""
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -194,33 +211,47 @@ func (s *Service) fetchLatest(ctx context.Context, etag string) (ok bool, latest
 
 	resp, err := s.http.Do(req)
 	if err != nil {
+		logErr = rawlog.Error(err)
 		return false, "", semver{}, "", ""
 	}
 	defer resp.Body.Close()
 
-	switch resp.StatusCode {
+	status = resp.StatusCode
+	switch status {
 	case http.StatusNotModified:
+		outcome = "not_modified"
 		return true, "", semver{}, "", strings.TrimSpace(resp.Header.Get("ETag"))
 	case http.StatusOK:
 	default:
+		logErr = "http_status"
 		return false, "", semver{}, "", ""
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil || len(body) > maxResponseBytes {
+	if err != nil {
+		logErr = rawlog.Error(err)
+		return false, "", semver{}, "", ""
+	}
+	if len(body) > maxResponseBytes {
+		outcome = "body_too_large"
+		logErr = "body_too_large"
 		return false, "", semver{}, "", ""
 	}
 	var payload releasePayload
 	if err := json.Unmarshal(body, &payload); err != nil {
+		logErr = rawlog.Error(err)
 		return false, "", semver{}, "", ""
 	}
 	if payload.Draft || payload.Prerelease {
+		logErr = "ignored_release"
 		return false, "", semver{}, "", ""
 	}
 	parsed, valid := parseReleaseTag(payload.TagName)
 	if !valid {
+		logErr = "invalid_tag"
 		return false, "", semver{}, "", ""
 	}
+	available = isSemverNewer(parsed, s.current)
 	return true, parsed.normalized, parsed, strings.TrimSpace(payload.PublishedAt), strings.TrimSpace(resp.Header.Get("ETag"))
 }
 

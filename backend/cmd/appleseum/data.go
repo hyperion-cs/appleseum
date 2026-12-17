@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"appleseum/backend/internal/product"
+	"appleseum/backend/internal/rawlog"
 )
 
 // defDataDirectory selects a per-user directory without consulting the working directory.
@@ -54,11 +55,12 @@ func dataDirectory(data string) (string, error) {
 }
 
 func rawDebugLogPath(dir string) (string, error) {
-	logs := filepath.Join(dir, "logs")
+	path := rawlog.Path(dir)
+	logs := filepath.Dir(path)
 	if err := os.MkdirAll(logs, 0o700); err != nil {
 		return "", fmt.Errorf("create log directory %q: %w", logs, err)
 	}
-	return filepath.Join(logs, "debug.log"), nil
+	return path, nil
 }
 
 // redactHomeDir replaces a home directory prefix with ~ for anonymized raw logs,
@@ -97,8 +99,10 @@ func redactHomeDir(path, home, platform string) string {
 
 func logDataDirectory(dir string) string {
 	home, err := os.UserHomeDir()
-	if err != nil {
-		return dir
+	if err == nil {
+		if redacted := redactHomeDir(dir, home, runtime.GOOS); strings.HasPrefix(redacted, "~") {
+			return redacted
+		}
 	}
-	return redactHomeDir(dir, home, runtime.GOOS)
+	return "<custom>"
 }

@@ -121,7 +121,7 @@ func (s *Service) applyStatsOutcome(entry *storeEntry, res statsFetchResult, now
 
 	switch {
 	case errors.Is(res.err, errHttpNotFound):
-		rawlog.Log("store stats not found store=%s", entry.cfg.Id)
+		rawlog.Log("store stats not found")
 		_ = os.Remove(filepath.Join(entry.dir, statsCacheFilename))
 		entry.mu.RLock()
 		rebuildCatalog = len(entry.bundleStats) > 0

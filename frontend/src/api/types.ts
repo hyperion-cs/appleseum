@@ -631,6 +631,16 @@ export interface DebugSelectionResult {
 export interface DebugExportRequest {
   ids: number[]
 }
+export interface RawLogStatus {
+  enabled: boolean
+  cli: boolean
+  available: boolean
+  size: number
+  backups: number
+}
+export interface RawLogRequest {
+  enabled: boolean
+}
 export interface DeviceModel {
   id: string
   name: string

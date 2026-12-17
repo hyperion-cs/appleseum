@@ -52,8 +52,10 @@ type Config struct {
 	// Web holds the built interface; nil serves the API only.
 	Web fs.FS
 	// Lookup resolves a manifest host before hosting; nil uses the system resolver.
-	Lookup func(context.Context, string) ([]net.IPAddr, error)
-	Report func(operation string, err error)
+	Lookup     func(context.Context, string) ([]net.IPAddr, error)
+	Report     func(operation string, err error)
+	RawLogPath string
+	RawLogCli  bool
 }
 
 // Server answers the JSON API and serves the interface and hosted files.
@@ -378,8 +380,11 @@ func (a *Server) check(r *http.Request, rt route, v visit) error {
 	if rt.access == debugging && !a.debug.Enabled() {
 		return fault.NotFound
 	}
+	if rt.access == rawDebug && v.actor.Public && !v.actor.Service {
+		return fault.NotFound
+	}
 	// The journal holds credentials in transit, so even reading it needs the token.
-	if r.Method != http.MethodGet && r.Method != http.MethodHead || rt.access == debugging {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead || rt.access == debugging || rt.access == rawDebug {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(v.space.Csrf())) != 1 {
 			return errForbidden
 		}

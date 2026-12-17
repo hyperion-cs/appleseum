@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 )
 
 const (
@@ -43,17 +44,27 @@ func (g *storageGuard) capacity() (int64, int64, error) {
 // Reservations include the source archive and its assembled copy. They are
 // conservative until publication, so concurrent starts cannot spend the same space.
 func (g *storageGuard) reserve(bytes int64) (func(), error) {
+	var logFull bool
+	var free, floor, reserved int64
+	defer func() {
+		if logFull {
+			rawlog.Log("storage full free=%d floor=%d reserved=%d requested=%d", free, floor, reserved, bytes)
+		}
+	}()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.failure != "" {
 		return nil, g.failure
 	}
-	free, floor, err := g.capacity()
+	var err error
+	free, floor, err = g.capacity()
 	if err != nil {
 		return nil, err
 	}
 	if free < floor+g.reserved+bytes {
 		g.blocked = max(g.blocked, bytes)
+		reserved = g.reserved
+		logFull = true
 		return nil, fault.StorageFull
 	}
 	g.reserved += bytes
@@ -61,14 +72,24 @@ func (g *storageGuard) reserve(bytes int64) (func(), error) {
 }
 
 func (g *storageGuard) check() error {
+	var logFull bool
+	var free, floor, reserved int64
+	defer func() {
+		if logFull {
+			rawlog.Log("storage full free=%d floor=%d reserved=%d", free, floor, reserved)
+		}
+	}()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	free, floor, err := g.capacity()
+	var err error
+	free, floor, err = g.capacity()
 	if err != nil {
 		return err
 	}
 	if free < floor {
 		g.blocked = max(g.blocked, 1)
+		reserved = g.reserved
+		logFull = true
 		return fault.StorageFull
 	}
 	return nil
@@ -127,6 +148,7 @@ func (s *Service) StorageFailure(err error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
+	rawlog.Log("storage failure code=%s", code)
 	s.storage.mu.Lock()
 	s.storage.blocked = max(s.storage.blocked, 1)
 	s.storage.failure = code

@@ -123,13 +123,15 @@ func (w *Workspace) download() bool {
 		w.r.cfg.Report("download_queue", err)
 		return false
 	}
-	ctx, cancel := context.WithTimeout(epoch, downloadTimeout)
+	defer rawlog.Begin("appstore download")()
+	ctx, cancel := context.WithTimeout(w.r.cfg.Trace(epoch), downloadTimeout)
 	defer cancel()
 	defer lib.Track(job.Id, cancel)()
 	partial := filepath.Join(s.Directory(), "packages", job.Id+".partial")
 	defer lib.RemoveTemporary(partial)
 	defer lib.RemoveTemporary(partial + ".tmp")
 	finish := func(status wire.DownloadStatus, code fault.Code) bool {
+		rawlog.Log("appstore download status=%s code=%s", status, cmp.Or(code, "none"))
 		lib.RemoveTemporary(partial)
 		lib.RemoveTemporary(partial + ".tmp")
 		err := s.FinishDownload(context.WithoutCancel(ctx), job.Id, status, code)
@@ -288,6 +290,7 @@ func finishCtxErr(ctx context.Context, finish func(wire.DownloadStatus, fault.Co
 func (w *Workspace) finishPublish(err error, allowMissing bool, finish func(wire.DownloadStatus, fault.Code) bool) (bool, bool) {
 	switch {
 	case err == nil:
+		rawlog.Log("appstore download status=done code=none")
 		return true, true
 	case fault.Is(err, fault.Canceled):
 		return true, finish(wire.Canceled, "")

@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -34,14 +35,20 @@ func (a *Server) versions(w http.ResponseWriter, r *http.Request, v visit) error
 	page, err := v.space.Versions(r.Context(), appId, input, stream.progress)
 	switch {
 	case r.Context().Err() != nil:
+		rawlog.Log("catalog versions stream=%t items=0 code=%s", stream.enabled, fault.Canceled)
 	case err != nil && stream.started:
+		code := fault.Of(err)
+		rawlog.Log("catalog versions stream=true items=0 code=%s", code)
 		// The status line is sent; the failure travels as the last event.
-		stream.send(wire.VersionLoadEvent{Progress: stream.last, Error: fault.Of(err)})
+		stream.send(wire.VersionLoadEvent{Progress: stream.last, Error: code})
 	case err != nil:
+		rawlog.Log("catalog versions stream=%t items=0 code=%s", stream.enabled, fault.Of(err))
 		return err
 	case stream.enabled:
+		rawlog.Log("catalog versions stream=true items=%d code=none", len(page.Items))
 		stream.send(wire.VersionLoadEvent{Progress: 100, Page: &page})
 	default:
+		rawlog.Log("catalog versions stream=false items=%d code=none", len(page.Items))
 		writeJson(w, http.StatusOK, page)
 	}
 	return nil

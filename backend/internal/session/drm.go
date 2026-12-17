@@ -120,7 +120,7 @@ func (w *Workspace) startDrmFetch(owner, label string, force bool) bool {
 			}
 		}
 
-		ctx, cancel := context.WithTimeout(epoch, drmFetchTimeout)
+		ctx, cancel := context.WithTimeout(w.r.cfg.Trace(epoch), drmFetchTimeout)
 		defer cancel()
 		if err := w.apple.Lock(ctx); err != nil {
 			rawlog.Log("drm fetch lock error=%s", rawlog.Error(err))
@@ -458,6 +458,7 @@ func (w *Workspace) ExportDrmKey(ctx context.Context, dsid string) (wire.DrmKeyE
 		rawlog.Log("drm key export error=%s", rawlog.Error(err))
 		return wire.DrmKeyExport{}, err
 	}
+	rawlog.Log("drm key export error=none")
 	return wire.DrmKeyExport{
 		Token:    token,
 		Json:     prettyJson,
@@ -487,7 +488,12 @@ func (w *Workspace) DeleteDrmKey(ctx context.Context, dsid string) error {
 
 // ResolveTargetDrmKey picks and decrypts the newest FairPlay synthesis key for targetDsid
 // (or the sole/current keyring account when targetDsid is omitted).
-func (w *Workspace) ResolveTargetDrmKey(ctx context.Context, targetDsid string) (ipa.TargetKey, error) {
+func (w *Workspace) ResolveTargetDrmKey(ctx context.Context, targetDsid string) (target ipa.TargetKey, err error) {
+	defer func() {
+		if err != nil {
+			rawlog.Log("drm target key error=%s", rawlog.Error(err))
+		}
+	}()
 	sessionKey := w.sessionKey()
 	defer clear(sessionKey)
 	if len(sessionKey) != account.KeySize {

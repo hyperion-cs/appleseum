@@ -11,6 +11,7 @@ import (
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -76,10 +77,12 @@ func (w *Workspace) Login(ctx context.Context, input wire.LoginRequest) (*wire.A
 	defer context.AfterFunc(w.ctx, cancel)()
 	err := w.authenticate(ctx, input, "")
 	if err == nil {
+		rawlog.Log("auth login verification=%t has_code=%t remember=%t code=none error=none", verification, input.Code != "", input.Remember)
 		summary := AccountSummary(*w.currentIdentity())
 		return &summary, nil
 	}
 	code := account.LoginFailure(err)
+	rawlog.Log("auth login verification=%t has_code=%t remember=%t code=%s error=%s", verification, input.Code != "", input.Remember, code, rawlog.Error(err))
 	if code == fault.TwoFactorRequired {
 		return nil, code
 	}
@@ -256,6 +259,9 @@ func (w *Workspace) install(ctx context.Context, session account.Session, input 
 // Logout signs the account out and cancels its downloads. In public mode the
 // browser session ends too; it reports that, so the caller drops the cookie.
 func (w *Workspace) Logout(ctx context.Context) (ended bool, err error) {
+	defer func() {
+		rawlog.Log("auth logout ended=%t error=%s", ended, rawlog.Error(err))
+	}()
 	w.mu.Lock()
 	if w.login.busy {
 		w.mu.Unlock()

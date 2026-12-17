@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"strings"
+
+	"appleseum/backend/internal/rawlog"
 )
 
 // Defaults preserve user overrides. madvdontneed=0 clears pages when iSH's madvise does not.
@@ -61,6 +63,7 @@ func startIshBackground(locationPath string) func() {
 	// Keep iSH's location device open for background execution; coordinates are not read.
 	file, err := os.Open(locationPath)
 	if err != nil {
+		rawlog.Log("iSH location device error=%s", rawlog.Error(err))
 		logWarning("Could not enable iSH background mode; the server is still running.")
 		return func() {}
 	}

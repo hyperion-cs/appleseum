@@ -18,6 +18,7 @@ import (
 	"runtime/metrics"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -26,6 +27,26 @@ import (
 )
 
 var logUrlPrefix atomic.Pointer[string]
+
+type registeredWatcher struct {
+	ctx    context.Context
+	sample func()
+}
+
+var (
+	watchersMu sync.Mutex
+	watchers   = map[uint64]registeredWatcher{}
+	watcherSeq atomic.Uint64
+)
+
+var (
+	probeMu     sync.Mutex
+	probeTarget struct {
+		configured string
+		bound      net.Addr
+		set        bool
+	}
+)
 
 // SetUrlPrefix configures the reverse-proxy prefix stripped from HTTP logs and added to local probes.
 func SetUrlPrefix(prefix string) {
@@ -63,6 +84,8 @@ func Enabled() bool { return current.Load() != nil }
 func Log(format string, args ...any) {
 	if r := current.Load(); r != nil {
 		r.log(format, args...)
+	} else if startupActive.Load() {
+		recordStartup(format, args...)
 	}
 }
 
@@ -77,7 +100,7 @@ func Error(err error) string {
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {
-		return fmt.Sprintf("dns name=%q server=%q timeout=%t temporary=%t not_found=%t cause=%s", dns.Name, dns.Server, dns.IsTimeout, dns.IsTemporary, dns.IsNotFound, Error(dns.Unwrap()))
+		return fmt.Sprintf("dns name=%q server=%q timeout=%t temporary=%t not_found=%t cause=%s", sanitizeDnsName(dns.Name), dns.Server, dns.IsTimeout, dns.IsTemporary, dns.IsNotFound, Error(dns.Unwrap()))
 	}
 	var operation *net.OpError
 	if errors.As(err, &operation) {
@@ -97,6 +120,10 @@ func Error(err error) string {
 	if errors.As(err, &errno) {
 		return fmt.Sprintf("errno=%d (%s)", errno, errno)
 	}
+	var faultCoded interface{ FaultCode() string }
+	if errors.As(err, &faultCoded) {
+		return "fault=" + faultCoded.FaultCode()
+	}
 	var coded interface{ Code() int }
 	if errors.As(err, &coded) {
 		return fmt.Sprintf("%T code=%d", err, coded.Code())
@@ -109,15 +136,20 @@ func Error(err error) string {
 }
 
 func Begin(name string) func() {
-	r := current.Load()
-	if r == nil {
-		return func() {}
+	if r := current.Load(); r != nil {
+		id := r.sequence.Add(1)
+		op := operation{name, time.Now()}
+		r.pending.Store(id, op)
+		r.log("begin #%d %s", id, name)
+		return func() { r.pending.Delete(id); r.log("end #%d %s duration=%s", id, name, time.Since(op.start)) }
 	}
-	id := r.sequence.Add(1)
-	op := operation{name, time.Now()}
-	r.pending.Store(id, op)
-	r.log("begin #%d %s", id, name)
-	return func() { r.pending.Delete(id); r.log("end #%d %s duration=%s", id, name, time.Since(op.start)) }
+	if startupActive.Load() {
+		id := startupSequence.Add(1)
+		start := time.Now()
+		recordStartup("begin #%d %s", id, name)
+		return func() { recordStartup("end #%d %s duration=%s", id, name, time.Since(start)) }
+	}
+	return func() {}
 }
 
 func Call(name string, f func() error) error {
@@ -128,7 +160,7 @@ func Call(name string, f func() error) error {
 	return err
 }
 
-func (r *recorder) start() {
+func (r *recorder) writeHeader(replayIfEmpty bool) {
 	r.log("raw logging started pid=%d runtime=%s target=%s/%s cpus=%d gomaxprocs=%d", os.Getpid(), runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.GOMAXPROCS(0))
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, v := range info.Settings {
@@ -138,15 +170,16 @@ func (r *recorder) start() {
 		}
 	}
 	r.log("forced runtime stops disabled; GODEBUG=%q", os.Getenv("GODEBUG"))
-	go r.heartbeat()
-	if runtime.GOOS == "linux" {
-		Watch(r.ctx, func() {
-			end := Begin("snapshot file descriptors")
-			defer end()
-			entries, err := os.ReadDir("/proc/self/fd")
-			Log("file descriptors count=%d error=%s", len(entries), Error(err))
-		})
+	if lines := startupReplayLines(replayIfEmpty); len(lines) > 0 {
+		r.log("startup replay begin lines=%d", len(lines))
+		if _, err := r.output.Write([]byte(strings.Join(lines, ""))); err != nil && r.warned.CompareAndSwap(false, true) {
+			fmt.Fprintf(os.Stdout, "Could not write raw debug log: %v\n", err)
+		}
+		r.log("startup replay end")
 	}
+}
+
+func (r *recorder) collectEnvironment() {
 	go func() {
 		for _, path := range []string{"/proc/ish/version", "/proc/version", "/proc/mounts", "/etc/resolv.conf"} {
 			if runtime.GOOS != "linux" || r.ctx.Err() != nil {
@@ -157,7 +190,14 @@ func (r *recorder) start() {
 			if err == nil {
 				data, readErr := io.ReadAll(io.LimitReader(f, 2_048))
 				f.Close()
-				r.log("environment %s value=%q error=%s", path, data, Error(readErr))
+				switch path {
+				case "/proc/mounts":
+					r.log("environment %s %s error=%s", path, sanitizeMounts(data), Error(readErr))
+				case "/etc/resolv.conf":
+					r.log("environment %s value=%q error=%s", path, sanitizeResolvConf(data), Error(readErr))
+				default:
+					r.log("environment %s value=%q error=%s", path, data, Error(readErr))
+				}
 			} else {
 				r.log("environment %s error=%s", path, Error(err))
 			}
@@ -166,25 +206,76 @@ func (r *recorder) start() {
 	}()
 }
 
-func Watch(ctx context.Context, sample func()) {
-	r := current.Load()
-	if r == nil {
-		return
+func (r *recorder) start(emptyFile bool) {
+	r.writeHeader(emptyFile)
+	go r.heartbeat()
+	if runtime.GOOS == "linux" {
+		runWatcher(r.ctx, r.ctx, func() {
+			end := Begin("snapshot file descriptors")
+			defer end()
+			entries, err := os.ReadDir("/proc/self/fd")
+			Log("file descriptors count=%d error=%s", len(entries), Error(err))
+		})
 	}
+	for _, w := range snapshotWatchers() {
+		if w.ctx.Err() == nil {
+			runWatcher(r.ctx, w.ctx, w.sample)
+		}
+	}
+	r.startProbes()
+	r.collectEnvironment()
+}
+
+func runWatcher(recCtx, ownerCtx context.Context, sample func()) {
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-ownerCtx.Done():
 				return
-			case <-r.ctx.Done():
+			case <-recCtx.Done():
 				return
 			case <-ticker.C:
 				sample()
 			}
 		}
 	}()
+}
+
+func removeWatcher(id uint64) {
+	watchersMu.Lock()
+	delete(watchers, id)
+	watchersMu.Unlock()
+}
+
+func snapshotWatchers() []registeredWatcher {
+	watchersMu.Lock()
+	defer watchersMu.Unlock()
+	if len(watchers) == 0 {
+		return nil
+	}
+	list := make([]registeredWatcher, 0, len(watchers))
+	for _, w := range watchers {
+		list = append(list, w)
+	}
+	return list
+}
+
+func Watch(ctx context.Context, sample func()) {
+	if ctx.Err() != nil {
+		return
+	}
+	id := watcherSeq.Add(1)
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
+	watchersMu.Lock()
+	watchers[id] = registeredWatcher{ctx: ctx, sample: sample}
+	watchersMu.Unlock()
+	context.AfterFunc(ctx, func() { removeWatcher(id) })
+	if r := current.Load(); r != nil {
+		runWatcher(r.ctx, ctx, sample)
+	}
 }
 
 func (r *recorder) heartbeat() {
@@ -269,7 +360,7 @@ func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter 
 func route(r *http.Request) string {
 	path := stripUrlPrefix(r.URL.Path)
 	switch path {
-	case "/api/login", "/api/state", "/api/health", "/api/profile", "/api/debug":
+	case "/api/login", "/api/state", "/api/health", "/api/profile", "/api/debug", "/api/rawlog", "/api/rawlog/file":
 		return path
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/store-admin/"); ok {
@@ -338,9 +429,6 @@ func resolvedRoute(r *http.Request) string {
 }
 
 func Handler(next http.Handler) http.Handler {
-	if !Enabled() {
-		return next
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := current.Load()
 		if rec == nil {
@@ -409,6 +497,58 @@ func TraceHttp(ctx context.Context, label string) context.Context {
 	})
 }
 
+func sanitizeDnsName(name string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(name), ".")
+	if strings.HasSuffix(strings.ToLower(trimmed), ".local") && !strings.EqualFold(trimmed, "appleseum.local") {
+		return "<local>"
+	}
+	return name
+}
+
+func sanitizeMounts(data []byte) string {
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			continue
+		}
+		fstype := fields[len(fields)-4]
+		if fstype != "" && !strings.ContainsAny(fstype, "=,") {
+			seen[fstype] = true
+		}
+	}
+	if len(seen) == 0 {
+		return "fstypes=none"
+	}
+	types := make([]string, 0, len(seen))
+	for t := range seen {
+		types = append(types, t)
+	}
+	sort.Strings(types)
+	return "fstypes=" + strings.Join(types, ",")
+}
+
+func sanitizeResolvConf(data []byte) string {
+	var out []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 {
+			continue
+		}
+		switch strings.ToLower(fields[0]) {
+		case "nameserver", "options":
+			out = append(out, strings.Join(fields, " "))
+		case "search", "domain":
+			out = append(out, strings.ToLower(fields[0])+" <redacted>")
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 func observeDns(event applekit.DnsEvent) {
 	Log("apple DNS %s host=%q strategy=%q previous=%q provider=%q server=%q network=%s duration=%s error=%s",
 		event.Kind, event.Host, event.Strategy, event.Previous, event.Provider, event.Server, event.Network, event.Duration, Error(event.Err))
@@ -420,18 +560,42 @@ func observeDns(event applekit.DnsEvent) {
 // Each probe has one worker, so even an uninterruptible emulated syscall cannot
 // accumulate probe goroutines. The heartbeat runs independently.
 func Ready(configured string, bound net.Addr) {
-	r := current.Load()
-	if r == nil {
+	FreezeStartup()
+	probeMu.Lock()
+	probeTarget.configured = configured
+	probeTarget.bound = bound
+	probeTarget.set = true
+	probeMu.Unlock()
+	if r := current.Load(); r != nil {
+		r.startProbes()
+	}
+}
+
+func resetProbeTarget() {
+	probeMu.Lock()
+	probeTarget.configured = ""
+	probeTarget.bound = nil
+	probeTarget.set = false
+	probeMu.Unlock()
+}
+
+func (r *recorder) startProbes() {
+	probeMu.Lock()
+	configured := probeTarget.configured
+	bound := probeTarget.bound
+	set := probeTarget.set
+	probeMu.Unlock()
+	if !set || !r.probesStarted.CompareAndSwap(false, true) {
 		return
 	}
 	if os.Getenv("APPLESEUM_RAW_PROBES") == "0" {
-		Log("active local probes disabled by environment")
+		r.log("active local probes disabled by environment")
 		return
 	}
-	Log("active local TCP/HTTP probes enabled: interval=15s deadline=4s")
+	r.log("active local TCP/HTTP probes enabled: interval=15s deadline=4s")
 	host, _, err := net.SplitHostPort(configured)
 	if err != nil {
-		Log("probe configuration error=%s", Error(err))
+		r.log("probe configuration error=%s", Error(err))
 		return
 	}
 	_, port, _ := net.SplitHostPort(bound.String())
@@ -462,8 +626,8 @@ func Ready(configured string, bound net.Addr) {
 					}
 					Log("probe tcp error=%s", Error(err))
 				} else {
-					r, _ := http.NewRequestWithContext(ctx, "GET", "http://"+address+currentUrlPrefix()+path, nil)
-					response, err := client.Do(r)
+					req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+address+currentUrlPrefix()+path, nil)
+					response, err := client.Do(req)
 					status := 0
 					if response != nil {
 						status = response.StatusCode

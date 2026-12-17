@@ -585,7 +585,7 @@ func (s *Service) syncLoop(interval time.Duration) {
 	}
 }
 
-func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force, forceStats bool) error {
+func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force, forceStats bool) (err error) {
 	if entry.cfg.LocalSnapshot != nil {
 		return nil
 	}
@@ -608,6 +608,15 @@ func (s *Service) syncEntry(ctx context.Context, entry *storeEntry, force, force
 		}
 		return nil
 	}
+
+	defer rawlog.Begin("store sync")()
+	defer func() {
+		if err == nil {
+			rawlog.Log("store sync force=%t error=none", force)
+		} else {
+			rawlog.Log("store sync force=%t code=%s error=%s", force, fault.Of(err), rawlog.Error(err))
+		}
+	}()
 
 	entry.mu.Lock()
 	entry.syncing = true
@@ -764,7 +773,7 @@ func (s *Service) fetchBytes(ctx context.Context, rawUrl string, limit int64) ([
 }
 
 func (s *Service) fetchConditional(ctx context.Context, rawUrl, etag string, timeout time.Duration, limit int64) ([]byte, string, bool, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(rawlog.TraceHttp(ctx, "store"), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawUrl, nil)
 	if err != nil {

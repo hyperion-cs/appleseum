@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"appleseum/backend/internal/hosting"
+	"appleseum/backend/internal/rawlog"
 )
 
 // deliveryProgress reports the IPA bytes the response writer accepted.
@@ -55,6 +56,8 @@ func (w *deliveryProgress) Write(b []byte) (int, error) {
 func (w *deliveryProgress) finish(r *http.Request) {
 	sent := !w.failed && r.Context().Err() == nil && w.written == w.length &&
 		(w.status == http.StatusOK || w.status == http.StatusPartialContent)
+	rawlog.Log("delivery file finish status=%d written=%d length=%d failed=%t sent=%t ctx_err=%s",
+		w.status, w.written, w.length, w.failed, sent, rawlog.Error(r.Context().Err()))
 	// A conditional request has no payload and is not a broken transfer.
 	w.transfer.Finish(sent || w.status == http.StatusNotModified)
 }

@@ -42,6 +42,7 @@ type Config struct {
 	Admin         bool
 	StoreAdmin    bool
 	Debug         bool
+	RawLogCli     bool
 	Ish           bool
 	Public        bool
 	SharedLibrary bool
@@ -238,7 +239,7 @@ func New(cfg Config) (app *App, err error) {
 		HttpClient:     cfg.UpdateHttpClient,
 	})
 	a.api = api.New(api.Config{
-		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError,
+		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError, RawLogPath: rawlog.Path(cfg.DataDir), RawLogCli: cfg.RawLogCli,
 		Install: hosting.Config{
 			Ish: cfg.Ish, Public: cfg.Public, LocalHosts: cfg.Hosts,
 			Resolver: cfg.Resolver, BonjourName: cfg.BonjourName, RemoteHost: cfg.RemoteHost,
@@ -259,11 +260,14 @@ func New(cfg Config) (app *App, err error) {
 // trace attaches diagnostics of Apple requests to a context: captured
 // exchanges for the debug journal, or request lines for the raw log.
 func (a *App) trace(ctx context.Context) context.Context {
-	switch {
-	case a.cfg.Debug:
-		return a.debug.Context(ctx)
-	case rawlog.Enabled():
-		return rawlog.Trace(applekit.WithRequestMetadataObserver(ctx, a.debug.ObserveApple))
+	if a.cfg.Debug {
+		ctx = a.debug.Context(ctx)
+	}
+	if rawlog.Enabled() {
+		if !a.cfg.Debug {
+			ctx = applekit.WithRequestMetadataObserver(ctx, a.debug.ObserveApple)
+		}
+		ctx = rawlog.Trace(ctx)
 	}
 	return ctx
 }

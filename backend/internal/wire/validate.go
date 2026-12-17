@@ -307,3 +307,5 @@ func (r LibraryVersionsRequest) Validate() error {
 func (r RenamePackageRequest) Validate() error {
 	return invalid(Text(strings.TrimSpace(r.Name), MaxMetadataLength))
 }
+
+func (RawLogRequest) Validate() error { return nil }

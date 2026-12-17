@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -24,7 +25,15 @@ const (
 // importIpa receives one IPA as the request body and adds it to the
 // uploader's library. The id is chosen by the browser, so it can cancel the
 // upload while it runs; the file name comes in Content-Disposition.
-func (a *Server) importIpa(w http.ResponseWriter, r *http.Request, v visit) error {
+func (a *Server) importIpa(w http.ResponseWriter, r *http.Request, v visit) (err error) {
+	var received int64
+	defer func() {
+		code := "none"
+		if err != nil {
+			code = string(fault.Of(err))
+		}
+		rawlog.Log("library import content_length=%d received=%d code=%s", r.ContentLength, received, code)
+	}()
 	id := r.PathValue("id")
 	if !wire.Uuid(id) {
 		return fault.InvalidRequest
@@ -74,6 +83,7 @@ func (a *Server) importIpa(w http.ResponseWriter, r *http.Request, v visit) erro
 		return err
 	}
 	size, err := io.Copy(upload, r.Body)
+	received = size
 	switch {
 	case ctx.Err() != nil:
 		err = fault.Canceled

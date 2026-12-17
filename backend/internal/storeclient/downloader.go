@@ -21,6 +21,7 @@ import (
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -69,6 +70,7 @@ func (s *Service) downloadNext() bool {
 	default:
 	}
 
+	defer rawlog.Begin("store download")()
 	ctx, cancel := context.WithTimeout(s.ctx, downloadTimeout)
 	defer cancel()
 	defer s.lib.Track(job.Id, cancel)()
@@ -77,6 +79,7 @@ func (s *Service) downloadNext() bool {
 	defer s.lib.RemoveTemporary(partial)
 
 	finish := func(status wire.DownloadStatus, code fault.Code) bool {
+		rawlog.Log("store download status=%s code=%s", status, cmp.Or(code, "none"))
 		s.lib.RemoveTemporary(partial)
 		err := s.db.FinishDownload(context.WithoutCancel(ctx), job.Id, status, code)
 		s.lib.StorageFailure(err)
@@ -196,6 +199,7 @@ func (s *Service) downloadNext() bool {
 
 	switch err = s.db.PublishStoreDownload(context.WithoutCancel(ctx), publishScope, partial, meta, job, size, gotSha, cacheTrusted); {
 	case err == nil:
+		rawlog.Log("store download status=done code=none")
 		return true
 	case fault.Is(err, fault.Canceled):
 		return finish(wire.Canceled, "")
@@ -259,6 +263,7 @@ func (s *Service) tryCacheHit(ctx context.Context, scope db.Scope, job db.StoreJ
 	}
 	switch err := s.db.PublishStoreCacheHit(context.WithoutCancel(ctx), scope, job, hit, cacheTrusted); {
 	case err == nil:
+		rawlog.Log("store download status=done cache_hit=true code=none")
 		s.saveStoreIcon(ctx, job, blobPath)
 		return true, true
 	case fault.Is(err, fault.Canceled):
@@ -273,7 +278,7 @@ func (s *Service) tryCacheHit(ctx context.Context, scope db.Scope, job db.StoreJ
 }
 
 func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expectedSha256 string, expectedTotal int64, progress func(applekit.DownloadProgress)) (int64, string, error) {
-	reqCtx, cancelReq := context.WithCancel(ctx)
+	reqCtx, cancelReq := context.WithCancel(rawlog.TraceHttp(ctx, "store"))
 	defer cancelReq()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawUrl, nil)
@@ -284,10 +289,12 @@ func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expected
 
 	resp, err := s.http.Do(req)
 	if err != nil {
+		rawlog.Log("store download http error=%s", rawlog.Error(err))
 		return 0, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		rawlog.Log("store download http status=%d", resp.StatusCode)
 		return 0, "", fmt.Errorf("storeclient: download %s returned %d", rawUrl, resp.StatusCode)
 	}
 	total := expectedTotal
@@ -350,6 +357,7 @@ func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expected
 		}
 		if readErr != nil {
 			if idleTimedOut.Load() {
+				rawlog.Log("store download idle_timeout=true")
 				return 0, "", fault.DownloadTimeout
 			}
 			return 0, "", readErr
@@ -361,6 +369,7 @@ func (s *Service) downloadIpaFile(ctx context.Context, dstPath, rawUrl, expected
 	}
 	gotSha := hex.EncodeToString(hasher.Sum(nil))
 	if expectedSha256 != "" && !strings.EqualFold(gotSha, expectedSha256) {
+		rawlog.Log("store download checksum_mismatch=true")
 		return 0, "", fmt.Errorf("storeclient: ipa sha256 mismatch: got %s want %s", gotSha, expectedSha256)
 	}
 	progress(applekit.DownloadProgress{Received: received, Total: received, Stage: "downloading"})

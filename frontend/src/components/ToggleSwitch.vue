@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ label: string }>()
+const props = defineProps<{ label: string; disabled?: boolean }>()
 const on = defineModel<boolean>({ required: true })
 </script>
 
@@ -7,12 +7,14 @@ const on = defineModel<boolean>({ required: true })
   <label class="toggle-label">
     {{ label }}
     <button
+      type="button"
       class="switch"
       :class="{ on }"
       role="switch"
       :aria-label="label"
       :aria-checked="on"
-      @click="on = !on"
+      :disabled="disabled"
+      @click="!props.disabled && (on = !on)"
     >
       <span></span>
     </button>
@@ -50,5 +52,13 @@ const on = defineModel<boolean>({ required: true })
 .switch.on span {
   background: var(--on-primary);
   transform: translateX(17px);
+}
+.switch.on:disabled {
+  background: var(--primary);
+  border-color: var(--primary);
+  opacity: 0.55;
+}
+.switch.on:disabled span {
+  background: var(--on-primary);
 }
 </style>

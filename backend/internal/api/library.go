@@ -16,6 +16,7 @@ import (
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/storeclient"
 	"appleseum/backend/internal/wire"
 )
@@ -163,7 +164,11 @@ func (a *Server) packageDetails(r *http.Request, v visit) (wire.PackageDetails, 
 }
 
 func (a *Server) unbindPackage(r *http.Request, v visit) (wire.PackageDetails, error) {
-	return a.withPackageDetails(r, v, a.library.Unbind)
+	details, err := a.withPackageDetails(r, v, a.library.Unbind)
+	if err != nil {
+		rawlog.Log("library unbind error=%s", rawlog.Error(err))
+	}
+	return details, err
 }
 
 func (a *Server) renamePackage(r *http.Request, v visit, input wire.RenamePackageRequest) (wire.PackageDetails, error) {
@@ -317,6 +322,7 @@ func (a *Server) prepareExport(r *http.Request, v visit, input wire.ExportReques
 		a.store.EnsureProjections(r.Context())
 	}
 	id, err := a.library.Prepare(r.Context(), &v.space.Exports, v.actor.Scope(), input, a.resolveDrmTarget(r, v, input.TargetDsid))
+	rawlog.Log("library export prepare filter=%t count=%d mode=%s error=%s", input.Filter != nil, len(input.Ids), input.Mode, rawlog.Error(err))
 	return wire.FileExport{Url: a.prefixed("/api/library/exports/" + id)}, err
 }
 

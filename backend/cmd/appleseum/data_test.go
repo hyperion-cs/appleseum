@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -289,5 +290,33 @@ func TestRedactHomeDir(t *testing.T) {
 				t.Fatalf("redactHomeDir(%q, %q, %q) = %q, want %q", tc.path, tc.home, tc.platform, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLogDataDirectoryAndRouteIpRedaction(t *testing.T) {
+	if got := logDataDirectory("/mnt/alice-private/appleseum"); got != "<custom>" {
+		t.Fatalf("logDataDirectory custom = %q, want <custom>", got)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
+		underHome := filepath.Join(home, ".local", "share", "appleseum")
+		if got := logDataDirectory(underHome); !strings.HasPrefix(got, "~") {
+			t.Fatalf("logDataDirectory under home = %q, want ~ prefix", got)
+		}
+	}
+	for _, tc := range []struct {
+		ip   net.IP
+		want string
+	}{
+		{nil, ""},
+		{net.ParseIP("127.0.0.1"), "127.0.0.1"},
+		{net.ParseIP("192.168.0.114"), "192.168.0.114"},
+		{net.ParseIP("fe80::1"), "fe80::1"},
+		{net.ParseIP("8.8.8.8"), "<public-ipv4>"},
+		{net.ParseIP("2001:4860:4860::8888"), "<public-ipv6>"},
+		{net.IP{1, 2, 3}, "<invalid>"},
+	} {
+		if got := logRouteIp(tc.ip); got != tc.want {
+			t.Fatalf("logRouteIp(%v) = %q, want %q", tc.ip, got, tc.want)
+		}
 	}
 }

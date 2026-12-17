@@ -17,6 +17,7 @@ import (
 
 	"appleseum/backend/internal/artwork"
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/searchnorm"
 	"appleseum/backend/internal/wire"
 )
@@ -60,6 +61,7 @@ func (d *Db) prepare(ctx context.Context) error {
 	if err := d.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
+	rawlog.Log("sqlite open schema_from=%d schema_target=%d", version, schemaVersion)
 	if version > schemaVersion {
 		return fmt.Errorf("database schema %d is newer than this build", version)
 	}
@@ -109,8 +111,11 @@ func (d *Db) migrate(ctx context.Context, version int) error {
 		return fmt.Errorf("database schema %d is newer than this build", version)
 	}
 	for next := version + 1; next <= schemaVersion; next++ {
+		end := rawlog.Begin(fmt.Sprintf("sqlite migration %d", next))
 		script, err := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", next))
 		if err != nil {
+			end()
+			rawlog.Log("sqlite migration %d error=%s", next, rawlog.Error(err))
 			return err
 		}
 		if err = d.tx(ctx, func(tx *sql.Tx) error {
@@ -129,8 +134,11 @@ func (d *Db) migrate(ctx context.Context, version int) error {
 			}
 			return nil
 		}); err != nil {
+			end()
+			rawlog.Log("sqlite migration %d error=%s", next, rawlog.Error(err))
 			return fmt.Errorf("migration %d: %w", next, err)
 		}
+		end()
 	}
 	return nil
 }

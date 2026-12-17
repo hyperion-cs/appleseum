@@ -30,6 +30,18 @@ export const ru = {
   debugDuration: 'мс',
   debugDetails: 'Подробности',
   debugClearConfirm: 'Весь журнал и сохранённые HTTP-запросы/ответы будут удалены безвозвратно.',
+  rawLogTitle: 'Диагностика',
+  rawLogDescription: 'Включите запись, повторите действие и скачайте debug.log.',
+  rawLogDescriptionActive: 'Повторите действие и скачайте debug.log.',
+  rawLogRecording: 'Запись debug.log',
+  rawLogStatusActive: 'Запись идёт',
+  rawLogStatusInactive: 'Выключена',
+  rawLogCliManaged: 'Включено флагом --debug=raw.',
+  rawLogBackups: (count: number) => `+${count} архив.`,
+  rawLogFileUnavailable: 'Журнал пуст',
+  rawLogDownload: 'Скачать',
+  rawLogClearTitle: 'Очистить журналы?',
+  rawLogClearConfirm: 'Удалить debug.log и ротированные архивы?',
 }
 
 export const en: typeof ru = {
@@ -64,4 +76,16 @@ export const en: typeof ru = {
   debugDetails: 'Details',
   debugClearConfirm:
     'The entire log and saved HTTP requests/responses will be permanently deleted.',
+  rawLogTitle: 'Diagnostics',
+  rawLogDescription: 'Enable recording, reproduce the issue, then download debug.log.',
+  rawLogDescriptionActive: 'Reproduce the issue, then download debug.log.',
+  rawLogRecording: 'Record debug.log',
+  rawLogStatusActive: 'Recording',
+  rawLogStatusInactive: 'Off',
+  rawLogCliManaged: 'Enabled via --debug=raw.',
+  rawLogBackups: (count: number) => `+${count} rotated`,
+  rawLogFileUnavailable: 'No log file',
+  rawLogDownload: 'Download',
+  rawLogClearTitle: 'Clear logs?',
+  rawLogClearConfirm: 'Delete debug.log and rotated archives?',
 }

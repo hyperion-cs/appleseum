@@ -254,7 +254,9 @@ func (a *Server) stopHostings(r *http.Request, v visit, input wire.Selection) (n
 		return none{}, err
 	}
 	a.ensureStoreProjections(r.Context())
-	if err := a.db.StopHostings(r.Context(), v.actor.HostingScope(), input); err != nil {
+	err := a.db.StopHostings(r.Context(), v.actor.HostingScope(), input)
+	rawlog.Log("hostings stop filter=%t count=%d error=%s", input.Filter != nil, len(input.Ids), rawlog.Error(err))
+	if err != nil {
 		return none{}, err
 	}
 	if input.Filter == nil {
@@ -330,13 +332,13 @@ func (a *Server) prepareHostingWebrtc(w http.ResponseWriter, r *http.Request, id
 	w.Header().Set("Cache-Control", "no-store")
 	request := hostingRequest(r)
 	if !a.cfg.Install.SameDevice(request) {
-		rawlog.Log("webrtc prepare rejected host=%q reason=peer", webrtcHost)
+		rawlog.Log("webrtc prepare rejected reason=peer")
 		a.fail(w, errForbidden)
 		return
 	}
 	origin := r.Header.Get("Origin")
 	if !a.validLocalOrigin(origin) {
-		rawlog.Log("webrtc prepare rejected host=%q reason=origin", webrtcHost)
+		rawlog.Log("webrtc prepare rejected reason=origin")
 		a.fail(w, errForbidden)
 		return
 	}

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"appleseum/backend/internal/catalog"
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
 )
 
@@ -64,7 +66,8 @@ func (w *Workspace) RefreshCatalog() error {
 	current := func() bool { return w.accountCtx == epoch && epoch.Err() == nil }
 	w.wg.Go(func() {
 		defer w.releaseSecrets()
-		ctx, cancel := context.WithTimeout(epoch, catalogRefreshTimeout)
+		defer rawlog.Begin("catalog refresh")()
+		ctx, cancel := context.WithTimeout(w.r.cfg.Trace(epoch), catalogRefreshTimeout)
 		defer cancel()
 		var code fault.Code
 		if err := w.apple.Lock(ctx); err == nil {
@@ -84,6 +87,7 @@ func (w *Workspace) RefreshCatalog() error {
 		} else {
 			code = fault.AppleUnavailable
 		}
+		rawlog.Log("catalog refresh code=%s", cmp.Or(code, "none"))
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if !current() {

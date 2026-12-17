@@ -311,7 +311,7 @@ func (c *githubClient) uploadAssetWithProgress(ctx context.Context, token, uploa
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := parseGithubApiError(resp.StatusCode, raw)
 		outErr := mapGithubStatus(resp.StatusCode, apiErr)
-		rawlog.Log("github op=upload-asset host=%s status=%d bytes=%d error=%s detail=%q", req.URL.Host, resp.StatusCode, size, fault.Of(outErr), apiErr.Error())
+		rawlog.Log("github op=upload-asset host=%s status=%d bytes=%d error=%s", req.URL.Host, resp.StatusCode, size, fault.Of(outErr))
 		return githubAsset{}, outErr
 	}
 	var out githubAsset
@@ -390,7 +390,7 @@ func (c *githubClient) doJson(ctx context.Context, token, op, method, target str
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		outErr := parseGithubApiError(resp.StatusCode, raw)
-		rawlog.Log("github op=%s method=%s host=%s status=%d bytes=%d error=http_%d detail=%q", op, method, req.URL.Host, resp.StatusCode, len(raw), resp.StatusCode, outErr.Error())
+		rawlog.Log("github op=%s method=%s host=%s status=%d bytes=%d error=http_%d", op, method, req.URL.Host, resp.StatusCode, len(raw), resp.StatusCode)
 		return resp.StatusCode, outErr
 	}
 	if out != nil && len(raw) > 0 {

@@ -96,6 +96,9 @@ type Code string
 
 func (c Code) Error() string { return string(c) }
 
+// FaultCode exposes the fault code string for diagnostics without importing package fault.
+func (c Code) FaultCode() string { return string(c) }
+
 // DetailError carries an API error code along with offending field names or item IDs.
 type DetailError struct {
 	Code   Code

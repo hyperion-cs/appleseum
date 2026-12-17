@@ -24,6 +24,8 @@ const (
 	debugging
 	// operator: anyone locally, or only the service account in public mode.
 	operator
+	// rawDebug: raw diagnostic log — anyone locally, or only the service account in public mode, with CSRF on reads.
+	rawDebug
 )
 
 const (
@@ -41,7 +43,7 @@ func (a access) allows(actor session.Actor) error {
 	switch {
 	case a == reader && !actor.Library(), a == owner && !actor.SignedIn:
 		return fault.SignInRequired
-	case a == hiddenReader && !actor.Library(), a == administrator && actor.Service, a == operator && actor.Public && !actor.Service:
+	case a == hiddenReader && !actor.Library(), a == administrator && actor.Service, a == operator && actor.Public && !actor.Service, a == rawDebug && actor.Public && !actor.Service:
 		return fault.NotFound
 	}
 	return nil
@@ -124,6 +126,11 @@ func (a *Server) table() []route {
 		{"GET /api/debug/responses/{id}", Debug, debugging, noKey, raw(a.downloadExchange, nil)},
 		{"POST /api/debug/responses", Debug, debugging, noKey, raw(a.exportExchanges, wire.DebugExportRequest{})},
 		{"GET /api/debug/csv", Debug, debugging, noKey, raw(a.downloadJournal, nil)},
+
+		{"GET /api/rawlog", Read, rawDebug, noKey, out(http.StatusOK, a.rawLogStatus)},
+		{"PUT /api/rawlog", Action, rawDebug, noKey, in(http.StatusOK, a.setRawLog)},
+		{"DELETE /api/rawlog", Action, rawDebug, noKey, out(http.StatusOK, a.clearRawLog)},
+		{"GET /api/rawlog/file", Files, rawDebug, noKey, raw(a.downloadRawLog, nil)},
 	}
 	if a.cfg.Admin {
 		routes = append(routes,

@@ -94,9 +94,13 @@ func run() error {
 		if _, err := rawlog.Start(path); err != nil {
 			return fmt.Errorf("open raw debug log: %w", err)
 		}
-		rawlog.Log("data directory=%q", logDataDirectory(dir))
 		fmt.Printf("Raw debug log: %s\n", path)
+	} else {
+		rawlog.BeginStartup()
 	}
+	rawlog.Log("data directory=%q", logDataDirectory(dir))
+	rawlog.Log("startup mode public=%t shared=%t admin=%t store_admin=%t ish=%t debug_web=%t url_prefix=%t resolver=%s",
+		o.public, o.sharedLibrary, o.settings, o.storeAdmin, ish, o.debug == debugWeb, o.urlPrefix != "", o.resolver)
 	if ish {
 		log.Print("iSH detected")
 	}
@@ -122,6 +126,7 @@ func run() error {
 		Admin:         o.settings,
 		StoreAdmin:    o.storeAdmin,
 		Debug:         o.debug == debugWeb,
+		RawLogCli:     o.debug == debugRaw,
 		Ish:           ish,
 		Public:        o.public,
 		SharedLibrary: o.sharedLibrary,
@@ -185,9 +190,12 @@ func run() error {
 	idleExpired := watchIdle(ctx, o.idleTimeout, idlePollInterval(o.idleTimeout), service.IdleSince, time.Now)
 	select {
 	case <-ctx.Done():
+		rawlog.Log("shutdown trigger=signal")
 	case <-idleExpired:
+		rawlog.Log("shutdown trigger=idle timeout=%s", o.idleTimeout)
 		log.Printf("No activity for %s; stopping server.", o.idleTimeout)
 	case err = <-result:
+		rawlog.Log("shutdown trigger=listener_error error=%s", rawlog.Error(err))
 		beginShutdown()
 		if !errors.Is(err, http.ErrServerClosed) {
 			return err

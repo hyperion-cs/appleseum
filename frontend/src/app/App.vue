@@ -12,6 +12,8 @@ import { theme } from '../composables/usePreferences.ts'
 import { useUpdateCheck } from '../composables/updateCheck.ts'
 import { language, languages, nextLanguage, t } from '../i18n/index.ts'
 import { withBase } from '../platform/basePath.ts'
+import { demoEnabled } from '../platform/browser.ts'
+import { createMultiTap } from '../composables/useMultiTap.ts'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
 import MessageDialog from '../components/MessageDialog.vue'
@@ -31,6 +33,7 @@ const SettingsView = defineAsyncComponent(loadSettings)
 const DebugView = defineAsyncComponent(loadDebug)
 const ProfileView = defineAsyncComponent(loadProfile)
 const StoreAdminView = defineAsyncComponent(loadStoreAdmin)
+const RawLogDialog = defineAsyncComponent(() => import('../components/RawLogDialog.vue'))
 const route = useRoute()
 const router = useRouter()
 const session = useSession()
@@ -117,6 +120,27 @@ watch(
 )
 
 const confirmingLogout = ref(false)
+const rawLogAllowed = computed(
+  () =>
+    !demoEnabled &&
+    session.current !== null &&
+    (!session.current.mode.public || session.current.mode.service),
+)
+const rawLogOpen = ref(false)
+const brandTap = createMultiTap(5, 2_000, () => {
+  if (rawLogAllowed.value) rawLogOpen.value = true
+})
+
+function onBrandTap() {
+  if (rawLogAllowed.value) brandTap.tap()
+}
+
+watch(rawLogAllowed, (allowed) => {
+  if (!allowed) {
+    rawLogOpen.value = false
+    brandTap.reset()
+  }
+})
 
 function requestLogout() {
   session.actionError = ''
@@ -164,14 +188,10 @@ onScopeDispose(
         'sections-inline': hasSections && sectionsInline,
       }"
     >
-      <RouterLink
-        class="brand"
-        :to="{ name: !session.authenticated && libraryAvailable ? 'library' : 'catalog' }"
-        :aria-label="productDisplayName"
-      >
+      <div class="brand" @click="onBrandTap">
         <img class="brand-mark" :src="withBase('/logo.svg')" alt="" width="34" height="34" />
         {{ productDisplayName }}
-      </RouterLink>
+      </div>
       <nav v-if="hasSections" class="tabs" data-scrollbar :aria-label="t.sections">
         <RouterLink
           v-for="section in sections"
@@ -322,6 +342,10 @@ onScopeDispose(
       @close="closeUpdate"
       @later="postponeUpdate"
     />
+    <RawLogDialog
+      v-if="rawLogOpen && rawLogAllowed && !confirmingLogout"
+      @close="rawLogOpen = false"
+    />
   </div>
 </template>
 
@@ -378,13 +402,15 @@ onScopeDispose(
   flex: none;
 }
 .brand {
-  text-decoration: none;
   font-size: var(--heading);
   font-weight: var(--bold);
   letter-spacing: -0.8px;
   display: flex;
   align-items: center;
   gap: var(--s3);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
 }
 .brand-mark {
   height: 34px;

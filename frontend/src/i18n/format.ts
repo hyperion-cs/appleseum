@@ -9,6 +9,8 @@ const formats = computed(() => {
     new Intl.NumberFormat(locale, { style: 'unit', unit: name, maximumFractionDigits: 1 })
 
   return {
+    bytes: new Intl.NumberFormat(locale, { style: 'unit', unit: 'byte', maximumFractionDigits: 0 }),
+    kilobytes: unit('kilobyte'),
     megabits: unit('megabit'),
     megabytes: unit('megabyte'),
     gigabytes: unit('gigabyte'),
@@ -32,6 +34,12 @@ export function bytes(value: number) {
   return value >= 1e9
     ? formats.value.gigabytes.format(value / 1e9)
     : formats.value.megabytes.format(value / 1e6)
+}
+
+export function fileSize(value: number) {
+  if (value >= 1_000_000) return bytes(value)
+  if (value >= 1_000) return formats.value.kilobytes.format(value / 1_000)
+  return formats.value.bytes.format(value)
 }
 
 export function bitrate(bytesPerSecond: number) {

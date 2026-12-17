@@ -35,7 +35,7 @@ func (s *Service) ExportError(w http.ResponseWriter, r *http.Request, operation 
 // A broken journal cannot reliably report its own failure through the journal.
 // Report once per process rather than flooding the console on every request.
 func (s *Service) logUnavailable(err error) {
-	s.log.failure.Do(func() { log.Printf("Journal unavailable: %v", err) })
+	s.log.failure.Do(func() { log.Printf("Journal unavailable: %s", rawlog.Error(err)) })
 }
 
 // net/http otherwise prints routine TLS errors and recovered handler panics to

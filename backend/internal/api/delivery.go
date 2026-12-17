@@ -184,7 +184,9 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	if err == nil && trace != "" && r.Method == http.MethodGet {
 		finish = a.progress.Manifest(id, trace, packages)
 	}
-	defer func() { finish(delivered) }()
+	defer func() {
+		finish(delivered)
+	}()
 	if err == nil {
 		lang := manifestRequestLang(r)
 		for i, file := range files {
@@ -209,6 +211,7 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		n, err := w.Write(body)
 		delivered = err == nil && n == len(body) && r.Context().Err() == nil
+		rawlog.Log("delivery manifest apps=%d traced=%t delivered=%t", len(apps), trace != "", delivered)
 	}
 }
 

@@ -37,3 +37,15 @@ type DebugSelectionResult struct {
 type DebugExportRequest struct {
 	Ids []int64 `json:"ids"`
 }
+
+type RawLogStatus struct {
+	Enabled   bool  `json:"enabled"`
+	Cli       bool  `json:"cli"`
+	Available bool  `json:"available"`
+	Size      int64 `json:"size"`
+	Backups   int   `json:"backups"`
+}
+
+type RawLogRequest struct {
+	Enabled bool `json:"enabled"`
+}

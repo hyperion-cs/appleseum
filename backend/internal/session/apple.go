@@ -53,6 +53,7 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 	login = w.login
 	w.mu.Unlock()
 	if login.required || login.busy || time.Now().Before(login.retryAfter) {
+		rawlog.Log("auth reauth skipped required=%t busy=%t throttled=%t", login.required, login.busy, time.Now().Before(login.retryAfter))
 		return cmp.Or(login.err, fault.AppleUnavailable)
 	}
 	password, e := w.rememberedPassword(ctx)
@@ -61,15 +62,20 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		return fault.Of(e)
 	}
 	if password == "" {
+		rawlog.Log("auth reauth triggered has_password=false")
 		return err
 	}
+	rawlog.Log("auth reauth triggered has_password=true")
+	endReauth := rawlog.Begin("auth reauth")
 	w.setReauth(true)
 	defer w.setReauth(false)
 	authCtx, cancel := context.WithTimeout(ctx, signInTimeout)
 	defer cancel()
 	e = w.authenticate(authCtx, wire.LoginRequest{Email: identity.Account.Email, Password: password}, identity.Owner)
+	endReauth()
 	if e != nil {
 		code := account.LoginFailure(e)
+		rawlog.Log("auth reauth code=%s still_expired=false error=%s", code, rawlog.Error(e))
 		// Only Apple's explicit refusal asks the user; a network failure is retried later.
 		if code == fault.TwoFactorRequired || errors.Is(e, applekit.ErrCredentialsRejected) || errors.Is(e, applekit.ErrPasswordRejected) {
 			w.mu.Lock()
@@ -82,12 +88,18 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		return ctx.Err()
 	}
 	if err = w.performWithAuth(ctx, action); errors.Is(err, applekit.ErrSessionExpired) {
+		rawlog.Log("auth reauth code=%s still_expired=true", fault.ReauthenticationFailed)
 		// A fresh sign-in did not restore access: ask the user instead of
 		// signing in again from the next poll or queued job.
 		w.mu.Lock()
 		w.login.required, w.login.err = true, fault.ReauthenticationFailed
 		w.mu.Unlock()
 		return fault.ReauthenticationFailed
+	}
+	if err == nil {
+		rawlog.Log("auth reauth code=none still_expired=false error=none")
+	} else {
+		rawlog.Log("auth reauth code=%s still_expired=false error=%s", fault.Of(err), rawlog.Error(err))
 	}
 	return err
 }

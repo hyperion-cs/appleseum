@@ -10,6 +10,8 @@ import (
 
 func statLog(path string) (os.FileInfo, error) { return os.Stat(path) }
 
+func openLogRead(path string) (*os.File, error) { return os.Open(path) }
+
 func openLog(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
