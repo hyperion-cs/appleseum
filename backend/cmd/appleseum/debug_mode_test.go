@@ -13,11 +13,17 @@ func TestDebugModes(t *testing.T) {
 		valid bool
 	}{
 		{nil, "", true},
-		{[]string{"--debug"}, debugWeb, true},
 		{[]string{"--debug=web"}, debugWeb, true},
+		{[]string{"--debug", "web"}, debugWeb, true},
 		{[]string{"--debug=raw"}, debugRaw, true},
-		{[]string{"--debug=true"}, debugWeb, true},
-		{[]string{"--debug=false"}, "", true},
+		{[]string{"--debug", "raw"}, debugRaw, true},
+		{[]string{"--debug"}, "", false},
+		{[]string{"--debug=true"}, "", false},
+		{[]string{"--debug=false"}, "", false},
+		{[]string{"--debug=1"}, "", false},
+		{[]string{"--debug=0"}, "", false},
+		{[]string{"--debug=on"}, "", false},
+		{[]string{"--debug=off"}, "", false},
 		{[]string{"--debug=2"}, "", false},
 		{[]string{"--debug=invalid"}, "", false},
 	} {

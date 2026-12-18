@@ -91,10 +91,11 @@ func seedDevice(t *testing.T, dir string, settings applekit.DeviceSettings) appl
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = db.WriteDevice(context.Background(), tx, "seeded-device", *seed.record); err != nil {
+	deviceId := db.NewId()
+	if err = db.WriteDevice(context.Background(), tx, deviceId, *seed.record); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.Exec("UPDATE sessions SET device_id='seeded-device' WHERE id='local'"); err != nil {
+	if _, err = tx.Exec("UPDATE sessions SET device_id=? WHERE id='local'", deviceId); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -135,26 +136,28 @@ func assertNoStoredDevice(t *testing.T, dir string) {
 }
 
 func TestSqliteDeviceIdentityIsUniqueAndResetRestoresDefaults(t *testing.T) {
-	var previous wire.DeviceProfile
-	defaults := account.DeviceSettings(applekit.DefDeviceSettings())
+	var previous wire.DeviceSummary
 	for range 2 {
 		dir := t.TempDir()
 		h := adminHarness(t, dir, true)
-		var first, updated wire.DeviceProfile
-		h.request(t, "GET", "/api/admin/device", nil, 200, &first)
-		if first.Id == previous.Id || first.Guid == previous.Guid {
+		var list wire.DeviceList
+		h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+		if len(list.Items) != 1 {
+			t.Fatalf("expected 1 initial device, got %d", len(list.Items))
+		}
+		first := list.Items[0]
+		if first.DeviceId == previous.DeviceId || first.Guid == previous.Guid {
 			t.Fatal("independent databases shared a device")
 		}
 		before := storedDeviceState(t, dir)
 		h.close()
 		h = adminHarness(t, dir, true)
-		var restored wire.DeviceProfile
-		h.request(t, "GET", "/api/admin/device", nil, 200, &restored)
-		if !bytes.Equal(before, storedDeviceState(t, dir)) || restored.Settings != first.Settings || restored.Id != first.Id {
+		h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+		if len(list.Items) != 1 || !bytes.Equal(before, storedDeviceState(t, dir)) || list.Items[0].Settings != first.Settings || list.Items[0].Id != first.Id {
 			t.Fatal("initial profile changed after restart")
 		}
 		settings := first.Settings
-		for _, v := range first.OsVersions {
+		for _, v := range list.OsVersions {
 			if v.Version == first.Settings.OsVersion {
 				continue
 			}
@@ -168,16 +171,18 @@ func TestSqliteDeviceIdentityIsUniqueAndResetRestoresDefaults(t *testing.T) {
 		if settings.OsVersion == first.Settings.OsVersion {
 			t.Fatal("no alternative OS version for model", first.Settings.Model)
 		}
-		var matching wire.DeviceProfile
-		h.request(t, "PUT", "/api/admin/device", settings, 200, &matching)
-		if matching.Id != first.Id || matching.Guid != first.Guid {
+		var matching wire.DeviceSummary
+		h.request(t, "PUT", "/api/admin/devices/"+first.Id, settings, 200, &matching)
+		if matching.DeviceId != first.DeviceId || matching.Guid != first.Guid {
 			t.Fatal("OS-only update replaced device identity")
 		}
-		h.request(t, "POST", "/api/admin/device/reset", nil, 200, &updated)
-		if updated.Id == matching.Id || updated.Guid == matching.Guid || updated.Settings != defaults {
-			t.Fatal("reset kept old identity or failed to restore default settings")
+		var created, activated wire.DeviceSummary
+		h.request(t, "POST", "/api/admin/devices", nil, 201, &created)
+		h.request(t, "POST", "/api/admin/devices/"+created.Id+"/activate", nil, 200, &activated)
+		if activated.DeviceId == matching.DeviceId || activated.Guid == matching.Guid || !activated.Current {
+			t.Fatal("new device kept old identity or failed to activate")
 		}
-		previous = updated
+		previous = activated
 		h.close()
 	}
 }

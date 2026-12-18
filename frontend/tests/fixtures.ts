@@ -2,6 +2,10 @@ import { readFileSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
 import type {
   CatalogItem,
+  DeviceExport,
+  DeviceIdsRequest,
+  DeviceImportRequest,
+  DeviceSummary,
   DrmKeyExport,
   DrmKeyImportRequest,
   DrmKeySummary,
@@ -114,6 +118,21 @@ export async function fakeApi(
       source: 'auto',
       current: true,
       updatedAt: '2026-10-25T10:00:00Z',
+    },
+  ]
+  let deviceSeq = 1
+  const modelNameOf = (id: string) =>
+    deviceModels.find((item: { id: string; name: string }) => item.id === id)?.name ?? id
+  let virtualDevices: DeviceSummary[] = [
+    {
+      id: '00000000-0000-4000-8000-000000000001',
+      deviceId: '00000000-0000-4000-8000-000000000001',
+      guid: '000000000000',
+      machineName: 'Orpheseum’s MacBook Pro',
+      modelName: modelNameOf(devicePlatform.model),
+      settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
+      updatedAt: '2026-10-25T10:00:00Z',
+      current: true,
     },
   ]
   const overrides: StateOverrides = {}
@@ -250,20 +269,171 @@ export async function fakeApi(
       await route.fulfill({ status: 204 })
       return
     }
-    if (path === '/api/admin/device') {
-      const settings = { locale: 'en-US', timeZone: 'UTC' }
+    if (path === '/api/admin/devices' && request.method() === 'GET') {
       await route.fulfill({
         json: {
-          readOnly: false,
-          settings: { ...devicePlatform, ...settings },
+          items: virtualDevices,
           models: deviceModels,
           osVersions: deviceVersions,
-          id: '00000000-0000-4000-8000-000000000001',
-          guid: '000000000000',
-          machineName: 'Orpheseum’s MacBook Pro',
-          clientVersion: 'fixture',
         },
       })
+      return
+    }
+    if (path === '/api/admin/devices' && request.method() === 'POST') {
+      deviceSeq += 1
+      const id = `00000000-0000-4000-8000-${String(deviceSeq).padStart(12, '0')}`
+      const created: DeviceSummary = {
+        id,
+        deviceId: id.toUpperCase(),
+        guid: id.replaceAll('-', '').slice(0, 12).toUpperCase(),
+        machineName: 'Aureseum’s MacBook Pro',
+        modelName: modelNameOf(devicePlatform.model),
+        settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
+        updatedAt: '2026-10-25T10:05:00Z',
+        current: false,
+      }
+      virtualDevices = [created, ...virtualDevices]
+      await route.fulfill({ status: 201, json: created })
+      return
+    }
+    if (path === '/api/admin/devices/import' && request.method() === 'POST') {
+      const req = request.postDataJSON() as DeviceImportRequest
+      const raw = (req.data ?? '').trim()
+      let doc: {
+        v?: number
+        uuid?: string
+        localUser?: string
+        settings?: DeviceSummary['settings']
+        devices?: Array<{ uuid: string; localUser: string; settings: DeviceSummary['settings'] }>
+      }
+      try {
+        const jsonText = raw.startsWith('{')
+          ? raw
+          : Buffer.from(raw.replaceAll(/\s+/g, ''), 'base64').toString('utf8')
+        doc = JSON.parse(jsonText)
+      } catch {
+        await route.fulfill({ status: 400, json: { code: 'invalid_device_data' } })
+        return
+      }
+      const list =
+        doc.devices ??
+        (doc.uuid
+          ? [{ uuid: doc.uuid, localUser: doc.localUser ?? 'user', settings: doc.settings! }]
+          : null)
+      if (doc.v !== 1 || !list?.length) {
+        await route.fulfill({ status: 400, json: { code: 'invalid_device_data' } })
+        return
+      }
+      const imported: DeviceSummary[] = []
+      for (const entry of list) {
+        const uuid = entry.uuid.toUpperCase()
+        const existing = virtualDevices.find((item) => item.deviceId.toUpperCase() === uuid)
+        if (existing) {
+          existing.settings = { ...entry.settings }
+          existing.modelName = modelNameOf(entry.settings.model)
+          existing.updatedAt = '2026-10-25T10:06:00Z'
+          imported.push(existing)
+        } else {
+          deviceSeq += 1
+          const item: DeviceSummary = {
+            id: `00000000-0000-4000-8000-${String(deviceSeq).padStart(12, '0')}`,
+            deviceId: uuid,
+            guid: uuid.replaceAll('-', '').slice(0, 12).toUpperCase(),
+            machineName: 'Imported Mac',
+            modelName: modelNameOf(entry.settings.model),
+            settings: { ...entry.settings },
+            updatedAt: '2026-10-25T10:06:00Z',
+            current: false,
+          }
+          virtualDevices = [item, ...virtualDevices]
+          imported.push(item)
+        }
+      }
+      await route.fulfill({ json: { items: imported } })
+      return
+    }
+    if (path === '/api/admin/devices/export' && request.method() === 'POST') {
+      const req = request.postDataJSON() as DeviceIdsRequest
+      const matched = virtualDevices.filter((item) => req.ids.includes(item.id))
+      if (!matched.length) {
+        await route.fulfill({ status: 400, json: { code: 'invalid_device_data' } })
+        return
+      }
+      if (matched.length === 1) {
+        const d = matched[0]!
+        const doc = { v: 1, uuid: d.deviceId, localUser: 'appleseum', settings: d.settings }
+        await route.fulfill({
+          json: {
+            token: Buffer.from(JSON.stringify(doc)).toString('base64'),
+            json: JSON.stringify(doc, null, 2) + '\n',
+            filename: `appleseum-device-${d.guid}.json`,
+            count: 1,
+          } satisfies DeviceExport,
+        })
+        return
+      }
+      const bundle = {
+        v: 1,
+        devices: matched.map((d) => ({
+          uuid: d.deviceId,
+          localUser: 'appleseum',
+          settings: d.settings,
+        })),
+      }
+      await route.fulfill({
+        json: {
+          token: '',
+          json: JSON.stringify(bundle, null, 2) + '\n',
+          filename: `appleseum-devices-${matched.length}.json`,
+          count: matched.length,
+        } satisfies DeviceExport,
+      })
+      return
+    }
+    if (path === '/api/admin/devices/delete' && request.method() === 'POST') {
+      const req = request.postDataJSON() as DeviceIdsRequest
+      const targets = virtualDevices.filter((item) => req.ids.includes(item.id))
+      if (targets.some((item) => item.current)) {
+        await route.fulfill({ status: 409, json: { code: 'device_in_use' } })
+        return
+      }
+      virtualDevices = virtualDevices.filter((item) => !req.ids.includes(item.id))
+      await route.fulfill({ status: 204 })
+      return
+    }
+    if (request.method() === 'PUT' && /^\/api\/admin\/devices\/[^/]+$/.test(path)) {
+      const id = path.split('/').at(-1)!
+      const target = virtualDevices.find((item) => item.id === id)
+      if (!target) {
+        await route.fulfill({ status: 404, json: { code: 'not_found' } })
+        return
+      }
+      const next = request.postDataJSON() as DeviceSummary['settings']
+      if (target.settings.model !== next.model) {
+        deviceSeq += 1
+        const nextUid =
+          `00000000-0000-4000-8000-${String(deviceSeq).padStart(12, '0')}`.toUpperCase()
+        target.deviceId = nextUid
+        target.guid = nextUid.replaceAll('-', '').slice(0, 12)
+        target.modelName = modelNameOf(next.model)
+        if (target.current) signed = false
+      }
+      target.settings = { ...next }
+      target.updatedAt = '2026-10-25T10:07:00Z'
+      await route.fulfill({ json: target })
+      return
+    }
+    if (request.method() === 'POST' && /^\/api\/admin\/devices\/[^/]+\/activate$/.test(path)) {
+      const id = path.split('/')[4]!
+      const target = virtualDevices.find((item) => item.id === id)
+      if (!target) {
+        await route.fulfill({ status: 404, json: { code: 'not_found' } })
+        return
+      }
+      for (const item of virtualDevices) item.current = item.id === id
+      target.updatedAt = '2026-10-25T10:08:00Z'
+      signed = false
+      await route.fulfill({ json: target })
       return
     }
     if (path === '/api/preferences') {

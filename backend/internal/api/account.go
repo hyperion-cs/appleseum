@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"appleseum/backend/internal/fault"
-	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/wire"
 )
 
@@ -100,14 +99,38 @@ func (a *Server) profile(r *http.Request, v visit) (wire.ProfileSummary, error) 
 	return v.space.Profile(r.Context())
 }
 
-func (a *Server) device(r *http.Request, v visit) (wire.DeviceProfile, error) {
-	return v.space.Device(r.Context())
+func (a *Server) devices(r *http.Request, v visit) (wire.DeviceList, error) {
+	return v.space.ListDevices(r.Context())
 }
 
-func (a *Server) saveDevice(r *http.Request, v visit, input wire.DeviceSettings) (wire.DeviceProfile, error) {
-	return v.space.ChangeDevice(r.Context(), session.DeviceSettings, input)
+func (a *Server) createDevice(r *http.Request, v visit) (wire.DeviceSummary, error) {
+	return v.space.CreateDevice(r.Context())
 }
 
-func (a *Server) resetDevice(r *http.Request, v visit) (wire.DeviceProfile, error) {
-	return v.space.ChangeDevice(r.Context(), session.DeviceReset, wire.DeviceSettings{})
+func (a *Server) importDevices(r *http.Request, v visit, input wire.DeviceImportRequest) (wire.DeviceImportResult, error) {
+	return v.space.ImportDevices(r.Context(), input)
+}
+
+func (a *Server) updateDevice(r *http.Request, v visit, input wire.DeviceSettings) (wire.DeviceSummary, error) {
+	id := r.PathValue("id")
+	if !wire.Uuid(id) {
+		return wire.DeviceSummary{}, fault.NotFound
+	}
+	return v.space.UpdateDevice(r.Context(), id, input)
+}
+
+func (a *Server) activateDevice(r *http.Request, v visit) (wire.DeviceSummary, error) {
+	id := r.PathValue("id")
+	if !wire.Uuid(id) {
+		return wire.DeviceSummary{}, fault.NotFound
+	}
+	return v.space.ActivateDevice(r.Context(), id)
+}
+
+func (a *Server) exportDevices(r *http.Request, v visit, input wire.DeviceIdsRequest) (wire.DeviceExport, error) {
+	return v.space.ExportDevices(r.Context(), input.Ids)
+}
+
+func (a *Server) deleteDevices(r *http.Request, v visit, input wire.DeviceIdsRequest) (none, error) {
+	return none{}, v.space.DeleteDevices(r.Context(), input.Ids)
 }

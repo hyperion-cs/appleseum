@@ -174,14 +174,15 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	f := newFixture(t, false, nil)
 	w := f.r.Local()
 	ctx := context.Background()
-	before, err := w.Device(ctx)
-	if err != nil {
-		t.Fatal(err)
+	list, err := w.ListDevices(ctx)
+	if err != nil || len(list.Items) != 1 {
+		t.Fatal(err, list)
 	}
+	before := list.Items[0]
 	busy := func(what string, change func()) {
 		t.Helper()
 		change()
-		if _, err := w.ChangeDevice(ctx, DeviceSettings, before.Settings); !fault.Is(err, fault.Busy) {
+		if _, err := w.UpdateDevice(ctx, before.Id, before.Settings); !fault.Is(err, fault.Busy) {
 			t.Fatal(what, "did not block a device change", err)
 		}
 	}
@@ -197,7 +198,7 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	w.mu.Unlock()
 	invalid := before.Settings
 	invalid.Locale = "invalid"
-	if _, err = w.ChangeDevice(ctx, DeviceSettings, invalid); !fault.Is(err, fault.InvalidDeviceSettings) {
+	if _, err = w.UpdateDevice(ctx, before.Id, invalid); !fault.Is(err, fault.InvalidDeviceSettings) {
 		t.Fatal("invalid settings accepted", err)
 	}
 	if err = w.apple.Lock(ctx); err != nil {
@@ -212,8 +213,8 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	w.mu.Unlock()
 	settings := before.Settings
 	settings.Locale = "en-GB"
-	after, err := w.ChangeDevice(ctx, DeviceSettings, settings)
-	if err != nil || after.Id != before.Id {
+	after, err := w.UpdateDevice(ctx, before.Id, settings)
+	if err != nil || after.DeviceId != before.DeviceId {
 		t.Fatal("locale change failed or replaced the identity", err)
 	}
 	state, err := w.State(ctx)
@@ -223,8 +224,13 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	if err != nil || !renewed || state.Auth != (wire.Auth{State: wire.AuthReady}) {
 		t.Fatal("a settings change kept the abandoned sign-in", state, err)
 	}
-	if reset, err := w.ChangeDevice(ctx, DeviceReset, wire.DeviceSettings{}); err != nil || reset.Id == before.Id {
-		t.Fatal("reset kept the identity", err)
+	created, err := w.CreateDevice(ctx)
+	if err != nil || created.Current || created.DeviceId == before.DeviceId {
+		t.Fatal("CreateDevice failed or reused identity", created, err)
+	}
+	activated, err := w.ActivateDevice(ctx, created.Id)
+	if err != nil || !activated.Current || activated.DeviceId != created.DeviceId {
+		t.Fatal("ActivateDevice failed", activated, err)
 	}
 }
 

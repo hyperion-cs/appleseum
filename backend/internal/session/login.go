@@ -174,36 +174,28 @@ func (w *Workspace) authenticate(ctx context.Context, input wire.LoginRequest, o
 // known machine. The alias only selects a device; it authenticates nobody.
 func (w *Workspace) selectDevice(ctx context.Context, login string) error {
 	w.mu.Lock()
-	current, signedOut := w.device.Id(), w.identity == nil
+	current, manual := w.device.Id(), w.manualDevice
 	w.mu.Unlock()
-	known, err := w.r.db.FindLoginDevice(ctx, login)
-	switch {
-	case err != nil:
-	case known != "" && known != current:
-		w.mu.Lock()
-		w.device.SetId(known)
-		err = w.renewAuthenticator()
-		w.mu.Unlock()
-	case known == "" && w.r.cfg.Public && signedOut && current != "":
-		// An unknown login must not inherit the device of another account.
-		var taken bool
-		if taken, err = w.r.db.DeviceKnown(ctx, current); err == nil && taken {
-			if err = w.r.db.DetachDevice(ctx, w.Id); err == nil {
-				w.mu.Lock()
-				w.device = w.r.db.Device("", w.Id)
-				err = w.renewAuthenticator()
-				w.mu.Unlock()
+	if !w.r.cfg.Public && !manual {
+		known, err := w.r.db.FindLoginDevice(ctx, login)
+		if err != nil {
+			return err
+		}
+		if known != "" && known != current {
+			w.mu.Lock()
+			w.device.SetId(known)
+			err = w.renewAuthenticator()
+			w.mu.Unlock()
+			if err != nil {
+				return err
 			}
 		}
-	}
-	if err != nil {
-		return err
 	}
 	w.mu.Lock()
 	auth := w.auth
 	w.mu.Unlock()
 	// Create the device now, so the sign-in runs under its lock.
-	_, err = auth.Device()
+	_, err := auth.Device()
 	return err
 }
 
@@ -243,6 +235,7 @@ func (w *Workspace) install(ctx context.Context, session account.Session, input 
 		w.login.retryAfter = time.Time{}
 	}
 	w.identity = &identity
+	w.manualDevice = false
 	w.login.required, w.login.verification, w.login.err = false, false, ""
 	if transport := account.Release(session); transport != nil {
 		w.transport = transport
@@ -279,15 +272,8 @@ func (w *Workspace) Logout(ctx context.Context) (ended bool, err error) {
 		return false, err
 	}
 	w.mu.Lock()
-	w.identity = nil
-	w.login = loginState{busy: w.login.busy}
-	w.catalog = catalogState{status: catalogIdle}
-	w.drm.running = false
-	w.drm.owner = ""
-	w.drm.done = nil
-	w.drm.autoCheckedOwner = ""
-	w.auth.CancelVerification()
-	w.cancelOneTimeLocked()
+	w.clearAccountStateLocked()
+	w.manualDevice = false
 	w.mu.Unlock()
 	if !w.r.cfg.Public {
 		return false, nil

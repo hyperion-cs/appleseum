@@ -291,8 +291,8 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, rootPassword s
 			httpAddresses,
 			netcompat.BoundAddresses(listeners[1].raw))
 	}
-	if o.settings {
-		fmt.Fprintf(w, "Settings enabled: %s/settings\n", o.urlPrefix)
+	if !o.settings {
+		fmt.Fprintln(w, "Settings disabled")
 	}
 	if o.debug == debugWeb {
 		fmt.Fprintln(w, "Debug mode enabled: /debug")

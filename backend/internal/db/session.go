@@ -146,9 +146,17 @@ func (d *Db) ForgetSecrets(ctx context.Context, id string) error {
 	})
 }
 
+func deleteSessionDevicesTx(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, "DELETE FROM devices WHERE session_id=? AND session_id!='local' AND id NOT IN (SELECT device_id FROM sessions WHERE device_id IS NOT NULL)", id)
+	return err
+}
+
 func (d *Db) ExpireSession(ctx context.Context, id string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET expires_at=0 WHERE id=?", id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET device_id=NULL,expires_at=0 WHERE id=? AND scope='public'", id); err != nil {
+			return err
+		}
+		if err := deleteSessionDevicesTx(ctx, tx, id); err != nil {
 			return err
 		}
 		return deleteSessionDrmKeysTx(ctx, tx, id)
@@ -158,6 +166,9 @@ func (d *Db) ExpireSession(ctx context.Context, id string) error {
 func (d *Db) LoginService(ctx context.Context, id string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0,device_id=NULL WHERE id=? AND scope='public'", id); err != nil {
+			return err
+		}
+		if err := deleteSessionDevicesTx(ctx, tx, id); err != nil {
 			return err
 		}
 		return deleteSessionDrmKeysTx(ctx, tx, id)
@@ -218,6 +229,9 @@ func (d *Db) InstallLogin(ctx context.Context, input Login) error {
 
 // invalidateDeviceSessions ends every Apple session on a device whose identity changes.
 func invalidateDeviceSessions(ctx context.Context, tx *sql.Tx, deviceId string) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE devices SET account_id=NULL WHERE id=?", deviceId); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0 WHERE device_id=?", deviceId); err != nil {
 		return err
 	}
@@ -268,7 +282,7 @@ func (d *Db) ExpiredSessions(ctx context.Context, now time.Time) ([]string, erro
 func (d *Db) RevokeSession(ctx context.Context, id string, before time.Time) (bool, error) {
 	var revoked bool
 	err := d.tx(ctx, func(tx *sql.Tx) error {
-		n, err := changed(ctx, tx, "UPDATE sessions SET secrets=NULL,password_saved=0,expires_at=0 WHERE id=? AND scope='public' AND expires_at<=?", id, before.Unix())
+		n, err := changed(ctx, tx, "UPDATE sessions SET secrets=NULL,password_saved=0,device_id=NULL,expires_at=0 WHERE id=? AND scope='public' AND expires_at<=?", id, before.Unix())
 		if err != nil {
 			return err
 		}
@@ -276,6 +290,9 @@ func (d *Db) RevokeSession(ctx context.Context, id string, before time.Time) (bo
 			return nil
 		}
 		revoked = true
+		if err = deleteSessionDevicesTx(ctx, tx, id); err != nil {
+			return err
+		}
 		return deleteSessionDrmKeysTx(ctx, tx, id)
 	})
 	return revoked, err

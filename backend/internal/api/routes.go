@@ -134,9 +134,13 @@ func (a *Server) table() []route {
 	}
 	if a.cfg.Admin {
 		routes = append(routes,
-			route{"GET /api/admin/device", Read, administrator, noKey, out(http.StatusOK, a.device)},
-			route{"PUT /api/admin/device", Action, administrator, noKey, in(http.StatusOK, a.saveDevice)},
-			route{"POST /api/admin/device/reset", Action, administrator, noKey, out(http.StatusOK, a.resetDevice)},
+			route{"GET /api/admin/devices", Read, administrator, noKey, out(http.StatusOK, a.devices)},
+			route{"POST /api/admin/devices", Action, administrator, noKey, out(http.StatusCreated, a.createDevice)},
+			route{"POST /api/admin/devices/import", Action, administrator, noKey, in(http.StatusOK, a.importDevices)},
+			route{"PUT /api/admin/devices/{id}", Action, administrator, noKey, in(http.StatusOK, a.updateDevice)},
+			route{"POST /api/admin/devices/{id}/activate", Action, administrator, noKey, out(http.StatusOK, a.activateDevice)},
+			route{"POST /api/admin/devices/export", Action, administrator, noKey, in(http.StatusOK, a.exportDevices)},
+			route{"POST /api/admin/devices/delete", Action, administrator, noKey, in(http.StatusNoContent, a.deleteDevices)},
 		)
 	}
 	if a.cfg.StoreAdmin && !a.cfg.Public {

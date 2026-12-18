@@ -296,7 +296,10 @@ onMounted(() => {
 <template>
   <section class="panel drm-panel" :aria-label="t.drmKeyringTitle">
     <div class="drm-heading">
-      <h2>{{ t.drmKeyringTitle }}</h2>
+      <h2 class="drm-title">
+        <Icon name="key" :size="22" />
+        <span>{{ t.drmKeyringTitle }}</span>
+      </h2>
       <p class="muted">{{ t.drmKeyringDescription }}</p>
     </div>
 
@@ -382,7 +385,7 @@ onMounted(() => {
           <div class="drm-account-summary">
             <div class="drm-item-title">
               <strong>{{ item.label || item.dsid }}</strong>
-              <span v-if="item.current" class="drm-badge">{{ t.drmKeyringCurrentAccount }}</span>
+              <span v-if="item.current" class="drm-badge">{{ t.drmKeyringCurrentBadge }}</span>
             </div>
             <span class="mobile-only app-meta mono">
               {{ t.drmKeyringDsid }}: {{ item.dsid }} (0x{{ item.userHex }})
@@ -452,11 +455,11 @@ onMounted(() => {
           <div class="drm-modal-actions">
             <button type="button" class="primary" @click="copyToken">
               <Icon :name="copied ? 'check' : 'copy'" :size="16" />
-              {{ copied ? t.drmKeyringCopied : t.drmKeyringCopy }}
+              {{ copied ? t.settingsCopied : t.settingsCopy }}
             </button>
             <button type="button" @click="downloadJson">
               <Icon name="download" :size="16" />
-              {{ t.drmKeyringDownloadFile }}
+              {{ t.settingsDownloadFile }}
             </button>
           </div>
         </div>
@@ -492,6 +495,11 @@ onMounted(() => {
 }
 .drm-heading h2 {
   margin: 0;
+}
+.drm-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
 }
 .drm-heading p {
   margin: var(--s1) 0 0;

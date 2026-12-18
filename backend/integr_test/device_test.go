@@ -57,7 +57,15 @@ func adminHarness(t *testing.T, dir string, admin bool) *harness {
 func TestAdminDeviceGateAndPersistence(t *testing.T) {
 	dir := t.TempDir()
 	off := adminHarness(t, dir, false)
-	for _, x := range []struct{ method, path string }{{"GET", "/api/admin/device"}, {"PUT", "/api/admin/device"}, {"POST", "/api/admin/device/reset"}} {
+	for _, x := range []struct{ method, path string }{
+		{"GET", "/api/admin/devices"},
+		{"POST", "/api/admin/devices"},
+		{"POST", "/api/admin/devices/import"},
+		{"PUT", "/api/admin/devices/01900000-0000-7000-8000-000000000001"},
+		{"POST", "/api/admin/devices/01900000-0000-7000-8000-000000000001/activate"},
+		{"POST", "/api/admin/devices/export"},
+		{"POST", "/api/admin/devices/delete"},
+	} {
 		off.request(t, x.method, x.path, nil, 404, nil)
 	}
 	assertNoStoredDevice(t, dir)
@@ -68,30 +76,35 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 			h.close()
 		}
 	}()
-	var first, updated wire.DeviceProfile
-	h.request(t, "GET", "/api/admin/device", nil, 200, &first)
-	if first.Id == "" || first.Settings.Model == "" || first.Settings.OsVersion == "" || first.Settings.Locale != "en-US" || first.Settings.TimeZone != "UTC" {
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 1 {
+		t.Fatalf("expected 1 initial device, got %d", len(list.Items))
+	}
+	first := list.Items[0]
+	if first.Id == "" || first.DeviceId == "" || first.Settings.Model == "" || first.Settings.OsVersion == "" || first.Settings.Locale != "en-US" || first.Settings.TimeZone != "UTC" || !first.Current {
 		t.Fatal("missing initial device settings")
 	}
-	req, _ := http.NewRequest("POST", h.http.URL+"/api/admin/device/reset", nil)
+	req, _ := http.NewRequest("POST", h.http.URL+"/api/admin/devices", nil)
 	resp, err := h.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 403 {
-		t.Fatal("reset bypassed CSRF")
+		t.Fatal("create bypassed CSRF")
 	}
 	d := first.Settings
 	d.TimeZone = "Missing/Zone"
-	h.request(t, "PUT", "/api/admin/device", d, 400, nil)
-	h.request(t, "PUT", "/api/admin/device", map[string]any{"language": "en-us", "locale": "en_US", "timeZone": "UTC", "complianceId": "US", "model": "injected"}, 400, nil)
+	h.request(t, "PUT", "/api/admin/devices/"+first.Id, d, 400, nil)
+	h.request(t, "PUT", "/api/admin/devices/"+first.Id, map[string]any{"language": "en-us", "locale": "en_US", "timeZone": "UTC", "complianceId": "US", "model": "injected"}, 400, nil)
 	d = first.Settings
 	d.Model, d.OsVersion = "MacBookAir9,1", "15.7"
 	d.Locale = "ru-KZ"
 	d.TimeZone = "Asia/Almaty"
-	h.request(t, "PUT", "/api/admin/device", d, 200, &updated)
-	if updated.Id == first.Id || updated.Guid == first.Guid || updated.Settings != d {
+	var updated wire.DeviceSummary
+	h.request(t, "PUT", "/api/admin/devices/"+first.Id, d, 200, &updated)
+	if updated.DeviceId == first.DeviceId || updated.Guid == first.Guid || updated.Settings != d {
 		t.Fatal("model change failed to replace identity")
 	}
 	rawDevice := storedDeviceProfile(t, dir)
@@ -100,15 +113,18 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 	}
 	h.close()
 	h = adminHarness(t, dir, true)
-	var restored wire.DeviceProfile
-	h.request(t, "GET", "/api/admin/device", nil, 200, &restored)
-	if !reflect.DeepEqual(restored, updated) {
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 1 || !reflect.DeepEqual(list.Items[0], updated) {
 		t.Fatal("settings lost across restart")
 	}
-	h.request(t, "POST", "/api/admin/device/reset", nil, 200, &updated)
-	// The response shows no registration state; the stored device proves the reset.
-	if stored := storedDeviceProfile(t, dir); updated.Id == restored.Id || updated.Guid == restored.Guid || updated.Id == first.Id || updated.Guid == first.Guid || updated.Settings != account.DeviceSettings(applekit.DefDeviceSettings()) || stored.IdmsProvisioned || stored.AmdProvisioned {
-		t.Fatal("reset reused old device or kept custom settings")
+	var created, activated wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &created)
+	if created.Current || created.Id == updated.Id || created.DeviceId == updated.DeviceId {
+		t.Fatal("created device unexpectedly became current or reused identity")
+	}
+	h.request(t, "POST", "/api/admin/devices/"+created.Id+"/activate", nil, 200, &activated)
+	if stored := storedDeviceProfile(t, dir); !activated.Current || activated.DeviceId != created.DeviceId || stored.IdmsProvisioned || stored.AmdProvisioned {
+		t.Fatal("activate did not switch current device")
 	}
 }
 
@@ -116,12 +132,14 @@ func TestUnifiedDeviceLocaleValidationAndMetadata(t *testing.T) {
 	dir := t.TempDir()
 	h := adminHarness(t, dir, true)
 	defer h.close()
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	id := list.Items[0].Id
 	for _, locale := range []string{"en", "und-US", "ru_RU", "en-001", "en-ZZ", "en-US-u-ca-gregory", "xx-US", "en-US\r\nInjected: value"} {
-		h.request(t, "PUT", "/api/admin/device", wire.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Locale: locale, TimeZone: "UTC"}, 400, nil)
+		h.request(t, "PUT", "/api/admin/devices/"+id, wire.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Locale: locale, TimeZone: "UTC"}, 400, nil)
 	}
-	assertNoStoredDevice(t, dir)
 	for _, platform := range []struct{ model, version string }{{"MacBookAir8,2", "15.7"}, {"MacBookAir9,1", "26.5"}, {"Mac17,3", "15.7"}, {"MacBookPro18,1", "26.5\r\nInjected: value"}} {
-		h.request(t, "PUT", "/api/admin/device", wire.DeviceSettings{Model: platform.model, OsVersion: platform.version, Locale: "en-US", TimeZone: "UTC"}, 400, nil)
+		h.request(t, "PUT", "/api/admin/devices/"+id, wire.DeviceSettings{Model: platform.model, OsVersion: platform.version, Locale: "en-US", TimeZone: "UTC"}, 400, nil)
 	}
 	for _, tc := range []struct {
 		locale, canonical, language, appleLocale, region string
@@ -130,8 +148,8 @@ func TestUnifiedDeviceLocaleValidationAndMetadata(t *testing.T) {
 		{"sr-Latn-RS", "sr-Latn-RS", "sr-latn-rs", "sr_Latn_RS", "RS"},
 		{"kk-KZ", "kk-KZ", "kk-kz", "kk_KZ", "KZ"},
 	} {
-		var profile wire.DeviceProfile
-		h.request(t, "PUT", "/api/admin/device", wire.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Locale: tc.locale, TimeZone: "UTC"}, 200, &profile)
+		var profile wire.DeviceSummary
+		h.request(t, "PUT", "/api/admin/devices/"+id, wire.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Locale: tc.locale, TimeZone: "UTC"}, 200, &profile)
 		if profile.Settings.Locale != tc.canonical {
 			t.Fatal("locale not canonicalized", profile.Settings)
 		}
@@ -149,9 +167,10 @@ func TestDeviceLocaleReadDoesNotRewriteAppleSettings(t *testing.T) {
 	before := storedDeviceState(t, dir)
 	h := adminHarness(t, dir, true)
 	defer h.close()
-	var profile wire.DeviceProfile
-	h.request(t, "GET", "/api/admin/device", nil, 200, &profile)
-	if !bytes.Equal(before, storedDeviceState(t, dir)) || profile.Id != seeded.Id || profile.Guid != seeded.Guid {
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	profile := list.Items[0]
+	if !bytes.Equal(before, storedDeviceState(t, dir)) || profile.DeviceId != seeded.Id || profile.Guid != seeded.Guid {
 		t.Fatal("reading the unified locale changed the stored device")
 	}
 	if profile.Settings != (wire.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Locale: "ru-KZ", TimeZone: "Asia/Almaty"}) {
@@ -163,6 +182,10 @@ func TestDeviceChangesIgnoreAnotherSessionsQueue(t *testing.T) {
 	dir := t.TempDir()
 	h := adminHarness(t, dir, true)
 	defer h.close()
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	var other wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &other)
 	conn, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +199,7 @@ func TestDeviceChangesIgnoreAnotherSessionsQueue(t *testing.T) {
 	if _, err = conn.Exec("INSERT INTO downloads(package_id,status) VALUES('fixture','queued')"); err != nil {
 		t.Fatal(err)
 	}
-	h.request(t, "POST", "/api/admin/device/reset", nil, 200, nil)
+	h.request(t, "POST", "/api/admin/devices/"+other.Id+"/activate", nil, 200, nil)
 }
 
 func TestProfileSummaryIsLocalAndScopedToAccount(t *testing.T) {
@@ -237,13 +260,15 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 	h.request(t, "GET", "/api/state", nil, 200, &state)
 	h.csrf = state.Csrf
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
-	var before, after wire.DeviceProfile
-	h.request(t, "GET", "/api/admin/device", nil, 200, &before)
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	before := list.Items[0]
 	settings := before.Settings
 	settings.Locale, settings.TimeZone = "ru-KZ", "Asia/Almaty"
-	h.request(t, "PUT", "/api/admin/device", settings, 200, &after)
+	var after wire.DeviceSummary
+	h.request(t, "PUT", "/api/admin/devices/"+before.Id, settings, 200, &after)
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if after.Id != before.Id || after.Settings != settings || state.Account == nil || credentialCount(t, dir) != 1 {
+	if after.DeviceId != before.DeviceId || after.Settings != settings || state.Account == nil || credentialCount(t, dir) != 1 {
 		t.Fatal("metadata update changed the identity or ended the session")
 	}
 	if restores != 0 {
@@ -259,7 +284,7 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.Locale, settings.TimeZone = "en-GB", "Europe/London"
-	h.request(t, "PUT", "/api/admin/device", settings, 500, nil)
+	h.request(t, "PUT", "/api/admin/devices/"+before.Id, settings, 500, nil)
 	if restores != 1 || !bytes.Equal(stored, storedDeviceState(t, dir)) {
 		t.Fatal("failed metadata update was not rolled back")
 	}
@@ -267,14 +292,20 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 
 func TestLocalIdentityChangesSignOutAtomically(t *testing.T) {
 	defaults := account.DeviceSettings(applekit.DefDeviceSettings())
-	for _, action := range []string{"model", "reset"} {
+	for _, action := range []string{"model", "activate"} {
 		t.Run(action, func(t *testing.T) {
 			dir := t.TempDir()
 			h := adminHarness(t, dir, true)
 			defer h.close()
+			var list wire.DeviceList
+			h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+			activeId := list.Items[0].Id
 			settings := wire.DeviceSettings{Model: "MacBookAir9,1", OsVersion: "15.7", Locale: "en-US", TimeZone: "UTC"}
-			var before, after wire.DeviceProfile
-			h.request(t, "PUT", "/api/admin/device", settings, 200, &before)
+			var before, second, after wire.DeviceSummary
+			h.request(t, "PUT", "/api/admin/devices/"+activeId, settings, 200, &before)
+			if action == "activate" {
+				h.request(t, "POST", "/api/admin/devices", nil, 201, &second)
+			}
 			h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
 			conn := deviceDb(t, dir)
 			if _, err := conn.Exec("INSERT INTO packages(id,app_id,account_id,name,created_at) VALUES('fixture',1,'owner','Fixture','2026-11-03T00:00:00Z')"); err != nil {
@@ -287,15 +318,16 @@ func TestLocalIdentityChangesSignOutAtomically(t *testing.T) {
 			if _, err := conn.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES('fixture','local','queued')"); err != nil {
 				t.Fatal(err)
 			}
-			method, path := "POST", "/api/admin/device/"+action
+			method, path := "POST", "/api/admin/devices/"+second.Id+"/activate"
+			var body any
 			if action == "model" {
-				method, path, settings = "PUT", "/api/admin/device", defaults
+				method, path, body = "PUT", "/api/admin/devices/"+activeId, defaults
 			}
 			stored := storedDeviceState(t, dir)
 			if _, err := conn.Exec("CREATE TRIGGER reject_signout BEFORE UPDATE OF secrets ON sessions WHEN NEW.secrets IS NULL BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
 				t.Fatal(err)
 			}
-			h.request(t, method, path, settings, 500, nil)
+			h.request(t, method, path, body, 500, nil)
 			var state wire.State
 			h.request(t, "GET", "/api/state", nil, 200, &state)
 			if state.Account == nil || credentialCount(t, dir) != 1 || !bytes.Equal(stored, storedDeviceState(t, dir)) {
@@ -304,10 +336,10 @@ func TestLocalIdentityChangesSignOutAtomically(t *testing.T) {
 			if _, err := conn.Exec("DROP TRIGGER reject_signout"); err != nil {
 				t.Fatal(err)
 			}
-			h.request(t, method, path, settings, 200, &after)
+			h.request(t, method, path, body, 200, &after)
 			h.request(t, "GET", "/api/state", nil, 200, &state)
-			if after.Id == before.Id || after.Guid == before.Guid || after.ReadOnly || state.Account != nil || credentialCount(t, dir) != 0 || (action == "reset" && after.Settings != defaults) {
-				t.Fatal("identity change retained the old identity, custom settings or session")
+			if after.DeviceId == before.DeviceId || after.Guid == before.Guid || state.Account != nil || credentialCount(t, dir) != 0 {
+				t.Fatal("identity change retained the old identity or session")
 			}
 			var status string
 			if err := conn.QueryRow("SELECT status FROM downloads WHERE package_id='fixture'").Scan(&status); err != nil || status != "canceled" {
@@ -347,13 +379,15 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 
 	h := open()
 	defer func() { h.close() }()
-	var before, after wire.DeviceProfile
-	h.request(t, "GET", "/api/admin/device", nil, 200, &before)
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	before := list.Items[0]
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "private", Remember: true}, 200, nil)
 	settings := before.Settings
 	settings.OsVersion = "27.2"
-	h.request(t, "PUT", "/api/admin/device", settings, 200, &after)
-	if after.Id != before.Id || after.Guid != before.Guid || after.Settings != settings || restoredVersion != "" || logins != 1 {
+	var after wire.DeviceSummary
+	h.request(t, "PUT", "/api/admin/devices/"+before.Id, settings, 200, &after)
+	if after.DeviceId != before.DeviceId || after.Guid != before.Guid || after.Settings != settings || restoredVersion != "" || logins != 1 {
 		t.Fatal("OS update replaced identity or session")
 	}
 	device := storedDeviceProfile(t, dir)
@@ -388,12 +422,13 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON devices BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
 		t.Fatal(err)
 	}
-	h.request(t, "PUT", "/api/admin/device", settings, 500, nil)
+	h.request(t, "PUT", "/api/admin/devices/"+before.Id, settings, 500, nil)
 	if _, err := conn.Exec("DROP TRIGGER reject_device"); err != nil {
 		t.Fatal(err)
 	}
 	current := storedDeviceState(t, dir)
-	h.request(t, "GET", "/api/admin/device", nil, 200, &after)
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	after = list.Items[0]
 	if after.Settings.OsVersion != "27.2" {
 		t.Fatal("failed OS update published draft device settings")
 	}
@@ -406,9 +441,105 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 	}
 	h.close()
 	h = open()
-	h.request(t, "GET", "/api/admin/device", nil, 200, &after)
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	after = list.Items[0]
 	h.request(t, "GET", "/api/state", nil, 200, &state)
 	if state.Account == nil || after.Id != before.Id || after.Settings.OsVersion != "27.2" || restoredVersion != "27.2" || logins != 1 {
 		t.Fatal("OS update lost session on restart")
+	}
+}
+
+func TestDeviceManagerLifecycleExportImportAndDelete(t *testing.T) {
+	dir := t.TempDir()
+	h := adminHarness(t, dir, true)
+	defer h.close()
+
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 1 || !list.Items[0].Current {
+		t.Fatalf("expected 1 current device, got %+v", list.Items)
+	}
+	first := list.Items[0]
+
+	// Deleting current device is rejected with 409 device_in_use.
+	var fail struct{ Code string }
+	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{first.Id}}, 409, &fail)
+	if fail.Code != "device_in_use" {
+		t.Fatalf("expected device_in_use, got %+v", fail)
+	}
+
+	var second wire.DeviceSummary
+	time.Sleep(15 * time.Millisecond)
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &second)
+	if second.Current {
+		t.Fatal("newly created second device should not auto-activate")
+	}
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 2 || list.Items[0].Id != first.Id || !list.Items[0].Current {
+		t.Fatalf("active device must remain first in list: %+v", list.Items)
+	}
+
+	// Single and batch export.
+	var singleExp, batchExp wire.DeviceExport
+	h.request(t, "POST", "/api/admin/devices/export", wire.DeviceIdsRequest{Ids: []string{first.Id}}, 200, &singleExp)
+	if singleExp.Token == "" || singleExp.Json == "" || singleExp.Count != 1 {
+		t.Fatalf("unexpected single export: %+v", singleExp)
+	}
+	h.request(t, "POST", "/api/admin/devices/export", wire.DeviceIdsRequest{Ids: []string{first.Id, second.Id}}, 200, &batchExp)
+	if batchExp.Token != "" || batchExp.Json == "" || batchExp.Count != 2 {
+		t.Fatalf("unexpected batch export: %+v", batchExp)
+	}
+
+	// Delete non-current device, then re-import via batch JSON and verify in-place update + creation.
+	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{second.Id}}, 204, nil)
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 1 {
+		t.Fatalf("expected 1 device after delete, got %d", len(list.Items))
+	}
+
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: "not-valid"}, 400, &fail)
+	if fail.Code != "invalid_device_data" {
+		t.Fatalf("expected invalid_device_data, got %+v", fail)
+	}
+
+	var imported wire.DeviceImportResult
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: batchExp.Json}, 200, &imported)
+	if len(imported.Items) != 2 {
+		t.Fatalf("expected 2 imported items, got %+v", imported.Items)
+	}
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 2 || list.Items[0].Id != first.Id {
+		t.Fatalf("unexpected devices after batch import: %+v", list.Items)
+	}
+
+	// Activating an imported device before local login keeps it selected on login (not overridden by FindLoginDevice).
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
+	otherId := list.Items[1].Id
+	h.request(t, "POST", "/api/admin/devices/"+otherId+"/activate", nil, 200, nil)
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if list.Items[0].Id != otherId || !list.Items[0].Current {
+		t.Fatalf("local login overrode manually activated device: %+v", list.Items)
+	}
+
+	// Activating an unknown device returns 404 without ending the signed-in session.
+	h.request(t, "POST", "/api/admin/devices/00000000-0000-4000-8000-999999999999/activate", nil, 404, nil)
+	var state wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if state.Account == nil {
+		t.Fatal("failed device activation signed out the active session")
+	}
+
+	// Importing over the active device ends the active Apple session and updates its settings.
+	var activeExp wire.DeviceExport
+	h.request(t, "POST", "/api/admin/devices/export", wire.DeviceIdsRequest{Ids: []string{otherId}}, 200, &activeExp)
+	var importedActive wire.DeviceImportResult
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: activeExp.Token}, 200, &importedActive)
+	if len(importedActive.Items) != 1 || !importedActive.Items[0].Current {
+		t.Fatalf("expected active imported device summary, got %+v", importedActive.Items)
+	}
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if state.Account != nil {
+		t.Fatal("importing over the active device retained the Apple session")
 	}
 }

@@ -641,6 +641,22 @@ export interface RawLogStatus {
 export interface RawLogRequest {
   enabled: boolean
 }
+export interface DeviceSettings {
+  model: string
+  osVersion: string
+  locale: string
+  timeZone: string
+}
+export interface DeviceSummary {
+  id: string
+  deviceId: string
+  guid: string
+  machineName: string
+  modelName: string
+  settings: DeviceSettings
+  updatedAt: string
+  current: boolean
+}
 export interface DeviceModel {
   id: string
   name: string
@@ -650,21 +666,25 @@ export interface DeviceModel {
 export interface MacOsVersion {
   version: string
 }
-export interface DeviceSettings {
-  model: string
-  osVersion: string
-  locale: string
-  timeZone: string
-}
-export interface DeviceProfile {
-  readOnly: boolean
+export interface DeviceList {
+  items: DeviceSummary[]
   models: DeviceModel[]
   osVersions: MacOsVersion[]
-  settings: DeviceSettings
-  id: string
-  guid: string
-  machineName: string
-  clientVersion: string
+}
+export interface DeviceImportRequest {
+  data: string
+}
+export interface DeviceImportResult {
+  items: DeviceSummary[]
+}
+export interface DeviceIdsRequest {
+  ids: string[]
+}
+export interface DeviceExport {
+  token: string
+  json: string
+  filename: string
+  count: number
 }
 export interface StoreRepoSummary {
   owner: string

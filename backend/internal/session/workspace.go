@@ -46,6 +46,7 @@ type Workspace struct {
 
 	mu            sync.Mutex
 	service       bool
+	manualDevice  bool
 	// identity is the signed-in account; nil when signed out.
 	identity *db.Identity
 	// accountCtx ends when the account leaves: sign-out, another sign-in, expiry or a replaced device.
@@ -194,6 +195,19 @@ func (w *Workspace) release() {
 	if w.transport != nil {
 		w.transport.CloseIdleConnections()
 	}
+	w.auth.CancelVerification()
+	w.cancelOneTimeLocked()
+}
+
+// clearAccountStateLocked resets signed-in account state while mu is held.
+func (w *Workspace) clearAccountStateLocked() {
+	w.identity = nil
+	w.login = loginState{busy: w.login.busy}
+	w.catalog = catalogState{status: catalogIdle}
+	w.drm.running = false
+	w.drm.owner = ""
+	w.drm.done = nil
+	w.drm.autoCheckedOwner = ""
 	w.auth.CancelVerification()
 	w.cancelOneTimeLocked()
 }

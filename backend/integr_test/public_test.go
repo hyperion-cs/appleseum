@@ -190,7 +190,7 @@ func TestPublicBrowserIsolationAndSharedLibraryRights(t *testing.T) {
 	}
 	root.request("GET", "/api/catalog", nil, 401, nil)
 	// The service account has no device; its settings do not exist for it.
-	root.request("GET", "/api/admin/device", nil, 404, nil)
+	root.request("GET", "/api/admin/devices", nil, 404, nil)
 	root.request("POST", "/api/library/delete", wire.Selection{Ids: []string{item.Id}}, 204, nil)
 	if _, err := os.Stat(filepath.Join(dir, "local.key")); !os.IsNotExist(err) {
 		t.Fatal("public mode created a local encryption key")
@@ -315,10 +315,11 @@ func TestPublicLocalActionsDoNotNeedSessionKey(t *testing.T) {
 	b.request("GET", "/api/catalog", nil, 200, nil)
 	b.request("GET", "/api/library", nil, 200, nil)
 	b.request("GET", "/api/profile", nil, 200, nil)
-	var device wire.DeviceProfile
-	b.request("GET", "/api/admin/device", nil, 200, &device)
+	var deviceList wire.DeviceList
+	b.request("GET", "/api/admin/devices", nil, 200, &deviceList)
+	device := deviceList.Items[0]
 	device.Settings.Locale, device.Settings.TimeZone = "ru-KZ", "Asia/Almaty"
-	b.request("PUT", "/api/admin/device", device.Settings, 200, nil)
+	b.request("PUT", "/api/admin/devices/"+device.Id, device.Settings, 200, nil)
 	var hosting wire.Hosting
 	b.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
 	b.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
@@ -329,9 +330,11 @@ func TestPublicLocalActionsDoNotNeedSessionKey(t *testing.T) {
 	for _, path := range []string{"/api/catalog/refresh", "/api/downloads"} {
 		b.request("POST", path, wire.Selection{Ids: []string{"1"}}, 401, nil)
 	}
-	b.request("POST", "/api/admin/device/reset", nil, 200, nil)
+	var second wire.DeviceSummary
+	b.request("POST", "/api/admin/devices", nil, 201, &second)
+	b.request("POST", "/api/admin/devices/"+second.Id+"/activate", nil, 200, nil)
 	if b.state().Account != nil {
-		t.Fatal("keyless device reset retained the Apple session")
+		t.Fatal("keyless device switch retained the Apple session")
 	}
 }
 
@@ -346,7 +349,7 @@ func (c *datedApple) SessionParameters() applekit.SessionParameters {
 	return p
 }
 
-func TestPublicAliasesChooseNewestDeviceAndResetOnlyRelatedSessions(t *testing.T) {
+func TestPublicDevicesAreIsolatedPerBrowserSession(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
 		t.Fatal(err)
@@ -364,41 +367,56 @@ func TestPublicAliasesChooseNewestDeviceAndResetOnlyRelatedSessions(t *testing.T
 	defer func() { ts.Close(); app.Close() }()
 	one, two, three, unknown := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
 	one.login("person@example.test", "fixture")
-	var first, second, latest wire.DeviceProfile
-	one.request("GET", "/api/admin/device", nil, 200, &first)
-	two.request("GET", "/api/admin/device", nil, 200, &second)
+	var firstList, secondList, thirdList, latestList wire.DeviceList
+	one.request("GET", "/api/admin/devices", nil, 200, &firstList)
+	two.request("GET", "/api/admin/devices", nil, 200, &secondList)
+	first, second := firstList.Items[0], secondList.Items[0]
 	second.Settings.Model, second.Settings.OsVersion = "MacBookAir9,1", "15.7"
-	two.request("PUT", "/api/admin/device", second.Settings, 200, &second)
+	two.request("PUT", "/api/admin/devices/"+second.Id, second.Settings, 200, &second)
 	two.login("79990000000", "fixture")
 	three.login("person@example.test", "fixture")
-	three.request("GET", "/api/admin/device", nil, 200, &latest)
-	if latest.Id != second.Id || latest.Id == first.Id || latest.Settings != second.Settings {
-		t.Fatal("aliases did not select the latest whole device")
-	}
-	one.request("GET", "/api/admin/device", nil, 200, &latest)
-	if latest.Id != first.Id {
-		t.Fatal("existing Apple session switched devices before reauthentication")
+	three.request("GET", "/api/admin/devices", nil, 200, &thirdList)
+	third := thirdList.Items[0]
+	if first.DeviceId == second.DeviceId || first.DeviceId == third.DeviceId || second.DeviceId == third.DeviceId {
+		t.Fatal("different browser sessions shared a device")
 	}
 	unknown.request("POST", "/api/login", wire.LoginRequest{Email: "person@example.test", Password: "wrong"}, 401, nil)
-	unknown.request("GET", "/api/admin/device", nil, 200, &latest)
-	if !latest.ReadOnly || latest.Id != second.Id {
-		t.Fatal("unproven alias exposes editable account device")
-	}
-	unknown.request("PUT", "/api/admin/device", latest.Settings, 403, nil)
-	unknown.request("POST", "/api/admin/device/reset", nil, 403, nil)
-	unknown.request("POST", "/api/login", wire.LoginRequest{Email: "unknown@example.test", Password: "wrong"}, 401, nil)
-	unknown.request("GET", "/api/admin/device", nil, 200, &latest)
-	if latest.ReadOnly || latest.Id == second.Id {
-		t.Fatal("another unknown login inherited the known account device")
+	unknown.request("GET", "/api/admin/devices", nil, 200, &latestList)
+	latest := latestList.Items[0]
+	if latest.DeviceId == first.DeviceId || latest.DeviceId == second.DeviceId || latest.DeviceId == third.DeviceId {
+		t.Fatal("failed login exposed or switched to another session's device")
 	}
 	latest.Settings.TimeZone = "Europe/London"
-	unknown.request("PUT", "/api/admin/device", latest.Settings, 200, nil)
-	three.request("POST", "/api/admin/device/reset", nil, 200, &latest)
-	if latest.Id == second.Id || !latest.ReadOnly {
-		t.Fatal("device reset failed")
+	unknown.request("PUT", "/api/admin/devices/"+latest.Id, latest.Settings, 200, &latest)
+
+	// Two public sessions can import the exact same device UUID independently, and logout deletes only that session's devices.
+	var exported wire.DeviceExport
+	one.request("POST", "/api/admin/devices/export", wire.DeviceIdsRequest{Ids: []string{first.Id}}, 200, &exported)
+	var importedTwo wire.DeviceImportResult
+	two.request("POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: exported.Token}, 200, &importedTwo)
+	if len(importedTwo.Items) != 1 || importedTwo.Items[0].DeviceId != first.DeviceId || importedTwo.Items[0].Id == first.Id {
+		t.Fatalf("public cross-session import failed: %+v", importedTwo)
 	}
-	if two.state().Account != nil || three.state().Account != nil || one.state().Account == nil {
-		t.Fatal("device reset ended the wrong Apple sessions")
+	two.request("POST", "/api/admin/devices/"+importedTwo.Items[0].Id+"/activate", nil, 200, &latest)
+	if latest.DeviceId != first.DeviceId {
+		t.Fatal("activating imported device failed")
+	}
+	if two.state().Account != nil || one.state().Account == nil || three.state().Account == nil {
+		t.Fatal("device activation ended the wrong Apple sessions")
+	}
+	// Switching back to the previously signed-in device in the same session keeps it editable and reuses it on re-login.
+	two.request("POST", "/api/admin/devices/"+second.Id+"/activate", nil, 200, &latest)
+	latest.Settings.TimeZone = "Asia/Almaty"
+	two.request("PUT", "/api/admin/devices/"+latest.Id, latest.Settings, 200, &latest)
+	two.login("79990000000", "fixture")
+	two.request("GET", "/api/admin/devices", nil, 200, &secondList)
+	if secondList.Items[0].Id != second.Id || secondList.Items[0].DeviceId != second.DeviceId || secondList.Items[0].Settings.TimeZone != "Asia/Almaty" {
+		t.Fatal("previously used session device was replaced during re-login")
+	}
+	two.request("POST", "/api/logout", nil, 204, nil)
+	var remaining int
+	if err = deviceDb(t, dir).QueryRow("SELECT count(*) FROM devices").Scan(&remaining); err != nil || remaining != 3 {
+		t.Fatalf("expected 3 devices remaining after two logout, got %d (%v)", remaining, err)
 	}
 	var count int
 	if err = deviceDb(t, dir).QueryRow("SELECT count(*) FROM account_logins WHERE account_id='unified'").Scan(&count); err != nil || count != 3 {

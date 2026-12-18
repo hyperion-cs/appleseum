@@ -59,7 +59,7 @@ for (const width of [390, 1_280]) {
     await expect(
       page.getByRole('heading', { name: 'Связка DRM-ключей', exact: true }),
     ).toBeVisible()
-    await expect(page.getByText('Текущий аккаунт', { exact: true })).toBeVisible()
+    await expect(page.locator('.drm-table').getByText('Текущий', { exact: true })).toBeVisible()
     await expect(
       page
         .locator('.drm-table tbody')
@@ -97,13 +97,10 @@ for (const width of [390, 1_280]) {
       await page.locator('.drm-panel').getByRole('button', { name: 'Ещё', exact: true }).click()
       await page
         .getByRole('dialog', { name: 'Ещё', exact: true })
-        .getByRole('button', { name: 'Экспортировать', exact: true })
+        .getByRole('button', { name: 'Экспорт', exact: true })
         .click()
     } else {
-      await page
-        .locator('.drm-panel')
-        .getByRole('button', { name: 'Экспортировать', exact: true })
-        .click()
+      await page.locator('.drm-panel').getByRole('button', { name: 'Экспорт', exact: true }).click()
     }
     const exportDialog = page.getByRole('dialog', { name: 'Экспортировать DRM-ключ', exact: true })
     await expect(

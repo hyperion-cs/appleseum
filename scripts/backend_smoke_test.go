@@ -55,8 +55,14 @@ type smokeProcess struct {
 }
 
 type smokeDevice struct {
-	Id, Guid string
+	Id       string
+	DeviceId string
+	Guid     string
 	Settings map[string]any
+}
+
+type smokeDeviceList struct {
+	Items []smokeDevice
 }
 
 type smokeExchange struct {
@@ -179,7 +185,7 @@ func startSmoke(t *testing.T, binary, data string, addresses []string, debug boo
 	startupOutput := started + "\nData directory: " + data + "\nHTTP: "
 	args = append(args, extraArgs...)
 	if debug {
-		args = append(args, "--settings", "--debug")
+		args = append(args, "--debug=web")
 	}
 	command := exec.Command(binary, args...)
 	command.Dir = filepath.Dir(binary)
@@ -370,12 +376,13 @@ func TestStandaloneBinary(t *testing.T) {
 		}
 		state := smokeJson[smokeState](t, c.get("/api/state"))
 		c.csrf = state.Csrf
-		if state.Preferences != (smokePreferences{"en", "dark", 1}) || state.Mode.Admin || state.Mode.Debug {
+		if state.Preferences != (smokePreferences{"en", "dark", 1}) || !state.Mode.Admin || state.Mode.Debug {
 			t.Fatal("unexpected initial preferences or feature flags")
 		}
-		for _, path := range []string{"/api/debug", "/api/admin/device", "/data/metadata.db", "/data/library.db", "/.lock", "/data/.lock"} {
+		for _, path := range []string{"/api/debug", "/data/metadata.db", "/data/library.db", "/.lock", "/data/.lock"} {
 			c.request("GET", path, nil, 404)
 		}
+		c.get("/api/admin/devices")
 		c.request("PUT", "/api/preferences", map[string]string{"language": "ru", "theme": "light"}, 200)
 		c.request("GET", "https://"+addresses[1]+"/api/state", nil, 404)
 	}) {
@@ -398,7 +405,7 @@ func TestStandaloneBinary(t *testing.T) {
 		if snapshot.Capacity != 1_000 || len(smokeJson[smokeJournal](t, c.get("/api/debug")).Items) != 0 || snapshot.Runtime == "" || snapshot.Version == "" {
 			t.Fatal("invalid initial debug snapshot")
 		}
-		if snapshot.Executable != binary || len(snapshot.Arguments) == 0 || snapshot.Arguments[len(snapshot.Arguments)-1] != "--debug" {
+		if snapshot.Executable != binary || len(snapshot.Arguments) == 0 || snapshot.Arguments[len(snapshot.Arguments)-1] != "--debug=web" {
 			t.Fatal("debug snapshot lost process metadata")
 		}
 		c.get("/debug")
@@ -422,21 +429,27 @@ func TestStandaloneBinary(t *testing.T) {
 		if exchange.Response.Status != 404 || exchange.Response.HttpVersion != "HTTP/1.1" {
 			t.Fatal("invalid manifest wire capture")
 		}
-		device := smokeJson[smokeDevice](t, c.get("/api/admin/device"))
-		if device.Id == "" || device.Settings["model"] == "" || device.Settings["osVersion"] == "" || device.Settings["locale"] != "en-US" || device.Settings["timeZone"] != "UTC" {
+		deviceList := smokeJson[smokeDeviceList](t, c.get("/api/admin/devices"))
+		if len(deviceList.Items) != 1 {
+			t.Fatal("unexpected initial devices count")
+		}
+		device := deviceList.Items[0]
+		if device.Id == "" || device.DeviceId == "" || device.Settings["model"] == "" || device.Settings["osVersion"] == "" || device.Settings["locale"] != "en-US" || device.Settings["timeZone"] != "UTC" {
 			t.Fatal("new device is missing initial settings")
 		}
 		custom := maps.Clone(device.Settings)
 		custom["locale"], custom["timeZone"] = "en-GB", "Europe/London"
-		body, _ := c.request("PUT", "/api/admin/device", custom, 200)
+		body, _ := c.request("PUT", "/api/admin/devices/"+device.Id, custom, 200)
 		changed := smokeJson[smokeDevice](t, body)
-		if changed.Id != device.Id || !reflect.DeepEqual(changed.Settings, custom) {
+		if changed.DeviceId != device.DeviceId || !reflect.DeepEqual(changed.Settings, custom) {
 			t.Fatal("settings update changed identity or failed to save")
 		}
-		body, _ = c.request("POST", "/api/admin/device/reset", nil, 200)
+		body, _ = c.request("POST", "/api/admin/devices", nil, 201)
+		created := smokeJson[smokeDevice](t, body)
+		body, _ = c.request("POST", "/api/admin/devices/"+created.Id+"/activate", nil, 200)
 		reset := smokeJson[smokeDevice](t, body)
-		if reset.Id == "" || reset.Id == changed.Id || reset.Guid == "" || reset.Guid == changed.Guid || reset.Settings["locale"] != "en-US" || reset.Settings["timeZone"] != "UTC" {
-			t.Fatal("device reset did not replace identity or restore defaults")
+		if reset.DeviceId == "" || reset.DeviceId == changed.DeviceId || reset.Guid == "" || reset.Guid == changed.Guid || reset.Settings["locale"] != "en-US" || reset.Settings["timeZone"] != "UTC" {
+			t.Fatal("new device activation did not replace identity or use defaults")
 		}
 		c.get("/settings")
 		c.request("DELETE", "/api/debug", nil, http.StatusNoContent)
@@ -467,15 +480,23 @@ func TestStandaloneBinary(t *testing.T) {
 				t.Fatalf("help is missing agreed text: %s", expected)
 			}
 		}
-		for _, removed := range []string{"\n  --host ", "--extra-host", "|off", "-packages", "-manifest", "Commands:", "appleseum init"} {
+		for _, removed := range []string{"\n  --host ", "--extra-host", "IP:PORT|off", "-packages", "-manifest", "Commands:", "appleseum init"} {
 			if bytes.Contains(output, []byte(removed)) {
 				t.Fatalf("removed option or command remains in help: %s", removed)
 			}
 		}
 	})
+	t.Run("settings disabled", func(t *testing.T) {
+		c := startSmoke(t, binary, data, addresses, false, "--settings=off")
+		state := smokeJson[smokeState](t, c.get("/api/state"))
+		if state.Mode.Admin {
+			t.Fatal("settings remained enabled with --settings=off")
+		}
+		c.request("GET", "/api/admin/devices", nil, 404)
+	})
 	t.Run("public", func(t *testing.T) {
 		publicData := filepath.Join(directory, "public-data")
-		c := startSmoke(t, binary, publicData, addresses, false, "--public", "--shared-library", "--settings", "--debug=raw")
+		c := startSmoke(t, binary, publicData, addresses, false, "--public", "--shared-library", "--debug=raw")
 		upstream, err := url.Parse(c.base)
 		if err != nil {
 			t.Fatal(err)
@@ -496,7 +517,7 @@ func TestStandaloneBinary(t *testing.T) {
 		}
 		c.get("/api/library")
 		c.request("GET", "/api/catalog", nil, 401)
-		c.request("GET", "/api/admin/device", nil, 404)
+		c.request("GET", "/api/admin/devices", nil, 404)
 		c.request("GET", "/manifests/missing.plist", nil, 404)
 		if _, err = os.Stat(filepath.Join(publicData, "local.key")); !os.IsNotExist(err) {
 			t.Fatal("public mode created local key", err)
@@ -545,7 +566,7 @@ func TestStandaloneBinary(t *testing.T) {
 			t.Fatal("invalid options created a data directory", err)
 		}
 	}
-	for _, conflict := range [][]string{{"--public", "--debug"}, {"--public", "--https", addresses[1]}, {"--shared-library"}} {
+	for _, conflict := range [][]string{{"--public", "--debug=web"}, {"--public", "--https", addresses[1]}, {"--shared-library"}} {
 		unused := filepath.Join(directory, "conflicting-options")
 		args := append(conflict, "--data", unused)
 		output, err := exec.Command(binary, args...).CombinedOutput()

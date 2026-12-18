@@ -16,8 +16,12 @@ import type {
   DrmKeyImportRequest,
   DrmKeySummary,
   Selection,
+  DeviceExport,
+  DeviceIdsRequest,
+  DeviceImportRequest,
+  DeviceList,
   DeviceSettings,
-  DeviceProfile,
+  DeviceSummary,
   InstallationProgress,
   LibraryDeleteRequest,
   LibraryItem,
@@ -176,22 +180,57 @@ export function createDemo(now: () => number = Date.now) {
     return `${prefix}eseum’s ${family}`
   }
 
-  const defaultDeviceSettings = { ...settings }
-  const device: DeviceProfile = {
-    readOnly: false,
-    models: deviceModels.map(({ id, name, minOS, maxOS }) => ({
-      id,
-      name,
-      minOs: minOS,
-      maxOs: maxOS,
-    })),
-    osVersions: macOsVersions.map(({ version }) => ({ version })),
-    settings: { ...defaultDeviceSettings },
-    id: '7fc8d2ea-6b49-45c3-91df-8b351e92a407',
-    guid: '7FC8D2EA6B49',
-    machineName: demoMachineName('7fc8d2ea-6b49-45c3-91df-8b351e92a407', settings.model),
-    clientVersion: 'Configurator 2.21',
+  const deviceLocalUsers = new Map<string, string>()
+  const modelOptions = deviceModels.map(({ id, name, minOS, maxOS }) => ({
+    id,
+    name,
+    minOs: minOS,
+    maxOs: maxOS,
+  }))
+  const osOptions = macOsVersions.map(({ version }) => ({ version }))
+
+  function deviceModelName(modelId: string) {
+    return deviceModels.find((item) => item.id === modelId)?.name ?? modelId
   }
+
+  function guidOf(uuid: string) {
+    return uuid.replaceAll('-', '').slice(0, 12).toUpperCase()
+  }
+
+  function validDeviceSettings(value: DeviceSettings | undefined): value is DeviceSettings {
+    return Boolean(
+      value &&
+      value.locale &&
+      value.timeZone &&
+      deviceModels.some((model) => model.id === value.model) &&
+      macOsVersions.some((os) => os.version === value.osVersion),
+    )
+  }
+
+  const timestamp = () => new Date(now()).toISOString()
+
+  function createDemoDevice(
+    settingsValue: DeviceSettings,
+    current: boolean,
+    deviceUuid = '7fc8d2ea-6b49-45c3-91df-8b351e92a407',
+    localUser = 'appleseum',
+  ): DeviceSummary {
+    const id = randomId()
+    deviceLocalUsers.set(id, localUser)
+    return {
+      id,
+      deviceId: deviceUuid.toUpperCase(),
+      guid: guidOf(deviceUuid),
+      machineName: demoMachineName(deviceUuid, settingsValue.model),
+      modelName: deviceModelName(settingsValue.model),
+      settings: { ...settingsValue },
+      updatedAt: timestamp(),
+      current,
+    }
+  }
+
+  const defaultDeviceSettings = { ...settings }
+  let devices: DeviceSummary[] = [createDemoDevice(defaultDeviceSettings, true)]
 
   const transfers = new Map<string, { file: LibraryItem; startedAt: number }>()
   let hostings: Hosting[] = []
@@ -200,8 +239,6 @@ export function createDemo(now: () => number = Date.now) {
   const storeDownloadedIds = new Set<string>()
   const account = state.account
   let refreshingAt: number | null = null
-
-  const timestamp = () => new Date(now()).toISOString()
 
   function readSaved(key: string): unknown {
     try {
@@ -481,17 +518,13 @@ export function createDemo(now: () => number = Date.now) {
     )
   }
 
-  function newIdentity() {
-    device.id = randomId()
-    device.guid = device.id.replaceAll('-', '').slice(0, 12).toUpperCase()
-    device.machineName = demoMachineName(device.id, device.settings.model)
-    state.account = null
-  }
-
-  function applyDevice(value: DeviceSettings) {
-    if (device.settings.model !== value.model) newIdentity()
-    device.settings = { ...value }
-    device.machineName = demoMachineName(device.id, device.settings.model)
+  function rotateDeviceIdentity(target: DeviceSummary, modelId: string) {
+    const nextUuid = randomId()
+    target.deviceId = nextUuid.toUpperCase()
+    target.guid = guidOf(nextUuid)
+    target.machineName = demoMachineName(nextUuid, modelId)
+    target.modelName = deviceModelName(modelId)
+    if (target.current) state.account = null
   }
 
   function versionsFor(app: (typeof apps)[number]) {
@@ -611,8 +644,12 @@ export function createDemo(now: () => number = Date.now) {
       case 'GET /profile': {
         return json(profile)
       }
-      case 'GET /admin/device': {
-        return json(device)
+      case 'GET /admin/devices': {
+        return json({
+          items: devices,
+          models: modelOptions,
+          osVersions: osOptions,
+        } satisfies DeviceList)
       }
       case 'GET /catalog':
       case 'GET /library': {
@@ -1256,22 +1293,155 @@ export function createDemo(now: () => number = Date.now) {
         profile.passwordSaved = Boolean(value.remember)
         return json(account)
       }
-      case 'PUT /admin/device': {
-        const value = body as DeviceSettings
+      case 'POST /admin/devices': {
+        const created = createDemoDevice(defaultDeviceSettings, false, randomId())
+        devices = [created, ...devices]
+        return json(created, 201)
+      }
+      case 'POST /admin/devices/import': {
+        const req = body as DeviceImportRequest
+        const raw = (req?.data ?? '').trim()
+        if (!raw) return failure('invalid_device_data', 400)
+        interface PortableItem {
+          v?: number
+          uuid?: string
+          localUser?: string
+          settings?: DeviceSettings
+          devices?: PortableItem[]
+        }
+        let doc: PortableItem
+        try {
+          const decoded = raw.startsWith('{')
+            ? raw
+            : atob(raw.replaceAll(/\s+/g, '').replaceAll('-', '+').replaceAll('_', '/'))
+          doc = JSON.parse(decoded)
+        } catch {
+          return failure('invalid_device_data', 400)
+        }
+        const entries =
+          Array.isArray(doc.devices) && doc.devices.length > 0 && !doc.uuid
+            ? doc.devices
+            : doc.uuid && !doc.devices
+              ? [doc]
+              : null
+        if (doc.v !== 1 || !entries || entries.length > 64) {
+          return failure('invalid_device_data', 400)
+        }
+        const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+        const seen = new Set<string>()
+        const parsed: Array<{ uuid: string; localUser: string; settings: DeviceSettings }> = []
+        for (const item of entries) {
+          const uid = (item.uuid ?? '').trim().toUpperCase()
+          const localUser = (item.localUser ?? '').trim()
+          if (
+            !uuidPattern.test(uid) ||
+            !localUser ||
+            !validDeviceSettings(item.settings) ||
+            seen.has(uid)
+          ) {
+            return failure('invalid_device_data', 400)
+          }
+          seen.add(uid)
+          parsed.push({ uuid: uid, localUser, settings: { ...item.settings } })
+        }
+        const imported: DeviceSummary[] = []
+        for (const entry of parsed) {
+          const existing = devices.find((item) => item.deviceId.toUpperCase() === entry.uuid)
+          if (existing) {
+            existing.settings = { ...entry.settings }
+            existing.modelName = deviceModelName(entry.settings.model)
+            existing.machineName = demoMachineName(entry.uuid, entry.settings.model)
+            existing.updatedAt = timestamp()
+            deviceLocalUsers.set(existing.id, entry.localUser)
+            if (existing.current) state.account = null
+            imported.push(existing)
+          } else {
+            const added = createDemoDevice(entry.settings, false, entry.uuid, entry.localUser)
+            devices = [added, ...devices]
+            imported.push(added)
+          }
+        }
+        return json({ items: imported })
+      }
+      case 'POST /admin/devices/export': {
+        const req = body as DeviceIdsRequest
+        const ids = req?.ids
         if (
-          !value ||
-          !deviceModels.some((model) => model.id === value.model) ||
-          !macOsVersions.some((os) => os.version === value.osVersion)
-        )
-          return failure('invalid_device_settings', 400)
-        applyDevice(value)
-        return json(device)
+          !Array.isArray(ids) ||
+          !ids.length ||
+          ids.length > 64 ||
+          new Set(ids).size !== ids.length
+        ) {
+          return failure('invalid_request', 400)
+        }
+        const matched = ids
+          .map((id) => devices.find((item) => item.id === id))
+          .filter((item): item is DeviceSummary => Boolean(item))
+        if (matched.length !== ids.length) return failure('not_found', 404)
+        const encodeItem = (item: DeviceSummary, includeVersion: boolean) => ({
+          ...(includeVersion ? { v: 1 } : {}),
+          uuid: item.deviceId,
+          localUser: deviceLocalUsers.get(item.id) || 'appleseum',
+          settings: { ...item.settings },
+        })
+        if (matched.length === 1) {
+          const single = encodeItem(matched[0]!, true)
+          return json({
+            token: btoa(JSON.stringify(single)),
+            json: JSON.stringify(single, null, 2) + '\n',
+            filename: `appleseum-device-${matched[0]!.guid}.json`,
+            count: 1,
+          } satisfies DeviceExport)
+        }
+        const bundle = { v: 1, devices: matched.map((item) => encodeItem(item, false)) }
+        return json({
+          token: '',
+          json: JSON.stringify(bundle, null, 2) + '\n',
+          filename: `appleseum-devices-${matched.length}.json`,
+          count: matched.length,
+        } satisfies DeviceExport)
       }
-      case 'POST /admin/device/reset': {
-        device.settings = { ...defaultDeviceSettings }
-        newIdentity()
-        return json(device)
+      case 'POST /admin/devices/delete': {
+        const req = body as DeviceIdsRequest
+        const ids = req?.ids
+        if (
+          !Array.isArray(ids) ||
+          !ids.length ||
+          ids.length > 64 ||
+          new Set(ids).size !== ids.length
+        ) {
+          return failure('invalid_request', 400)
+        }
+        const targets = ids
+          .map((id) => devices.find((item) => item.id === id))
+          .filter((item): item is DeviceSummary => Boolean(item))
+        if (targets.length !== ids.length) return failure('not_found', 404)
+        if (targets.some((item) => item.current)) return failure('device_in_use', 409)
+        const drop = new Set(ids)
+        devices = devices.filter((item) => !drop.has(item.id))
+        return empty(204)
       }
+    }
+    if (method === 'PUT' && /^\/admin\/devices\/[^/]+$/.test(route!)) {
+      const id = route!.split('/')[3]!
+      const target = devices.find((item) => item.id === id)
+      if (!target) return failure('not_found', 404)
+      const value = body as DeviceSettings
+      if (!validDeviceSettings(value)) return failure('invalid_device_settings', 400)
+      if (target.settings.model !== value.model) rotateDeviceIdentity(target, value.model)
+      else target.modelName = deviceModelName(value.model)
+      target.settings = { ...value }
+      target.updatedAt = timestamp()
+      return json(target)
+    }
+    if (method === 'POST' && /^\/admin\/devices\/[^/]+\/activate$/.test(route!)) {
+      const id = route!.split('/')[3]!
+      const target = devices.find((item) => item.id === id)
+      if (!target) return failure('not_found', 404)
+      for (const item of devices) item.current = item.id === target.id
+      target.updatedAt = timestamp()
+      state.account = null
+      return json(target)
     }
     if (method === 'POST' && /^\/catalog\/[^/]+\/versions$/.test(route)) {
       const app = apps.find((item) => item.id === route.split('/')[2])

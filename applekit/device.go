@@ -206,3 +206,26 @@ func (c *Client) SetDeviceSettings(settings DeviceSettings) error {
 	platform, _ := settings.platform()
 	return c.s.SetMetadata(platform, settings.Language, utcOffset(settings.TimeZone, time.Now()))
 }
+
+// NewDeviceRecord creates a fresh device identity with random compatible hardware defaults.
+func NewDeviceRecord() (DeviceRecord, error) {
+	settings, err := initialDeviceSettings(DeviceSettings{Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId})
+	if err != nil {
+		return DeviceRecord{}, err
+	}
+	s, err := newInstallation()
+	if err != nil {
+		return DeviceRecord{}, err
+	}
+	s.Settings = &settings
+	return s.record(), nil
+}
+
+// DeviceProfileOf builds a display profile from a stored DeviceRecord without touching any store.
+func DeviceProfileOf(d DeviceRecord) DeviceProfile {
+	settings := d.Settings.withPlatformDefaults()
+	s := &installation{Version: 1, Uuid: d.Uuid, LocalUser: d.LocalUser, IdmsGeneration: d.IdmsGeneration, Idms: d.Idms, Routing: d.Routing, Amd: d.Amd, Storefront: d.Storefront, Settings: &settings}
+	opts := AuthenticatorOptions{}
+	opts.applySettings(settings)
+	return (&Authenticator{options: opts, state: s}).profile()
+}

@@ -10,7 +10,21 @@ import (
 	"sync"
 
 	"github.com/hyperion-cs/appleseum/applekit"
+
+	"appleseum/backend/internal/fault"
 )
+
+const (
+	deviceSelectCols = `id,session_id,COALESCE(account_id,''),updated_at,uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront`
+)
+
+type DeviceRow struct {
+	Id        string
+	SessionId string
+	AccountId string
+	UpdatedAt string
+	Record    applekit.DeviceRecord
+}
 
 type Device struct {
 	mu        sync.Mutex
@@ -35,24 +49,19 @@ func (s *Device) Load() (applekit.DeviceRecord, error) {
 	return d, err
 }
 
-func ReadDevice(ctx context.Context, q querier, id string) (applekit.DeviceRecord, error) {
-	if id == "" {
-		return applekit.DeviceRecord{}, os.ErrNotExist
-	}
+func scanDeviceRecordFields(row scanner, prefix ...any) (applekit.DeviceRecord, error) {
 	var d applekit.DeviceRecord
 	var uuid []byte
 	var routing string
-	err := q.QueryRowContext(ctx, `SELECT uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront FROM devices WHERE id=?`, id).Scan(&uuid, &d.LocalUser, &d.Settings.Model, &d.Settings.OsVersion, &d.Settings.Language, &d.Settings.Locale, &d.Settings.ComplianceId, &d.Settings.TimeZone, &d.IdmsGeneration, &d.Idms, &routing, &d.Amd, &d.Storefront)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, os.ErrNotExist
-	}
-	if err != nil {
+	dest := append(prefix, &uuid, &d.LocalUser, &d.Settings.Model, &d.Settings.OsVersion, &d.Settings.Language, &d.Settings.Locale, &d.Settings.ComplianceId, &d.Settings.TimeZone, &d.IdmsGeneration, &d.Idms, &routing, &d.Amd, &d.Storefront)
+	if err := row.Scan(dest...); err != nil {
 		return d, err
 	}
 	if len(uuid) != len(d.Uuid) {
 		return d, errors.New("invalid stored device UUID")
 	}
 	copy(d.Uuid[:], uuid)
+	var err error
 	d.Routing, err = strconv.ParseUint(routing, 10, 64)
 	if err != nil {
 		return d, err
@@ -61,6 +70,27 @@ func ReadDevice(ctx context.Context, q querier, id string) (applekit.DeviceRecor
 		return d, errors.New("invalid stored Apple device settings")
 	}
 	return d, nil
+}
+
+func scanDeviceRow(row scanner) (DeviceRow, error) {
+	var item DeviceRow
+	rec, err := scanDeviceRecordFields(row, &item.Id, &item.SessionId, &item.AccountId, &item.UpdatedAt)
+	if err != nil {
+		return DeviceRow{}, err
+	}
+	item.Record = rec
+	return item, nil
+}
+
+func ReadDevice(ctx context.Context, q querier, id string) (applekit.DeviceRecord, error) {
+	if id == "" {
+		return applekit.DeviceRecord{}, os.ErrNotExist
+	}
+	d, err := scanDeviceRecordFields(q.QueryRowContext(ctx, `SELECT uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront FROM devices WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, os.ErrNotExist
+	}
+	return d, err
 }
 
 func (s *Device) Save(d applekit.DeviceRecord) error {
@@ -100,7 +130,7 @@ func (s *Device) Save(d applekit.DeviceRecord) error {
 			}
 		}
 	}
-	if err = WriteDevice(ctx, tx, id, d); err != nil {
+	if err = writeDeviceTx(ctx, tx, id, s.sessionId, now(), d); err != nil {
 		return err
 	}
 	if s.sessionId != "" {
@@ -134,13 +164,156 @@ func cloneDevice(d applekit.DeviceRecord) applekit.DeviceRecord {
 }
 
 func WriteDevice(ctx context.Context, tx *sql.Tx, id string, d applekit.DeviceRecord) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO devices(id,uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront)
-	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+	return writeDeviceTx(ctx, tx, id, "local", now(), d)
+}
+
+func writeDeviceTx(ctx context.Context, tx *sql.Tx, id, sessionId, updatedAt string, d applekit.DeviceRecord) error {
+	if sessionId == "" {
+		sessionId = "local"
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO devices(id,session_id,uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront,updated_at)
+	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
 	 uuid=excluded.uuid,local_user_id=excluded.local_user_id,model=excluded.model,os_version=excluded.os_version,
 	 language=excluded.language,locale=excluded.locale,compliance_id=excluded.compliance_id,time_zone=excluded.time_zone,idms_generation=excluded.idms_generation,
-	 idms=excluded.idms,routing=excluded.routing,amd=excluded.amd,storefront=excluded.storefront`,
-		id, d.Uuid[:], d.LocalUser, d.Settings.Model, d.Settings.OsVersion, d.Settings.Language, d.Settings.Locale, d.Settings.ComplianceId, d.Settings.TimeZone, d.IdmsGeneration, d.Idms, strconv.FormatUint(d.Routing, 10), d.Amd, d.Storefront)
+	 idms=excluded.idms,routing=excluded.routing,amd=excluded.amd,storefront=excluded.storefront,updated_at=excluded.updated_at`,
+		id, sessionId, d.Uuid[:], d.LocalUser, d.Settings.Model, d.Settings.OsVersion, d.Settings.Language, d.Settings.Locale, d.Settings.ComplianceId, d.Settings.TimeZone, d.IdmsGeneration, d.Idms, strconv.FormatUint(d.Routing, 10), d.Amd, d.Storefront, updatedAt)
 	return err
+}
+
+func (d *Db) sessionDeviceId(ctx context.Context, q querier, sessionId string) (string, error) {
+	id, err := value[string](q.QueryRowContext(ctx, "SELECT COALESCE(device_id,'') FROM sessions WHERE id=?", sessionId))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+func (d *Db) ListDevices(ctx context.Context, sessionId string) ([]DeviceRow, string, error) {
+	currentId, err := d.sessionDeviceId(ctx, d.conn, sessionId)
+	if err != nil {
+		return nil, "", err
+	}
+	rows, err := collect(ctx, d.conn, scanDeviceRow,
+		`SELECT `+deviceSelectCols+` FROM devices WHERE session_id=? ORDER BY (id=?) DESC, updated_at DESC, id DESC`,
+		sessionId, currentId)
+	return rows, currentId, err
+}
+
+func (d *Db) ReadSessionDevice(ctx context.Context, sessionId, id string) (DeviceRow, error) {
+	row, err := scanDeviceRow(d.conn.QueryRowContext(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE session_id=? AND id=?`, sessionId, id))
+	return row, found(err)
+}
+
+func (d *Db) CreateDevice(ctx context.Context, sessionId string, record applekit.DeviceRecord, activate bool) (DeviceRow, bool, error) {
+	var out DeviceRow
+	var activated bool
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		id := NewId()
+		updatedAt := now()
+		if err := writeDeviceTx(ctx, tx, id, sessionId, updatedAt, record); err != nil {
+			return err
+		}
+		if activate {
+			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET device_id=? WHERE id=?", id, sessionId); err != nil {
+				return err
+			}
+			activated = true
+		} else {
+			n, err := changed(ctx, tx, "UPDATE sessions SET device_id=? WHERE id=? AND device_id IS NULL", id, sessionId)
+			if err != nil {
+				return err
+			}
+			activated = n == 1
+		}
+		out = DeviceRow{Id: id, SessionId: sessionId, UpdatedAt: updatedAt, Record: record}
+		return nil
+	})
+	return out, activated, err
+}
+
+func (d *Db) ImportDevices(ctx context.Context, sessionId string, records []applekit.DeviceRecord) ([]DeviceRow, error) {
+	out := make([]DeviceRow, 0, len(records))
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		currentId, err := d.sessionDeviceId(ctx, tx, sessionId)
+		if err != nil {
+			return err
+		}
+		updatedAt := now()
+		for _, rec := range records {
+			var existingId string
+			err := tx.QueryRowContext(ctx, "SELECT id FROM devices WHERE session_id=? AND uuid=?", sessionId, rec.Uuid[:]).Scan(&existingId)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			id := existingId
+			if id == "" {
+				id = NewId()
+			}
+			if err := writeDeviceTx(ctx, tx, id, sessionId, updatedAt, rec); err != nil {
+				return err
+			}
+			if existingId != "" {
+				if err := invalidateDeviceSessions(ctx, tx, existingId); err != nil {
+					return err
+				}
+			}
+			out = append(out, DeviceRow{Id: id, SessionId: sessionId, UpdatedAt: updatedAt, Record: rec})
+		}
+		if currentId == "" && len(out) > 0 {
+			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET device_id=? WHERE id=? AND device_id IS NULL", out[0].Id, sessionId); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (d *Db) ActivateDevice(ctx context.Context, sessionId, id string, signOut bool) (DeviceRow, error) {
+	var row DeviceRow
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		row, err = scanDeviceRow(tx.QueryRowContext(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE session_id=? AND id=?`, sessionId, id))
+		if err != nil {
+			return found(err)
+		}
+		if signOut {
+			if _, err = tx.ExecContext(ctx, "UPDATE sessions SET secrets=NULL,password_saved=0 WHERE id=?", sessionId); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "DELETE FROM drm_keys WHERE session_id IN (SELECT id FROM sessions WHERE id=? AND scope='public')", sessionId); err != nil {
+				return err
+			}
+			if err = cancelSessionDownloads(ctx, tx, "?", sessionId); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE sessions SET device_id=? WHERE id=?", id, sessionId)
+		return err
+	})
+	return row, err
+}
+
+func (d *Db) DeleteDevices(ctx context.Context, sessionId string, ids []string) error {
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		currentId, err := d.sessionDeviceId(ctx, tx, sessionId)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if id == currentId {
+				return fault.DeviceInUse
+			}
+		}
+		n, err := changed(ctx, tx, "DELETE FROM devices WHERE session_id=? AND id IN (SELECT value FROM json_each(?))", sessionId, jsonArray[string](ids))
+		if err != nil {
+			return err
+		}
+		if n != int64(len(ids)) {
+			return fault.NotFound
+		}
+		return nil
+	})
 }
 
 // Device returns the Apple device store of a session; an empty id creates the device on first save.
@@ -172,30 +345,9 @@ func (s *Device) ReplacingIdentity(on bool) {
 
 // FindLoginDevice returns the device most recently used to sign in with this login, or "".
 func (d *Db) FindLoginDevice(ctx context.Context, login string) (string, error) {
-	id, err := value[string](d.conn.QueryRowContext(ctx, "SELECT d.id FROM devices d JOIN account_logins l ON l.account_id=d.account_id LEFT JOIN sessions s ON s.device_id=d.id WHERE l.login=? GROUP BY d.id ORDER BY max(s.authenticated_at) DESC,d.id DESC LIMIT 1", login))
+	id, err := value[string](d.conn.QueryRowContext(ctx, "SELECT d.id FROM devices d JOIN account_logins l ON l.account_id=d.account_id LEFT JOIN sessions s ON s.device_id=d.id WHERE l.login=? AND d.session_id='local' GROUP BY d.id ORDER BY max(s.authenticated_at) DESC,d.id DESC LIMIT 1", login))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return id, err
-}
-
-func (d *Db) DeviceKnown(ctx context.Context, id string) (bool, error) {
-	return value[bool](d.conn.QueryRowContext(ctx, "SELECT account_id IS NOT NULL FROM devices WHERE id=?", id))
-}
-
-func (d *Db) DetachDevice(ctx context.Context, sessionId string) error {
-	_, err := d.conn.ExecContext(ctx, "UPDATE sessions SET device_id=NULL WHERE id=? AND secrets IS NULL", sessionId)
-	return err
-}
-
-type DeviceAccess struct {
-	Account, Active string
-}
-
-func (d *Db) DeviceAccess(ctx context.Context, sessionId, deviceId string) (DeviceAccess, error) {
-	var access DeviceAccess
-	var active sql.NullString
-	err := d.conn.QueryRowContext(ctx, "SELECT COALESCE(d.account_id,''),s.device_id FROM devices d JOIN sessions s ON s.id=? WHERE d.id=?", sessionId, deviceId).Scan(&access.Account, &active)
-	access.Active = active.String
-	return access, err
 }

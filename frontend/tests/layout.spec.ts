@@ -113,7 +113,7 @@ for (const width of [375, 1_280]) {
       await moduleGate
       await route.continue()
     })
-    await page.route('**/api/admin/device', async (route) => {
+    await page.route('**/api/admin/devices', async (route) => {
       await deviceGate
       await route.fallback()
     })
@@ -142,21 +142,20 @@ for (const width of [375, 1_280]) {
       }
     })
     const moduleRequested = page.waitForRequest(/\/SettingsView-[^/]+\.js$/)
-    const deviceRequested = page.waitForRequest('**/api/admin/device')
+    const deviceRequested = page.waitForRequest('**/api/admin/devices')
     try {
       await page.getByRole('link', { name: 'Настройки', exact: true }).click()
       await moduleRequested
       await expect(page.locator('.profile-details')).toBeVisible()
       releaseModule()
       await deviceRequested
-      await expect(page.locator('.profile-details')).toBeVisible()
+      await expect(page.locator('.devices-panel')).toBeVisible()
       await page.evaluate(() => new Promise(requestAnimationFrame))
       releaseDevice()
-      await expect(page.locator('.device-form')).toBeVisible()
+      await expect(page.locator('.devices-table tbody tr')).toHaveCount(1)
       await page.evaluate(() => new Promise(requestAnimationFrame))
       expect(await probe.evaluate((probe) => probe.stop())).toBe(0)
       expect(await probe.evaluate((probe) => probe.bar.isConnected && !probe.bar.hidden)).toBe(true)
-      await expect(page.locator('.profile-details.device-details')).toBeVisible()
     } finally {
       releaseModule()
       releaseDevice()
@@ -174,7 +173,10 @@ test('persistent scrollbars follow overflowing tabs and dynamic choice lists', a
       (link as HTMLElement).style.setProperty('font-size', '24px', 'important')
   })
   await expect(page.locator('.persistent-scrollbar.horizontal:not([hidden])')).toBeVisible()
-  await page.getByRole('button', { name: 'Часовой пояс', exact: true }).click()
+  await page.locator('.devices-table tbody td.app-cell').first().dblclick()
+  const details = page.getByRole('dialog', { name: 'Детали устройства', exact: true })
+  await expect(details).toBeVisible()
+  await details.getByRole('button', { name: 'Часовой пояс', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Часовой пояс', exact: true })
   const list = dialog.getByRole('listbox')
   await expect.poll(() => list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
@@ -184,6 +186,8 @@ test('persistent scrollbars follow overflowing tabs and dynamic choice lists', a
   await expect(page.locator('.persistent-scrollbar.vertical:not([hidden])')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
   await expect(page.locator('.persistent-scrollbar.horizontal:not([hidden])')).toBeVisible()
 })
 
@@ -214,8 +218,11 @@ for (const width of [375, 1_280]) {
     await page.mouse.move(200, 300)
     await page.mouse.wheel(0, 300)
     await expect.poll(() => app.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
-    await page.getByRole('button', { name: 'Создать новое устройство', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Создать новое устройство', exact: true })
+    await page
+      .locator('.devices-panel')
+      .getByRole('button', { name: 'Добавить', exact: true })
+      .click()
+    const dialog = page.getByRole('dialog', { name: 'Добавить устройство', exact: true })
     await expect(dialog).toBeVisible()
     await expect(app).toHaveCSS('overflow-y', 'hidden')
     const offset = await app.evaluate((el) => el.scrollTop)
@@ -276,13 +283,13 @@ for (const width of [375, 1_280]) {
 
 test('desktop choices close when their trigger scrolls out of view', async ({ page }) => {
   await page.setViewportSize({ width: 1_280, height: 320 })
-  await fakeApi(page, false, false, false, true)
-  await page.goto('/settings')
-  await page.locator('.settings-panel').evaluate((el) => {
+  await fakeApi(page, false, true, false, true)
+  await page.goto('/debug')
+  await page.locator('.debug-panel').evaluate((el) => {
     el.style.minHeight = '200vh'
   })
-  await page.getByRole('button', { name: 'Модель', exact: true }).click()
-  const choice = page.getByRole('dialog', { name: 'Модель', exact: true })
+  await page.getByRole('button', { name: 'Тип', exact: true }).click()
+  const choice = page.getByRole('dialog', { name: 'Тип', exact: true })
   await expect(choice).toBeVisible()
   await page.locator('#app').evaluate((el) => {
     el.scrollTop = el.scrollHeight

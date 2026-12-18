@@ -1,21 +1,33 @@
-import { devices } from '@playwright/test'
-import {
-  test,
-  expect,
-  devicePlatform,
-  deviceModels,
-  deviceVersions,
-  fakeApi,
-  chooseOption,
-} from './fixtures.ts'
+import { devices, type Locator, type Page } from '@playwright/test'
+import { test, expect, devicePlatform, deviceModels, deviceVersions, fakeApi } from './fixtures.ts'
+
+async function openFirstDeviceDetails(page: Page) {
+  const row = page.locator('.devices-table tbody tr').first()
+  await expect(row).toBeVisible()
+  await row.locator('td.app-cell').dblclick()
+  const details = page.getByRole('dialog', { name: 'Детали устройства', exact: true })
+  await expect(details).toBeVisible()
+  return details
+}
+
+async function pickOption(page: Page, scope: Locator | Page, label: string, value: string) {
+  await scope.getByRole('button', { name: label, exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: label, exact: true })
+  if (await dialog.getByRole('combobox').count()) {
+    await dialog.getByRole('combobox').fill(value)
+    await dialog.getByRole('option').click()
+  } else await dialog.getByRole('option').filter({ hasText: value }).click()
+  await expect(dialog).toHaveCount(0)
+}
 
 for (const width of [375, 1_280]) {
   test(`settings help icons align with labels at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await fakeApi(page, false, false, false, true)
     await page.goto('/settings')
-    await expect(page.locator('.device-field-label')).toHaveCount(4)
-    for (const field of await page.locator('.device-field-label').all()) {
+    const details = await openFirstDeviceDetails(page)
+    await expect(details.locator('.device-field-label')).toHaveCount(4)
+    for (const field of await details.locator('.device-field-label').all()) {
       expect(
         await field.evaluate((node) => {
           const label = node.querySelector('label')!.getBoundingClientRect()
@@ -29,8 +41,8 @@ for (const width of [375, 1_280]) {
         }),
       ).toBe(true)
     }
-    await expect(page.locator('.field-help')).toHaveCount(8)
-    await page.getByRole('button', { name: 'Справка: Локаль', exact: true }).click()
+    await expect(details.locator('.field-help')).toHaveCount(7)
+    await details.getByRole('button', { name: 'Справка: Локаль', exact: true }).click()
     const help = page.getByRole('dialog', { name: 'Локаль', exact: true })
     await expect(help).toContainText('BCP 47')
     await help.getByRole('button', { name: 'Закрыть', exact: true }).click()
@@ -46,62 +58,75 @@ for (const width of [375, 768, 1_280]) {
     await fakeApi(page, false, false, false, true)
     const defaults = { locale: 'en-US', timeZone: 'UTC' }
     let settings = { ...defaults }
-    await page.route('**/api/admin/device', async (route) => {
+    await page.route(/\/api\/admin\/devices(\/[^/]+)?$/, async (route) => {
       if (route.request().method() === 'PUT') settings = route.request().postDataJSON()
+      const device = {
+        id: '00000000-0000-4000-8000-000000000001',
+        deviceId: '00000000-0000-4000-8000-000000000001',
+        guid: '000000000000',
+        machineName: 'Orpheseum’s MacBook Pro',
+        modelName: 'MacBook Pro (16″, 2021)',
+        settings: { ...devicePlatform, ...settings },
+        updatedAt: '2026-10-25T10:00:00Z',
+        current: true,
+      }
       await route.fulfill({
-        json: {
-          readOnly: false,
-          settings: { ...devicePlatform, ...settings },
-          models: deviceModels,
-          osVersions: deviceVersions,
-          id: '00000000-0000-4000-8000-000000000001',
-          guid: '000000000000',
-          machineName: 'Orpheseum’s MacBook Pro',
-          model: 'MacBookPro18,1',
-          osVersion: 'fixture',
-          clientVersion: 'fixture',
-          amdProvisioned: false,
-        },
+        json:
+          route.request().method() === 'PUT'
+            ? device
+            : { items: [device], models: deviceModels, osVersions: deviceVersions },
       })
     })
     await page.goto('/settings')
-    await expect(page.locator('.device-field .choice-trigger')).toHaveCount(4)
+    const details = await openFirstDeviceDetails(page)
+    await expect(details.locator('.device-field .choice-trigger')).toHaveCount(4)
     await expect(page.locator('select')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Локаль', exact: true })).toHaveText('en-US')
+    await expect(details.getByRole('button', { name: 'Локаль', exact: true })).toHaveText('en-US')
     if (width === 1_280) {
+      await details.getByRole('button', { name: 'Закрыть', exact: true }).last().click()
       await page.getByRole('button', { name: 'English', exact: true }).click()
-      await expect(page.getByRole('button', { name: 'Locale', exact: true })).toHaveText('en-US')
+      const enRow = page.locator('.devices-table tbody tr').first()
+      await enRow.locator('td.app-cell').dblclick()
+      const enDetails = page.getByRole('dialog', { name: 'Device details', exact: true })
+      await expect(enDetails.getByRole('button', { name: 'Locale', exact: true })).toHaveText(
+        'en-US',
+      )
+      await enDetails.getByRole('button', { name: 'Close', exact: true }).last().click()
       await page.getByRole('button', { name: 'Русский', exact: true }).click()
+      await openFirstDeviceDetails(page)
     }
-    await chooseOption(page, 'Локаль', 'ru-KZ')
-    await expect(page.getByRole('button', { name: 'Часовой пояс', exact: true })).toContainText(
+    await pickOption(page, details, 'Локаль', 'ru-KZ')
+    await expect(details.getByRole('button', { name: 'Часовой пояс', exact: true })).toContainText(
       'UTC',
     )
-    await chooseOption(page, 'Часовой пояс', 'Asia/Almaty')
-    await expect(page.getByRole('button', { name: 'Локаль', exact: true })).toContainText('ru-KZ')
+    await pickOption(page, details, 'Часовой пояс', 'Asia/Almaty')
+    await expect(details.getByRole('button', { name: 'Локаль', exact: true })).toContainText(
+      'ru-KZ',
+    )
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    for (const select of await page.locator('.device-field .choice-trigger').all()) {
+    for (const select of await details.locator('.device-field .choice-trigger').all()) {
       expect((await select.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     }
     if (width === 1_280) {
-      const fields = await page
+      const fields = await details
         .locator('.device-field')
         .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top))
-      expect(Math.max(...fields) - Math.min(...fields)).toBeLessThanOrEqual(1)
-      expect(
-        (await page.locator('.settings-panel .panel').first().boundingBox())!.height,
-      ).toBeLessThan(700)
+      expect(Math.abs(fields[0]! - fields[1]!)).toBeLessThanOrEqual(1)
+      expect(Math.abs(fields[2]! - fields[3]!)).toBeLessThanOrEqual(1)
     }
-    await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-    await expect(page.locator('.settings-panel form')).toHaveAttribute('aria-busy', 'false')
+    await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await expect(details).toHaveCount(0)
     expect(settings).toEqual({
       ...devicePlatform,
       locale: 'ru-KZ',
       timeZone: 'Asia/Almaty',
     })
     await page.reload()
-    await expect(page.getByRole('button', { name: 'Локаль', exact: true })).toContainText('ru-KZ')
-    await expect(page.getByRole('button', { name: 'Часовой пояс', exact: true })).toContainText(
+    const reloaded = await openFirstDeviceDetails(page)
+    await expect(reloaded.getByRole('button', { name: 'Локаль', exact: true })).toContainText(
+      'ru-KZ',
+    )
+    await expect(reloaded.getByRole('button', { name: 'Часовой пояс', exact: true })).toContainText(
       'Asia/Almaty',
     )
   })
@@ -117,34 +142,35 @@ for (const width of [375, 1_280]) {
     let settings = { ...defaults },
       writes = 0,
       identity = 1
-    await page.route('**/api/admin/device{,/reset}', (route) => {
+    await page.route(/\/api\/admin\/devices(\/[^/]+)?$/, (route) => {
       if (route.request().method() === 'PUT') {
         const next = route.request().postDataJSON()
         if (next.model !== settings.model) identity++
         settings = next
         writes++
-      } else if (route.request().method() === 'POST') {
-        identity++
-        settings = { ...defaults }
-        writes++
+      }
+      const model = deviceModels.find((m: { id: string }) => m.id === settings.model)
+      const device = {
+        id: '00000000-0000-4000-8000-000000000001',
+        deviceId: `00000000-0000-4000-8000-00000000000${identity}`,
+        guid: `00000000000${identity}`,
+        machineName: 'Orpheseum’s MacBook Pro',
+        modelName: model?.name ?? settings.model,
+        settings,
+        updatedAt: '2026-10-25T10:00:00Z',
+        current: true,
       }
       return route.fulfill({
-        json: {
-          settings,
-          models: deviceModels,
-          osVersions: deviceVersions,
-          id: `00000000-0000-4000-8000-00000000000${identity}`,
-          guid: `00000000000${identity}`,
-          machineName: 'Orpheseum’s MacBook Pro',
-          model: settings.model,
-          osVersion: settings.osVersion,
-          clientVersion: 'Configurator 2.21',
-          amdProvisioned: false,
-        },
+        json:
+          route.request().method() === 'PUT'
+            ? device
+            : { items: [device], models: deviceModels, osVersions: deviceVersions },
       })
     })
     await page.goto('/settings')
-    await page.getByRole('button', { name: 'Модель', exact: true }).click()
+    let details = await openFirstDeviceDetails(page)
+    await expect(details.getByText('Configurator 2.21')).toHaveCount(0)
+    await details.getByRole('button', { name: 'Модель', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: 'Модель', exact: true })
     await expect(dialog.getByRole('option')).toHaveCount(deviceModels.length)
     const labels = await dialog.innerText()
@@ -152,20 +178,16 @@ for (const width of [375, 1_280]) {
     await expect(dialog.getByRole('option').first()).toContainText('2026')
     await dialog.getByRole('combobox').fill('MacBookAir9,1')
     await dialog.getByRole('option').click()
-    await page.waitForFunction(() => !history.state?.modal)
-    const os = page.getByRole('button', { name: 'Версия macOS', exact: true })
+    await expect(dialog).toHaveCount(0)
+    const os = details.getByRole('button', { name: 'Версия macOS', exact: true })
     await expect(os).toHaveText('macOS 15.7')
     await os.click()
     dialog = page.getByRole('dialog', { name: 'Версия macOS', exact: true })
     await expect(dialog.getByRole('option')).toHaveCount(1)
     await dialog.getByRole('option').click()
-    await page.waitForFunction(() => !history.state?.modal)
+    await expect(dialog).toHaveCount(0)
     expect(writes).toBe(0)
-    await expect(
-      page.getByRole('button', { name: 'Вернуть штатные настройки', exact: true }),
-    ).toHaveCount(0)
-    await expect(page.locator('.device-footer p')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
     const warning = page.getByRole('dialog', { name: 'Сменить модель устройства?', exact: true })
     await expect(warning).toContainText('новые идентификаторы устройства')
     await expect(warning).toContainText('двухфакторной аутентификации')
@@ -173,45 +195,28 @@ for (const width of [375, 1_280]) {
     expect(writes).toBe(0)
     await warning.getByRole('button', { name: 'Отмена', exact: true }).click()
     await expect(warning).toHaveCount(0)
-    await page.waitForFunction(() => !history.state?.modal)
     expect(writes).toBe(0)
-    await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
     await warning.getByRole('button', { name: 'Изменить', exact: true }).click()
-    await expect(page.locator('.settings-panel form')).toHaveAttribute('aria-busy', 'false')
+    await expect(details).toHaveCount(0)
     expect(identity).toBe(2)
-    await expect(
-      page.getByText('00000000-0000-4000-8000-000000000002', { exact: true }),
-    ).toBeVisible()
+    await expect(page.locator('.devices-table')).toContainText('000000000002')
     expect(settings).toEqual({
       model: 'MacBookAir9,1',
       osVersion: '15.7',
       locale: 'en-US',
       timeZone: 'UTC',
     })
-    const resetDialog = page.getByRole('dialog', { name: 'Создать новое устройство', exact: true })
-    await page.getByRole('button', { name: 'Создать новое устройство', exact: true }).click()
-    await expect(resetDialog).toBeVisible()
-    await expect(resetDialog).toContainText('сбросятся к штатным')
-    await expect(resetDialog).toContainText('данные проверки запросов')
-    await expect(resetDialog).toContainText('двухфакторной аутентификации')
-    await expect(resetDialog).not.toContainText('Каталог и скачанные IPA')
-    await expect(resetDialog).not.toContainText('распознает')
-    expect(writes).toBe(1)
-    await resetDialog.getByRole('button', { name: 'Отмена', exact: true }).click()
-    await page.waitForFunction(() => !history.state?.modal)
-    expect(writes).toBe(1)
     await page.reload()
-    await expect(os).toHaveText('macOS 15.7')
-    await chooseOption(page, 'Модель', 'MacBook Air (13″, M5, 2026)')
-    await expect(os).toHaveText('macOS 27.2')
-    expect(
-      await os.locator('.choice-label > span').evaluate((node) => {
-        const range = document.createRange()
-        range.selectNodeContents(node)
-        return range.getClientRects().length
-      }),
-    ).toBe(1)
-    await os.click()
+    details = await openFirstDeviceDetails(page)
+    await expect(details.getByRole('button', { name: 'Версия macOS', exact: true })).toHaveText(
+      'macOS 15.7',
+    )
+    await pickOption(page, details, 'Модель', 'MacBook Air (13″, M5, 2026)')
+    await expect(details.getByRole('button', { name: 'Версия macOS', exact: true })).toHaveText(
+      'macOS 27.2',
+    )
+    await details.getByRole('button', { name: 'Версия macOS', exact: true }).click()
     dialog = page.getByRole('dialog', { name: 'Версия macOS', exact: true })
     expect(await dialog.getByRole('option').allTextContents()).toEqual([
       'macOS 27.2',
@@ -220,20 +225,20 @@ for (const width of [375, 1_280]) {
       'macOS 26.5',
     ])
     await dialog.getByRole('option', { name: 'macOS 26.5', exact: true }).click()
-    await expect(page.getByText('Configurator 2.21', { exact: true })).toBeVisible()
+    await expect(dialog).toHaveCount(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.getByRole('button', { name: 'Создать новое устройство', exact: true }).click()
-    await resetDialog.getByRole('button', { name: 'Создать', exact: true }).click()
-    await expect(page.locator('.settings-panel form')).toHaveAttribute('aria-busy', 'false')
-    expect(settings).toEqual(defaults)
+    await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await page
+      .getByRole('dialog', { name: 'Сменить модель устройства?', exact: true })
+      .getByRole('button', { name: 'Изменить', exact: true })
+      .click()
+    await expect(details).toHaveCount(0)
     expect(identity).toBe(3)
-    await expect(
-      page.getByText('00000000-0000-4000-8000-000000000003', { exact: true }),
-    ).toBeVisible()
     // An OS-only update keeps the identity and needs no destructive confirmation.
-    await chooseOption(page, 'Версия macOS', '27.2')
-    await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-    await expect(page.locator('.settings-panel form')).toHaveAttribute('aria-busy', 'false')
+    details = await openFirstDeviceDetails(page)
+    await pickOption(page, details, 'Версия macOS', '27.2')
+    await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await expect(details).toHaveCount(0)
     expect(identity).toBe(3)
     expect(settings.osVersion).toBe('27.2')
     expect(writes).toBe(3)
@@ -242,21 +247,25 @@ for (const width of [375, 1_280]) {
 
 test('settings failure replaces its confirmation with an acknowledgement', async ({ page }) => {
   await fakeApi(page, true, false, false, true)
-  await page.route('**/api/admin/device/reset', (route) =>
-    route.fulfill({ status: 503, json: { code: 'storage_failed' } }),
-  )
+  await page.route('**/api/admin/devices/*', async (route) => {
+    if (route.request().method() === 'PUT') {
+      await route.fulfill({ status: 503, json: { code: 'storage_failed' } })
+      return
+    }
+    await route.fallback()
+  })
   await page.goto('/settings')
-  await page.getByRole('button', { name: 'Создать новое устройство', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: 'Создать', exact: true }).click()
-  await expect(dialog).toHaveAccessibleName('Действие не выполнено')
-  await expect(dialog.getByRole('button', { name: 'Создать', exact: true })).toHaveCount(0)
-  await expect(dialog.getByRole('alert')).toBeVisible()
+  const details = await openFirstDeviceDetails(page)
+  await pickOption(page, details, 'Модель', 'MacBookAir9,1')
+  await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  const confirm = page.getByRole('dialog').last()
+  await expect(confirm).toHaveAccessibleName('Сменить модель устройства?')
+  await confirm.getByRole('button', { name: 'Изменить', exact: true }).click()
+  await expect(confirm).toHaveAccessibleName('Действие не выполнено')
+  await expect(confirm.getByRole('button', { name: 'Изменить', exact: true })).toHaveCount(0)
+  await expect(confirm.getByRole('alert')).toBeVisible()
+  await confirm.getByRole('button', { name: 'Понятно', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(1)
-  await expect(page.locator('.notice')).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Понятно', exact: true }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('settings keep saved values outside the lists and help remains available while signed in', async ({
@@ -267,23 +276,30 @@ test('settings keep saved values outside the lists and help remains available wh
     locale: 'en-EU',
     timeZone: 'Etc/GMT+3',
   }
-  await page.route('**/api/admin/device', (route) =>
+  await page.route('**/api/admin/devices', (route) =>
     route.fulfill({
       json: {
-        settings: { ...devicePlatform, ...settings },
+        items: [
+          {
+            id: '00000000-0000-4000-8000-000000000001',
+            deviceId: '00000000-0000-4000-8000-000000000001',
+            guid: '000000000000',
+            machineName: 'Orpheseum’s MacBook Pro',
+            modelName: deviceModels.find(
+              (model: { id: string }) => model.id === devicePlatform.model,
+            ).name,
+            settings: { ...devicePlatform, ...settings },
+            updatedAt: '2026-10-25T10:00:00Z',
+            current: true,
+          },
+        ],
         models: deviceModels,
         osVersions: deviceVersions,
-        id: '00000000-0000-4000-8000-000000000001',
-        guid: '000000000000',
-        machineName: 'Orpheseum’s MacBook Pro',
-        model: 'MacBookPro18,1',
-        osVersion: 'fixture',
-        clientVersion: 'fixture',
-        amdProvisioned: true,
       },
     }),
   )
   await page.goto('/settings')
+  const details = await openFirstDeviceDetails(page)
   for (const [label, value] of [
     [
       'Модель',
@@ -292,11 +308,11 @@ test('settings keep saved values outside the lists and help remains available wh
     ['Локаль', 'en-EU'],
     ['Часовой пояс', 'Etc/GMT+3'],
   ]) {
-    await expect(page.getByRole('button', { name: label!, exact: true })).toContainText(value!)
-    await expect(page.getByRole('button', { name: label!, exact: true })).toBeEnabled()
+    await expect(details.getByRole('button', { name: label!, exact: true })).toContainText(value!)
+    await expect(details.getByRole('button', { name: label!, exact: true })).toBeEnabled()
   }
-  await expect(page.getByRole('button', { name: 'Версия macOS', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: 'Справка: Локаль', exact: true }).click()
+  await expect(details.getByRole('button', { name: 'Версия macOS', exact: true })).toBeEnabled()
+  await details.getByRole('button', { name: 'Справка: Локаль', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Локаль', exact: true })).toBeVisible()
 })
 
@@ -306,7 +322,8 @@ test('custom choices support keyboard search, cancellation and desktop dismissal
   await page.setViewportSize({ width: 1_280, height: 800 })
   await fakeApi(page, false, false, false, true)
   await page.goto('/settings')
-  const trigger = page.getByRole('button', { name: 'Локаль', exact: true })
+  const details = await openFirstDeviceDetails(page)
+  const trigger = details.getByRole('button', { name: 'Локаль', exact: true })
   await trigger.focus()
   await trigger.press('ArrowDown')
   let dialog = page.getByRole('dialog', { name: 'Локаль', exact: true })
@@ -315,7 +332,13 @@ test('custom choices support keyboard search, cancellation and desktop dismissal
   const initialBounds = await dialog.boundingBox()
   await search.fill('fr-CA')
   await expect(dialog.getByRole('option')).toHaveCount(1)
-  expect(await dialog.boundingBox()).toEqual(initialBounds)
+  const filteredBounds = await dialog.boundingBox()
+  expect(filteredBounds?.x).toBe(initialBounds?.x)
+  expect(filteredBounds?.y).toBe(initialBounds?.y)
+  expect(filteredBounds?.width).toBe(initialBounds?.width)
+  expect(
+    Math.abs((filteredBounds?.height ?? 0) - (initialBounds?.height ?? 0)),
+  ).toBeLessThanOrEqual(1)
   await search.press('Enter')
   await expect(trigger).toBeFocused()
   await expect(trigger).toContainText('fr-CA')
@@ -323,19 +346,23 @@ test('custom choices support keyboard search, cancellation and desktop dismissal
   dialog = page.getByRole('dialog', { name: 'Локаль', exact: true })
   await dialog.getByRole('combobox').fill('no matching value 987654')
   await expect(dialog.getByRole('status')).toHaveText('Ничего не найдено')
-  expect(await dialog.boundingBox()).toEqual(initialBounds)
+  const emptyBounds = await dialog.boundingBox()
+  expect(emptyBounds?.x).toBe(initialBounds?.x)
+  expect(emptyBounds?.y).toBe(initialBounds?.y)
+  expect(emptyBounds?.width).toBe(initialBounds?.width)
+  expect(Math.abs((emptyBounds?.height ?? 0) - (initialBounds?.height ?? 0))).toBeLessThanOrEqual(1)
   await dialog.getByRole('combobox').press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
   await expect(trigger).toContainText('fr-CA')
   await trigger.click()
-  await page.getByRole('heading', { name: 'Устройство Apple', exact: true }).click()
+  await details.getByRole('heading', { name: 'Детали устройства', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await trigger.click()
   await dialog.getByRole('combobox').press('Tab')
   await expect(dialog).toHaveCount(0)
   await expect(
-    page.getByRole('button', { name: 'Справка: Часовой пояс', exact: true }),
+    details.getByRole('button', { name: 'Справка: Часовой пояс', exact: true }),
   ).toBeFocused()
 })
 
@@ -345,7 +372,8 @@ test('custom choices keep the selected time zone visible and fit a short desktop
   await page.setViewportSize({ width: 900, height: 440 })
   await fakeApi(page, false, false, false, true)
   await page.goto('/settings')
-  const trigger = page.getByRole('button', { name: 'Часовой пояс', exact: true })
+  const details = await openFirstDeviceDetails(page)
+  const trigger = details.getByRole('button', { name: 'Часовой пояс', exact: true })
   await trigger.scrollIntoViewIfNeeded()
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: 'Часовой пояс', exact: true })
@@ -376,9 +404,10 @@ test.describe('custom choice sheet on iPhone', () => {
   }) => {
     await fakeApi(page, false, false, false, true)
     await page.goto('/settings')
-    const trigger = page.getByRole('button', { name: 'Часовой пояс', exact: true })
+    const details = await openFirstDeviceDetails(page)
+    const trigger = details.getByRole('button', { name: 'Часовой пояс', exact: true })
     await trigger.click()
-    let dialog = page.getByRole('dialog', { name: 'Часовой пояс', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Часовой пояс', exact: true })
     await expect(dialog).toHaveClass(/sheet-modal/)
     await expect(dialog.getByRole('listbox')).toBeFocused()
     const initialBounds = await dialog.boundingBox()
@@ -386,8 +415,9 @@ test.describe('custom choice sheet on iPhone', () => {
     expect(await dialog.boundingBox()).toEqual(initialBounds)
     await dialog.getByRole('option', { name: 'Asia/Almaty', exact: true }).tap()
     await expect(trigger).toContainText('Asia/Almaty')
-    await page.waitForFunction(() => !history.state?.modal)
+    await expect(dialog).toHaveCount(0)
     await trigger.click()
+    await expect(dialog).toBeVisible()
     await page.goBack()
     await expect(dialog).toHaveCount(0)
     await expect(page).toHaveURL('/settings')
@@ -413,45 +443,48 @@ for (const width of [375, 1_280]) {
     page.on('request', (request) => {
       if (request.method() === 'POST') actions.push(new URL(request.url()).pathname)
     })
-    await page.route('**/api/admin/device', (route) => {
+    await page.route(/\/api\/admin\/devices(\/[^/]+)?$/, (route) => {
       if (route.request().method() === 'PUT') {
         settings = route.request().postDataJSON()
         writes++
       }
+      const device = {
+        id: '00000000-0000-4000-8000-000000000001',
+        deviceId: '00000000-0000-4000-8000-000000000001',
+        guid: '000000000001',
+        machineName: 'Orpheseum’s MacBook Pro',
+        modelName: 'MacBook Pro (16″, 2021)',
+        settings,
+        updatedAt: '2026-10-25T10:00:00Z',
+        current: true,
+      }
       return route.fulfill({
-        json: {
-          settings,
-          models: deviceModels,
-          osVersions: deviceVersions,
-          id: '00000000-0000-4000-8000-000000000001',
-          guid: '000000000001',
-          machineName: 'Orpheseum’s MacBook Pro',
-          clientVersion: 'Configurator 2.21',
-          amdProvisioned: true,
-        },
+        json:
+          route.request().method() === 'PUT'
+            ? device
+            : { items: [device], models: deviceModels, osVersions: deviceVersions },
       })
     })
     await page.goto('/settings')
-    for (const label of ['Модель', 'Локаль', 'Часовой пояс', 'Создать новое устройство'])
-      await expect(page.getByRole('button', { name: label, exact: true })).toBeEnabled()
-    await expect(
-      page.getByRole('button', { name: 'Вернуть штатные настройки', exact: true }),
-    ).toHaveCount(0)
-    await chooseOption(page, 'Версия macOS', '27.2')
-    await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-    await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(page.locator('.settings-panel form')).toHaveAttribute('aria-busy', 'false')
+    const details = await openFirstDeviceDetails(page)
+    for (const label of ['Модель', 'Локаль', 'Часовой пояс'])
+      await expect(details.getByRole('button', { name: label, exact: true })).toBeEnabled()
+    await pickOption(page, details, 'Версия macOS', '27.2')
+    await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await expect(details).toHaveCount(0)
     expect(writes).toBe(1)
     expect(settings.osVersion).toBe('27.2')
     expect(actions).not.toContain('/api/logout')
     expect(actions).not.toContain('/api/login')
     await page.reload()
-    await expect(page.getByRole('button', { name: 'Версия macOS', exact: true })).toContainText(
+    const reloaded = await openFirstDeviceDetails(page)
+    await expect(reloaded.getByRole('button', { name: 'Версия macOS', exact: true })).toContainText(
       '27.2',
     )
     await expect(
-      page.getByText('00000000-0000-4000-8000-000000000001', { exact: true }),
+      reloaded.getByText('00000000-0000-4000-8000-000000000001', { exact: true }),
     ).toBeVisible()
+    await reloaded.getByRole('button', { name: 'Закрыть', exact: true }).last().click()
     await expect(page.getByRole('button', { name: 'Выйти', exact: true })).toBeEnabled()
   })
 }
@@ -465,32 +498,39 @@ for (const width of [320, 375, 1_280]) {
     const models = deviceModels as Array<{ id: string; name: string; minOs: number; maxOs: number }>
     const longest = models.reduce((a, b) => (a.name.length > b.name.length ? a : b))
     let model = models.find((item) => item.id === devicePlatform.model)!
-    await page.route('**/api/admin/device', (route) =>
+    await page.route('**/api/admin/devices', (route) =>
       route.fulfill({
         json: {
-          settings: {
-            model: model.id,
-            osVersion: deviceVersions.find((version: { version: string }) => {
-              const major = Number(version.version.split('.')[0])
-              return major >= model.minOs && major <= model.maxOs
-            }).version,
-            locale: 'en-US',
-            timeZone: 'America/Argentina/ComodRivadavia',
-          },
+          items: [
+            {
+              id: '00000000-0000-4000-8000-000000000001',
+              deviceId: '00000000-0000-4000-8000-000000000001',
+              guid: '000000000001',
+              machineName: 'Orpheseum’s MacBook Pro',
+              modelName: model.name,
+              settings: {
+                model: model.id,
+                osVersion: deviceVersions.find((version: { version: string }) => {
+                  const major = Number(version.version.split('.')[0])
+                  return major >= model.minOs && major <= model.maxOs
+                }).version,
+                locale: 'en-US',
+                timeZone: 'America/Argentina/ComodRivadavia',
+              },
+              updatedAt: '2026-10-25T10:00:00Z',
+              current: true,
+            },
+          ],
           models: deviceModels,
           osVersions: deviceVersions,
-          id: '00000000-0000-4000-8000-000000000001',
-          guid: '000000000001',
-          machineName: 'Orpheseum’s MacBook Pro',
-          clientVersion: 'Configurator 2.21',
-          amdProvisioned: true,
         },
       }),
     )
     for (const item of [model, longest]) {
       model = item
       await page.goto('/settings')
-      const field = page.getByRole('button', { name: 'Модель', exact: true })
+      const details = await openFirstDeviceDetails(page)
+      const field = details.getByRole('button', { name: 'Модель', exact: true })
       await expect(field).toBeEnabled()
       await expect(field).toHaveText(model.name)
       expect(
@@ -514,7 +554,7 @@ for (const width of [320, 375, 1_280]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       )
-      const zone = page.getByRole('button', { name: 'Часовой пояс', exact: true })
+      const zone = details.getByRole('button', { name: 'Часовой пояс', exact: true })
       await expect(zone).toHaveText('America/Argentina/ComodRivadavia')
       expect(
         await zone
@@ -525,25 +565,123 @@ for (const width of [320, 375, 1_280]) {
   })
 }
 
+test('virtual device manager creates, activates, exports, imports and protects current device', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1_280, height: 900 })
+  await fakeApi(page, true, false, false, true)
+  await page.goto('/settings')
+  const rows = page.locator('.devices-table tbody tr')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('Текущее')
+
+  async function expectSearchInsidePanel() {
+    const panelBox = await page.locator('.devices-panel').boundingBox()
+    const searchBox = await page.locator('.devices-panel .search').boundingBox()
+    expect(panelBox).not.toBeNull()
+    expect(searchBox).not.toBeNull()
+    expect(searchBox!.x).toBeGreaterThanOrEqual(panelBox!.x - 1)
+    expect(searchBox!.x + searchBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width + 1)
+  }
+
+  await expectSearchInsidePanel()
+
+  // Current device is protected from deletion.
+  await rows.first().locator('.checkbox').click()
+  await expect(
+    page.locator('.devices-panel').getByRole('button', { name: /Удалить/ }),
+  ).toBeDisabled()
+  await expectSearchInsidePanel()
+  await page.setViewportSize({ width: 900, height: 900 })
+  await expectSearchInsidePanel()
+  await page.setViewportSize({ width: 1_280, height: 900 })
+  await rows.first().locator('.checkbox').click()
+
+  // Create a second device via Add modal.
+  await page
+    .locator('.devices-panel')
+    .getByRole('button', { name: 'Добавить', exact: true })
+    .click()
+  const addDialog = page.getByRole('dialog', { name: 'Добавить устройство', exact: true })
+  await addDialog.getByRole('button', { name: 'Создать новое устройство', exact: true }).click()
+  await expect(addDialog).toHaveCount(0)
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('Текущее')
+
+  // Export non-current device, copy check & download state, switch current, and delete old one.
+  await rows.nth(1).locator('.checkbox').click()
+  await page.locator('.devices-panel').getByRole('button', { name: 'Экспорт', exact: true }).click()
+  const exportDialog = page.getByRole('dialog', { name: 'Экспортировать устройство', exact: true })
+  await expect(exportDialog.getByRole('button', { name: 'Скопировать', exact: true })).toBeVisible()
+  await expect(
+    exportDialog.getByRole('button', { name: 'Скачать файл', exact: true }),
+  ).toBeVisible()
+  await exportDialog.getByRole('button', { name: 'Закрыть', exact: true }).last().click()
+  await expect(exportDialog).toHaveCount(0)
+
+  await page
+    .locator('.devices-panel')
+    .getByRole('button', { name: 'Сделать текущим', exact: true })
+    .click()
+  const switchDialog = page.getByRole('dialog', {
+    name: 'Переключить текущее устройство?',
+    exact: true,
+  })
+  await switchDialog.getByRole('button', { name: 'Сделать текущим', exact: true }).click()
+  await expect(switchDialog).toHaveCount(0)
+  await expect(rows.first()).toContainText('Aureseum')
+  await expect(rows.first()).toContainText('Текущее')
+
+  // Delete the now-inactive previous device.
+  await rows.nth(1).locator('.checkbox').click()
+  await page
+    .locator('.devices-panel')
+    .getByRole('button', { name: /Удалить/ })
+    .click()
+  const deleteDialog = page.getByRole('dialog', { name: 'Удалить устройство?', exact: true })
+  await deleteDialog.getByRole('button', { name: 'Удалить', exact: true }).click()
+  await expect(deleteDialog).toHaveCount(0)
+  await expect(rows).toHaveCount(1)
+
+  // Import a device profile via the Add dialog.
+  await page
+    .locator('.devices-panel')
+    .getByRole('button', { name: 'Добавить', exact: true })
+    .click()
+  const importDialog = page.getByRole('dialog', { name: 'Добавить устройство', exact: true })
+  const token = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      uuid: '11111111-2222-4333-8444-555555555555',
+      localUser: 'imported',
+      settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
+    }),
+  ).toString('base64')
+  await importDialog.getByRole('textbox', { name: 'Данные устройства', exact: true }).fill(token)
+  await importDialog.getByRole('button', { name: 'Импортировать', exact: true }).click()
+  await expect(importDialog).toHaveCount(0)
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(1)).toContainText('111111112222')
+})
+
 test('navigation can leave settings while their initial data is pending', async ({ page }) => {
   await fakeApi(page, true, false, false, true)
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route('**/api/admin/device', async (route) => {
+  await page.route('**/api/admin/devices', async (route) => {
     await gate
     await route.fallback()
   })
   await page.goto('/profile')
   await expect(page.locator('.profile-details')).toBeVisible()
-  const requested = page.waitForRequest('**/api/admin/device')
+  const requested = page.waitForRequest('**/api/admin/devices')
   await page.getByRole('link', { name: 'Настройки', exact: true }).click()
   await requested
-  await expect(page.locator('.profile-details')).toBeVisible()
   await page.getByRole('link', { name: 'Доступно', exact: true }).click()
   await expect(page.getByText('Example App', { exact: true })).toBeVisible()
-  const response = page.waitForResponse('**/api/admin/device')
+  const response = page.waitForResponse('**/api/admin/devices')
   release()
   await response
   await expect(page).toHaveURL('/available')

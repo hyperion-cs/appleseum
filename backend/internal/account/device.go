@@ -3,6 +3,7 @@ package account
 import (
 	"github.com/hyperion-cs/appleseum/applekit"
 
+	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -14,18 +15,50 @@ func DeviceSettings(d applekit.DeviceSettings) wire.DeviceSettings {
 	return wire.DeviceSettings{Locale: d.LocaleTag(), TimeZone: d.TimeZone, Model: d.Model, OsVersion: d.OsVersion}
 }
 
-func DeviceProfile(p applekit.DeviceProfile) wire.DeviceProfile {
-	models, versions := applekit.DeviceModels(), applekit.MacOsVersions()
-	profile := wire.DeviceProfile{
-		Models: make([]wire.DeviceModel, len(models)), OsVersions: make([]wire.MacOsVersion, len(versions)),
-		Settings: DeviceSettings(p.Settings),
-		Id:       p.Id, Guid: p.Guid, MachineName: p.MachineName, ClientVersion: p.ClientVersion,
-	}
+func DeviceModels() []wire.DeviceModel {
+	models := applekit.DeviceModels()
+	out := make([]wire.DeviceModel, len(models))
 	for i, m := range models {
-		profile.Models[i] = wire.DeviceModel{Id: m.Id, Name: m.Name, MinOs: m.MinOs, MaxOs: m.MaxOs}
+		out[i] = wire.DeviceModel{Id: m.Id, Name: m.Name, MinOs: m.MinOs, MaxOs: m.MaxOs}
 	}
+	return out
+}
+
+func MacOsVersions() []wire.MacOsVersion {
+	versions := applekit.MacOsVersions()
+	out := make([]wire.MacOsVersion, len(versions))
 	for i, v := range versions {
-		profile.OsVersions[i] = wire.MacOsVersion{Version: v.Version}
+		out[i] = wire.MacOsVersion{Version: v.Version}
 	}
-	return profile
+	return out
+}
+
+var deviceModelNames = func() map[string]string {
+	models := applekit.DeviceModels()
+	names := make(map[string]string, len(models))
+	for _, m := range models {
+		names[m.Id] = m.Name
+	}
+	return names
+}()
+
+func deviceModelName(modelId string) string {
+	if name, ok := deviceModelNames[modelId]; ok {
+		return name
+	}
+	return modelId
+}
+
+func DeviceSummary(row db.DeviceRow, current bool) wire.DeviceSummary {
+	prof := applekit.DeviceProfileOf(row.Record)
+	return wire.DeviceSummary{
+		Id:          row.Id,
+		DeviceId:    prof.Id,
+		Guid:        prof.Guid,
+		MachineName: prof.MachineName,
+		ModelName:   deviceModelName(prof.Settings.Model),
+		Settings:    DeviceSettings(prof.Settings),
+		UpdatedAt:   row.UpdatedAt,
+		Current:     current,
+	}
 }

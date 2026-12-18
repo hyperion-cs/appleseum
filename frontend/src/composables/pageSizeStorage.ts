@@ -24,6 +24,7 @@ export type PageSizeResource =
   | 'storeDownloadVersions'
   | 'storeDetailsVersions'
   | 'hosting'
+  | 'devices'
   | 'drmKeys'
   | 'storeApps'
   | 'storeProducts'

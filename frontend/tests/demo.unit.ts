@@ -3,7 +3,9 @@ import test from 'node:test'
 import { createDemo } from '../src/api/demo.ts'
 import type {
   CatalogPage,
-  DeviceProfile,
+  DeviceExport,
+  DeviceList,
+  DeviceSummary,
   LibraryPage,
   ProfileSummary,
   State,
@@ -36,8 +38,9 @@ test('prepared data supports filtering, sorting, pagination and read-only querie
   assert.equal(profile.catalogApps, catalog.total)
   const delisted: CatalogPage = await request('/catalog?delisted=true').json()
   assert.equal(profile.delistedApps, delisted.total)
-  const device: DeviceProfile = await request('/admin/device').json()
-  assert.equal(device.readOnly, false)
+  const devices: DeviceList = await request('/admin/devices').json()
+  assert.equal(devices.items.length, 1)
+  assert.equal(devices.items[0]!.current, true)
   const library: LibraryPage = await request('/library').json()
   assert.equal(library.total, 8)
   assert.ok(library.items.every((app) => app.status === 'done'))
@@ -148,17 +151,71 @@ test('virtual hostings, profile, account and device operations stay inside the m
   assert.equal((await request('/state').json()).account, null)
   request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
   assert.equal((await request('/state').json()).account.name, 'Alex Morgan')
-  const device: DeviceProfile = await request('/admin/device').json()
-  const updated = await request('/admin/device', 'PUT', {
-    ...device.settings,
+  const deviceList: DeviceList = await request('/admin/devices').json()
+  const primary = deviceList.items[0]!
+  const updated: DeviceSummary = await request('/admin/devices/' + primary.id, 'PUT', {
+    ...primary.settings,
     timeZone: 'Europe/Paris',
   }).json()
   assert.equal(updated.settings.timeZone, 'Europe/Paris')
-  const reset = await request('/admin/device/reset', 'POST').json()
-  assert.notEqual(reset.id, device.id)
-  assert.equal(reset.guid, reset.id.replaceAll('-', '').slice(0, 12).toUpperCase())
-  assert.deepEqual(reset.settings, device.settings)
+  assert.equal(updated.deviceId, primary.deviceId)
+  assert.equal((await request('/state').json()).account.name, 'Alex Morgan')
+
+  const modelChanged: DeviceSummary = await request('/admin/devices/' + primary.id, 'PUT', {
+    ...updated.settings,
+    model: 'MacBookAir10,1',
+    osVersion: '15.7',
+  }).json()
+  assert.notEqual(modelChanged.deviceId, primary.deviceId)
+  assert.equal(
+    modelChanged.guid,
+    modelChanged.deviceId.replaceAll('-', '').slice(0, 12).toUpperCase(),
+  )
   assert.equal((await request('/state').json()).account, null)
+
+  request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
+  assert.equal((await request('/state').json()).account.name, 'Alex Morgan')
+  const created: DeviceSummary = await request('/admin/devices', 'POST').json()
+  assert.equal(created.current, false)
+
+  const activated: DeviceSummary = await request(
+    '/admin/devices/' + created.id + '/activate',
+    'POST',
+  ).json()
+  assert.equal(activated.current, true)
+  assert.equal((await request('/state').json()).account, null)
+
+  const exportedSingle: DeviceExport = await request('/admin/devices/export', 'POST', {
+    ids: [created.id],
+  }).json()
+  assert.equal(exportedSingle.count, 1)
+  assert.ok(exportedSingle.token)
+  assert.equal(exportedSingle.filename, `appleseum-device-${created.guid}.json`)
+
+  const exportedBatch: DeviceExport = await request('/admin/devices/export', 'POST', {
+    ids: [created.id, primary.id],
+  }).json()
+  assert.equal(exportedBatch.count, 2)
+  assert.equal(exportedBatch.token, '')
+  assert.equal(exportedBatch.filename, 'appleseum-devices-2.json')
+
+  const imported = await request('/admin/devices/import', 'POST', {
+    data: exportedSingle.token,
+  }).json()
+  assert.equal(imported.items.length, 1)
+  assert.equal(imported.items[0]!.deviceId, created.deviceId)
+
+  const deleteCurrent = request('/admin/devices/delete', 'POST', { ids: [created.id] })
+  assert.equal(deleteCurrent.status, 409)
+  assert.deepEqual(await deleteCurrent.json(), { code: 'device_in_use' })
+
+  const deleteOld = request('/admin/devices/delete', 'POST', { ids: [primary.id] })
+  assert.equal(deleteOld.status, 204)
+  const remaining: DeviceList = await request('/admin/devices').json()
+  assert.deepEqual(
+    remaining.items.map((item) => item.id),
+    [created.id],
+  )
   for (const [method, path] of [
     ['GET', '/future-endpoint'],
     ['POST', '/library/export'],

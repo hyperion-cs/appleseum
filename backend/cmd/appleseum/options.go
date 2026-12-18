@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/hosting"
@@ -14,6 +15,39 @@ import (
 	"appleseum/backend/internal/app"
 	"appleseum/backend/internal/product"
 )
+
+type boolFlag struct {
+	target *bool
+}
+
+func (f boolFlag) String() string {
+	if f.target == nil {
+		return "off"
+	}
+	if *f.target {
+		return "on"
+	}
+	return "off"
+}
+
+func (f boolFlag) IsBoolFlag() bool { return true }
+
+func (f boolFlag) Set(value string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "on", "true":
+		*f.target = true
+	case "0", "off", "false":
+		*f.target = false
+	default:
+		return errors.New("must be on or off")
+	}
+	return nil
+}
+
+func registerBoolFlag(flags *flag.FlagSet, target *bool, name string, def bool, usage string) {
+	*target = def
+	flags.Var(boolFlag{target: target}, name, usage)
+}
 
 // options is the validated command line.
 type options struct {
@@ -30,11 +64,11 @@ type options struct {
 func parseOptions(args []string) (options, error) {
 	var o options
 	flags := flag.NewFlagSet(product.Name, flag.ContinueOnError)
-	flags.BoolVar(&o.settings, "settings", false, "enable the settings tab and its API")
-	flags.BoolVar(&o.storeAdmin, "store-admin", false, "enable local store administration")
-	flags.Var(&o.debug, "debug", "debug mode: web (default when enabled) or raw")
-	flags.BoolVar(&o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
-	flags.BoolVar(&o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
+	registerBoolFlag(flags, &o.settings, "settings", true, "enable the settings tab and its API")
+	registerBoolFlag(flags, &o.storeAdmin, "store-admin", false, "enable local store administration")
+	flags.Var(&o.debug, "debug", "debug mode: web or raw")
+	registerBoolFlag(flags, &o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
+	registerBoolFlag(flags, &o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
 	flags.StringVar(&o.urlPrefix, "url-prefix", "", "URL path prefix behind a reverse proxy in public mode")
 	flags.BoolVar(&o.version, "version", false, "show version and exit")
 	flags.StringVar(&o.data, "data", "", "store runtime data in `PATH`")
@@ -208,19 +242,20 @@ Options:
              macOS: ~/Library/Application Support/%[1]s
              Linux, Android (Termux), iOS/iPadOS (iSH): ~/.local/share/%[4]s
 
-  --settings
+  --settings[=on|off]
     Enable the settings tab and its API.
+    Default: on
 
   --idle-timeout DURATION
     Stop the server after DURATION without HTTP requests or background work
     (Go duration such as 5m or 1h; 0 disables).
     Default: 0
 
-  --debug[=web|raw]
-    --debug or --debug=web: enable the debug tab, HTTP logs and internal errors.
-    Web logs are stored in logs/ inside the data directory.
-    --debug=raw: write process, network and database diagnostics to logs/debug.log
-    inside the data directory, without the debug tab.
+  --debug web|raw
+    web: enable the debug tab, HTTP logs and internal errors.
+         Web logs are stored in logs/ inside the data directory.
+    raw: write process, network and database diagnostics to logs/debug.log
+         inside the data directory, without the debug tab.
     Only web mode is incompatible with --public.
 
   --version
@@ -232,5 +267,7 @@ Options:
 Examples:
   %[4]s
   %[4]s --public --http 127.0.0.1:%[5]s
+
+Boolean flags accept on/off, 1/0, or true/false.
 `, product.DisplayName, product.Version, product.Tagline, product.Name, product.DefHttpPort, product.DefManifestPort)
 }

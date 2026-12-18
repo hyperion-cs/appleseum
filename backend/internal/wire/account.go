@@ -27,16 +27,42 @@ type DeviceSettings struct {
 	TimeZone  string `json:"timeZone"`
 }
 
-// DeviceProfile is the settings screen: the device's identifiers, its settings and what they may be.
-type DeviceProfile struct {
-	ReadOnly      bool           `json:"readOnly"`
-	Models        []DeviceModel  `json:"models"`
-	OsVersions    []MacOsVersion `json:"osVersions"`
-	Settings      DeviceSettings `json:"settings"`
-	Id            string         `json:"id"`
-	Guid          string         `json:"guid"`
-	MachineName   string         `json:"machineName"`
-	ClientVersion string         `json:"clientVersion"`
+// DeviceSummary describes one virtual device and its status in the current session.
+type DeviceSummary struct {
+	Id          string         `json:"id"`
+	DeviceId    string         `json:"deviceId"`
+	Guid        string         `json:"guid"`
+	MachineName string         `json:"machineName"`
+	ModelName   string         `json:"modelName"`
+	Settings    DeviceSettings `json:"settings"`
+	UpdatedAt   string         `json:"updatedAt"`
+	Current     bool           `json:"current"`
+}
+
+// DeviceList returns the session's virtual devices and valid hardware choices.
+type DeviceList struct {
+	Items      []DeviceSummary `json:"items"`
+	Models     []DeviceModel   `json:"models"`
+	OsVersions []MacOsVersion  `json:"osVersions"`
+}
+
+type DeviceImportRequest struct {
+	Data string `json:"data"`
+}
+
+type DeviceImportResult struct {
+	Items []DeviceSummary `json:"items"`
+}
+
+type DeviceIdsRequest struct {
+	Ids []string `json:"ids"`
+}
+
+type DeviceExport struct {
+	Token    string `json:"token"`
+	Json     string `json:"json"`
+	Filename string `json:"filename"`
+	Count    int    `json:"count"`
 }
 
 // DeviceModel is a Mac model and the major macOS versions it runs.

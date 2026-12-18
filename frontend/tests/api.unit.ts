@@ -101,9 +101,13 @@ test('session keys follow routes and server-reported service status', async (t) 
     ['/library/delete', 'POST'],
     ['/downloads/fixture/cancel', 'POST'],
     ['/preferences', 'PUT'],
-    ['/admin/device', 'GET'],
-    ['/admin/device', 'PUT'],
-    ['/admin/device/reset', 'POST'],
+    ['/admin/devices', 'GET'],
+    ['/admin/devices', 'POST'],
+    ['/admin/devices/import', 'POST'],
+    ['/admin/devices/export', 'POST'],
+    ['/admin/devices/delete', 'POST'],
+    ['/admin/devices/123', 'PUT'],
+    ['/admin/devices/123/activate', 'POST'],
   ] as const) {
     await request(method, path)
     assert.equal(new Headers(requests.at(-1)!.headers).has('X-Session-Key'), false, path)

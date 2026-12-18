@@ -224,7 +224,7 @@ function submitImport() {
         </div>
         <div class="drm-modal-actions">
           <button type="button" :disabled="busy" @click="fileInput?.click()">
-            {{ t.drmKeyringChooseFile }}
+            {{ t.settingsChooseFile }}
           </button>
           <button type="button" :disabled="busy" @click="emit('close')">{{ t.cancel }}</button>
           <button type="submit" class="primary" :disabled="busy || !importData.trim()">

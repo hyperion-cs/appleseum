@@ -21,7 +21,6 @@ export const ru = {
     purchase_history_authentication_required:
       'Apple не разрешила прочитать историю покупок. Для обновления списка выйдите и войдите снова.',
     invalid_device_settings: 'Проверьте модель, версию macOS, локаль и часовой пояс.',
-    device_authentication_required: 'Войдите в аккаунт, чтобы изменить сохранённое устройство.',
     read_only: 'Эта загрузка принадлежит другому аккаунту.',
     operation_unavailable: 'Действие недоступно.',
     session_key_required: 'Не удалось восстановить вход. Войдите заново.',
@@ -58,6 +57,8 @@ export const ru = {
     download_timeout: 'Скачивание не завершилось за 30 минут.',
     storage_failed: 'Не удалось сохранить данные на сервере.',
     invalid_drm_key: 'Некорректный DRM-ключ. Проверьте его и попробуйте ещё раз.',
+    invalid_device_data: 'Некорректные данные устройства. Проверьте формат и попробуйте ещё раз.',
+    device_in_use: 'Текущее устройство нельзя удалить. Сначала переключитесь на другое.',
     drm_slot_limit:
       'Заняты все 5 слотов DRM-авторизации Apple. Освободите один слот на другом Mac (App Store / iTunes) и попробуйте снова — или импортируйте готовый DRM-ключ в Настройках.',
     drm_unavailable: 'Не удалось получить DRM-ключ (FairPlay). Попробуйте ещё раз.',
@@ -134,7 +135,6 @@ export const en: typeof ru = {
     purchase_history_authentication_required:
       'Apple denied access to purchase history. Sign out and back in to refresh the list.',
     invalid_device_settings: 'Check the model, macOS version, locale and time zone.',
-    device_authentication_required: 'Sign in to change the saved device.',
     read_only: 'This download belongs to another account.',
     operation_unavailable: 'This action is unavailable.',
     session_key_required: 'Your sign-in could not be restored. Sign in again.',
@@ -171,6 +171,8 @@ export const en: typeof ru = {
     download_timeout: 'The download did not finish within 30 minutes.',
     storage_failed: 'Could not save data on this server.',
     invalid_drm_key: 'Invalid DRM key. Check it and try again.',
+    invalid_device_data: 'Invalid device data. Check the format and try again.',
+    device_in_use: 'The current device cannot be deleted. Switch to another device first.',
     drm_slot_limit:
       'All 5 Apple DRM authorization slots are in use. Deauthorize another Mac (App Store / iTunes) and try again — or import an existing DRM key in Settings.',
     drm_unavailable: 'Could not obtain the FairPlay DRM key. Please try again.',

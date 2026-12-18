@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxJsonBytes = 131_072
+	maxJsonBytes = 524_288
 )
 
 // statuses gives every code one HTTP status; a code not listed is a conflict
@@ -29,6 +29,7 @@ var statuses = map[fault.Code]int{
 	fault.InvalidCredentials:    http.StatusBadRequest,
 	fault.InvalidIpa:            http.StatusBadRequest,
 	fault.InvalidDrmKey:         http.StatusBadRequest,
+	fault.InvalidDeviceData:     http.StatusBadRequest,
 	fault.InvalidDeviceSettings: http.StatusBadRequest,
 	fault.ImportFailed:          http.StatusBadRequest,
 
@@ -45,9 +46,8 @@ var statuses = map[fault.Code]int{
 	fault.StoreTokenRequired:            http.StatusUnauthorized,
 	fault.StoreTokenRejected:            http.StatusUnauthorized,
 
-	fault.ReadOnly:                     http.StatusForbidden,
-	fault.DeviceAuthenticationRequired: http.StatusForbidden,
-	fault.NotFound:                     http.StatusNotFound,
+	fault.ReadOnly:                       http.StatusForbidden,
+	fault.NotFound:                       http.StatusNotFound,
 	fault.StoreInvalidTag:              http.StatusBadRequest,
 	fault.StoreInvalidCategory:         http.StatusBadRequest,
 	fault.StoreInvalidProduct:          http.StatusBadRequest,

@@ -551,12 +551,15 @@ func TestAnnouncePublicUrlPrefix(t *testing.T) {
 				if strings.Contains(text, "URL prefix:") {
 					t.Fatalf("unexpected URL prefix line:\n%s", text)
 				}
+				if !strings.Contains(text, "Settings disabled\n") {
+					t.Fatalf("missing Settings disabled line:\n%s", text)
+				}
 			} else {
 				if !strings.Contains(text, "URL prefix: /app\n") {
 					t.Fatalf("missing URL prefix line:\n%s", text)
 				}
-				if !strings.Contains(text, "Settings enabled: /app/settings\n") {
-					t.Fatalf("missing prefixed settings line:\n%s", text)
+				if strings.Contains(text, "Settings enabled") || strings.Contains(text, "Settings disabled") {
+					t.Fatalf("unexpected settings status line:\n%s", text)
 				}
 			}
 		})

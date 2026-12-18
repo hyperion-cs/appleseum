@@ -1,50 +1,74 @@
-// Virtual device settings.
+// Virtual device settings and DRM keyring.
 export const ru = {
   settingsLoading: 'Загрузка настроек…',
-  deviceTitle: 'Устройство Apple',
+  deviceTitle: 'Виртуальные устройства Apple',
   deviceDescription:
-    'Профиль виртуального устройства для входа и запросов к Apple. Создаётся автоматически; обычно менять ничего не нужно.',
+    'Профили виртуальных устройств для запросов к Apple. Можно перенести на другое физическое устройство, чтобы не создавать лишние устройства в аккаунте и избежать повторной 2FA.',
   deviceIdentity: 'Идентификаторы и совместимость',
-  deviceAuthenticationRequired: 'Войдите в аккаунт, чтобы изменить сохранённое устройство.',
-  deviceSessionsEnd: 'Все сессии этого устройства будут завершены.',
+  deviceSessionsEnd: 'Текущая сессия аккаунта будет завершена.',
   deviceModel: 'Модель',
-  deviceSoftware: 'Клиент',
   deviceOs: 'Версия macOS',
   deviceOsHelp:
-    'Версия macOS виртуального устройства. Список зависит от модели; номер сборки подставляется автоматически. Можно менять без выхода: идентификаторы устройства и сессия сохраняются.',
+    'Список зависит от модели; номер сборки подставляется автоматически. Можно менять без потери сессии: идентификаторы устройства сохраняются.',
   deviceId: 'ID устройства',
   deviceIdHelp:
-    'Идентификатор виртуального устройства, от имени которого утилита обращается к Apple. Создаётся автоматически и сохраняется между запусками; меняется при смене модели или кнопкой "Создать новое устройство".',
+    'Уникальный идентификатор виртуального устройства. Создаётся автоматически и сохраняется между запусками; меняется при смене модели.',
   deviceGuidHelp:
-    'Короткий идентификатор того же виртуального устройства для запросов и скачиваний. Вычисляется из ID устройства и меняется вместе с ним.',
+    'Короткий идентификатор виртуального устройства. Вычисляется из ID устройства и меняется вместе с ним.',
   deviceName: 'Имя устройства',
   deviceNameHelp:
-    'Имя виртуального устройства, которое передаётся в Apple при авторизации машины. Вычисляется из ID устройства и модели и меняется вместе с ними.',
+    'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства и модели и меняется вместе с ними.',
   deviceModelHelp:
-    'Модель виртуального устройства, которую утилита сообщает Apple. В списке — ноутбуки с поддержкой Configurator 2.21, от новых к старым. Смена модели создаёт новое устройство после подтверждения.',
-  deviceSoftwareHelp:
-    'Версия Configurator фиксирована: по его протоколу утилита обращается к Apple.',
+    'Поддерживаемые модели ноутбуков, от новых к старым. Смена модели создаёт новые идентификаторы после подтверждения.',
   deviceLocale: 'Локаль',
   deviceLocaleHelp:
     'Язык и регион виртуального устройства в формате BCP 47. Не меняет регион App Store вашего аккаунта.',
   deviceTimeZone: 'Часовой пояс',
-  deviceTimeZoneHelp: 'Часовой пояс, который утилита передаёт в Apple.',
+  deviceTimeZoneHelp: 'Часовой пояс виртуального устройства.',
   saveSettings: 'Сохранить',
   deviceModelChange: 'Сменить модель устройства?',
   deviceChange: 'Изменить',
   deviceModelChangeConfirm:
     'Смена модели создаст новые идентификаторы устройства и удалит данные проверки запросов. При следующем входе Apple может повторно запросить код двухфакторной аутентификации.',
-  deviceNew: 'Создать новое устройство',
-  deviceCreate: 'Создать',
-  deviceNewConfirm:
-    'Настройки устройства сбросятся к штатным, ID устройства и GUID будут заменены, а данные проверки запросов удалены. При следующем входе Apple может повторно запросить код двухфакторной аутентификации.',
+  devicesEmpty: 'Виртуальных устройств пока нет.',
+  devicesSearch: 'Поиск устройств',
+  devicesCurrentBadge: 'Текущее',
+  devicesUpdatedAt: 'Обновлён',
+  devicesAdd: 'Добавить',
+  devicesDetails: 'Детали',
+  devicesSetCurrent: 'Сделать текущим',
+  devicesExport: 'Экспорт',
+  devicesAddTitle: 'Добавить устройство',
+  devicesAddCreateHint:
+    'Создать новый чистый профиль виртуального устройства со случайными идентификаторами.',
+  devicesAddCreate: 'Создать новое устройство',
+  devicesImportHeading: 'Импортировать готовое устройство',
+  devicesImportData: 'Данные устройства',
+  devicesImportHint:
+    'Вставьте скопированный профиль или выберите файл .json (одно или несколько устройств).',
+  devicesImportAction: 'Импортировать',
+  devicesExportTitle: (count: number) =>
+    count === 1 ? 'Экспортировать устройство' : `Экспортировать устройства (${count} шт.)`,
+  devicesExportHintSingle:
+    'Профиль включает идентификаторы и состояние авторизации устройства. Скопируйте данные или сохраните файл .json.',
+  devicesExportHintBatch: (count: number) =>
+    `Выбрано устройств: ${count}. Сохраните их в общий файл .json для переноса или резервной копии.`,
+  devicesDetailsTitle: 'Детали устройства',
+  devicesSetCurrentTitle: 'Переключить текущее устройство?',
+  devicesSetCurrentConfirm:
+    'Выбранное устройство станет активным для запросов к Apple. Текущая сессия аккаунта будет завершена.',
+  devicesDeleteSelectedTitle: (count: number) =>
+    count === 1 ? 'Удалить устройство?' : `Удалить выбранные устройства (${count} шт.)?`,
+  devicesDeleteConfirmText:
+    'Выбранные профили виртуальных устройств будут удалены с сервера. Активное устройство защищено от удаления.',
   drmKeyringTitle: 'Связка DRM-ключей',
   drmKeyringDescription:
     'Сохранённые DRM-ключи аккаунтов (FairPlay). Позволяют проверять и переупаковывать приложения под нужный аккаунт.',
   drmKeyringEmpty: 'Сохранённых DRM-ключей пока нет.',
   drmKeyringAdd: 'Добавить ключ',
-  drmKeyringExport: 'Экспортировать',
+  drmKeyringExport: 'Экспорт',
   drmKeyringCurrentAccount: 'Текущий аккаунт',
+  drmKeyringCurrentBadge: 'Текущий',
   drmKeyringSourceAuto: 'Получен автоматически',
   drmKeyringSourceImported: 'Импортирован',
   drmKeyringSourceOneTime: 'Одноразовый вход',
@@ -60,56 +84,77 @@ export const ru = {
   drmKeyringImportLabel: 'Метка аккаунта (необязательно)',
   drmKeyringImportData: 'Содержимое ключа',
   drmKeyringImportHint: 'Вставьте скопированный ключ или выберите файл .json.',
-  drmKeyringChooseFile: 'Выбрать файл',
+  settingsChooseFile: 'Выбрать файл',
   drmKeyringExportTitle: 'Экспортировать DRM-ключ',
   drmKeyringExportHint:
     'Храните ключ в надёжном месте. Вы можете скопировать его в буфер обмена или сохранить в файл .json.',
-  drmKeyringCopy: 'Скопировать',
-  drmKeyringCopied: 'Скопировано',
-  drmKeyringDownloadFile: 'Скачать файл',
+  settingsCopy: 'Скопировать',
+  settingsCopied: 'Скопировано',
+  settingsDownloadFile: 'Скачать файл',
   drmKeyringDeleteConfirmText:
     'DRM-ключ (FairPlay) выбранного аккаунта будет удалён из связки на этом сервере. Скачанные .ipa и данные для привязки сохранятся.',
 }
 
 export const en: typeof ru = {
   settingsLoading: 'Loading settings…',
-  deviceTitle: 'Apple device',
+  deviceTitle: 'Apple virtual devices',
   deviceDescription:
-    'A virtual device profile for signing in and contacting Apple. Created automatically; you usually do not need to change it.',
+    'Virtual device profiles for Apple requests. You can transfer a profile to another physical device to avoid adding extra devices to your account and extra 2FA prompts.',
   deviceIdentity: 'Identifiers and compatibility',
-  deviceAuthenticationRequired: 'Sign in to change the saved device.',
-  deviceSessionsEnd: 'All sessions using this device will be signed out.',
+  deviceSessionsEnd: 'Your current account session will be signed out.',
   deviceModel: 'Model',
-  deviceSoftware: 'Client',
   deviceOs: 'macOS version',
   deviceOsHelp:
-    'The virtual device’s macOS version. Available versions depend on the model; the build number is filled in automatically. Editable without signing out: device identifiers and the session are kept.',
+    'Available versions depend on the model; the build number is filled in automatically. Editable without losing the session: device identifiers are kept.',
   deviceId: 'Device ID',
   deviceIdHelp:
-    'Identifies the virtual device this utility presents to Apple. Generated automatically and kept across restarts; replaced when changing the model or using "Create a new device".',
+    'Unique identifier of the virtual device. Generated automatically and kept across restarts; replaced when changing the model.',
   deviceGuidHelp:
-    'A short identifier for the same virtual device, used for requests and downloads. Derived from the device ID and changes with it.',
+    'Short identifier of the virtual device. Derived from the device ID and changes with it.',
   deviceName: 'Device name',
   deviceNameHelp:
-    'Name of the virtual device reported to Apple during machine authorization. Derived from the device ID and model, and changes with them.',
+    'Name of the virtual device used during machine authorization. Generated automatically from the device ID and model, and changes with them.',
   deviceModelHelp:
-    'The virtual device model reported to Apple. The list includes notebooks supporting Configurator 2.21, from newest to oldest. Changing the model creates a new device after confirmation.',
-  deviceSoftwareHelp:
-    'The Configurator version is fixed: this utility uses its protocol to communicate with Apple.',
+    'Supported laptop models, from newest to oldest. Changing the model creates new identifiers after confirmation.',
   deviceLocale: 'Locale',
   deviceLocaleHelp:
-    'Language and region of the virtual device, expressed as a BCP 47 tag. Does not change your account’s App Store region.',
+    'Language and region of the virtual device in BCP 47 format. Does not change your account’s App Store region.',
   deviceTimeZone: 'Time zone',
-  deviceTimeZoneHelp: 'Time zone reported to Apple.',
+  deviceTimeZoneHelp: 'Time zone of the virtual device.',
   saveSettings: 'Save',
   deviceModelChange: 'Change the device model?',
   deviceChange: 'Change',
   deviceModelChangeConfirm:
     'Changing the model will create new device identifiers and delete request verification data. Apple may request a two-factor authentication code again at your next sign-in.',
-  deviceNew: 'Create a new device',
-  deviceCreate: 'Create',
-  deviceNewConfirm:
-    'Device settings will be reset to defaults, the device ID and GUID will be replaced, and request verification data will be deleted. Apple may request a two-factor authentication code again at your next sign-in.',
+  devicesEmpty: 'No virtual devices saved yet.',
+  devicesSearch: 'Search devices',
+  devicesCurrentBadge: 'Current',
+  devicesUpdatedAt: 'Updated',
+  devicesAdd: 'Add',
+  devicesDetails: 'Details',
+  devicesSetCurrent: 'Set as current',
+  devicesExport: 'Export',
+  devicesAddTitle: 'Add device',
+  devicesAddCreateHint: 'Create a fresh virtual device profile with new random identifiers.',
+  devicesAddCreate: 'Create new device',
+  devicesImportHeading: 'Import existing device',
+  devicesImportData: 'Device data',
+  devicesImportHint: 'Paste a copied device profile or choose a .json file (one or more devices).',
+  devicesImportAction: 'Import',
+  devicesExportTitle: (count: number) =>
+    count === 1 ? 'Export device' : `Export devices (${count})`,
+  devicesExportHintSingle:
+    'The profile contains device identifiers and authorization state. Copy it to the clipboard or download a .json file.',
+  devicesExportHintBatch: (count: number) =>
+    `${count} devices selected. Download them as a .json file for transfer or backup.`,
+  devicesDetailsTitle: 'Device details',
+  devicesSetCurrentTitle: 'Switch current device?',
+  devicesSetCurrentConfirm:
+    'The selected device will become active for Apple requests. Your current account session will be signed out.',
+  devicesDeleteSelectedTitle: (count: number) =>
+    count === 1 ? 'Delete device?' : `Delete selected devices (${count})?`,
+  devicesDeleteConfirmText:
+    'The selected virtual device profiles will be removed from the server. The active device cannot be deleted.',
   drmKeyringTitle: 'DRM keyring',
   drmKeyringDescription:
     'Saved account DRM keys (FairPlay). Used to verify and prepare apps for target accounts.',
@@ -117,6 +162,7 @@ export const en: typeof ru = {
   drmKeyringAdd: 'Add key',
   drmKeyringExport: 'Export',
   drmKeyringCurrentAccount: 'Current account',
+  drmKeyringCurrentBadge: 'Current',
   drmKeyringSourceAuto: 'Obtained automatically',
   drmKeyringSourceImported: 'Imported',
   drmKeyringSourceOneTime: 'One-time sign-in',
@@ -132,13 +178,13 @@ export const en: typeof ru = {
   drmKeyringImportLabel: 'Account label (optional)',
   drmKeyringImportData: 'Key content',
   drmKeyringImportHint: 'Paste the copied key or choose a .json file.',
-  drmKeyringChooseFile: 'Choose file',
+  settingsChooseFile: 'Choose file',
   drmKeyringExportTitle: 'Export DRM key',
   drmKeyringExportHint:
     'Keep this key safe. You can copy it to the clipboard or download it as a .json file.',
-  drmKeyringCopy: 'Copy',
-  drmKeyringCopied: 'Copied',
-  drmKeyringDownloadFile: 'Download file',
+  settingsCopy: 'Copy',
+  settingsCopied: 'Copied',
+  settingsDownloadFile: 'Download file',
   drmKeyringDeleteConfirmText:
     'This account’s FairPlay DRM key will be removed from the server keyring. Downloaded apps and rebinding data will be kept.',
 }

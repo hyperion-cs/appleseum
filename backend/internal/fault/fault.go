@@ -26,9 +26,8 @@ const (
 	ReauthenticationFailed        Code = "reauthentication_failed"
 	PurchaseHistoryAuthentication Code = "purchase_history_authentication_required"
 
-	ReadOnly                     Code = "read_only"
-	DeviceAuthenticationRequired Code = "device_authentication_required"
-	NotFound                     Code = "not_found"
+	ReadOnly Code = "read_only"
+	NotFound Code = "not_found"
 
 	Busy              Code = "busy"
 	Canceled          Code = "canceled"
@@ -52,6 +51,8 @@ const (
 	StorageFailed         Code = "storage_failed"
 	LoginProcessingFailed Code = "login_processing_failed"
 	InvalidDrmKey         Code = "invalid_drm_key"
+	InvalidDeviceData     Code = "invalid_device_data"
+	DeviceInUse           Code = "device_in_use"
 	DrmSlotLimit          Code = "drm_slot_limit"
 	DrmKeyMissing         Code = "drm_key_missing"
 	DrmUnavailable        Code = "drm_unavailable"

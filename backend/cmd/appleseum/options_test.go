@@ -38,7 +38,13 @@ func TestParseOptions(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"--public", "--debug"},
+		{"--public", "--debug=web"},
+		{"--public", "--debug", "web"},
+		{"--debug"},
+		{"--debug=true"},
+		{"--debug=1"},
+		{"--settings=yes"},
+		{"--public=2"},
 		{"--public", "--store-admin"},
 		{"--public", "--https", "8443"},
 		{"--public", "--localhost-resolver", "auto"},
@@ -92,11 +98,36 @@ func TestParseOptions(t *testing.T) {
 		}
 	}
 	defOpts, err := parseOptions(nil)
-	if err != nil || defOpts.explicitResolver {
+	if err != nil || defOpts.explicitResolver || !defOpts.settings {
 		t.Fatalf("default options = %+v, %v", defOpts, err)
 	}
 	if err := validatePlatformOptions(defOpts, false); err != nil {
 		t.Fatalf("default options outside iSH: %v", err)
+	}
+	for _, tc := range []struct {
+		args     []string
+		settings bool
+		pub      bool
+		shared   bool
+		storeAdm bool
+	}{
+		{[]string{"--settings=off"}, false, false, false, false},
+		{[]string{"--settings=0"}, false, false, false, false},
+		{[]string{"--settings=false"}, false, false, false, false},
+		{[]string{"--settings=OFF"}, false, false, false, false},
+		{[]string{"--settings=on"}, true, false, false, false},
+		{[]string{"--settings=1"}, true, false, false, false},
+		{[]string{"--settings=true"}, true, false, false, false},
+		{[]string{"--settings"}, true, false, false, false},
+		{[]string{"--public=on", "--shared-library=1", "--settings=0"}, false, true, true, false},
+		{[]string{"--public=1", "--shared-library=ON"}, true, true, true, false},
+		{[]string{"--store-admin=on"}, true, false, false, true},
+		{[]string{"--store-admin=1", "--settings=off"}, false, false, false, true},
+	} {
+		o, err = parseOptions(tc.args)
+		if err != nil || o.settings != tc.settings || o.public != tc.pub || o.sharedLibrary != tc.shared || o.storeAdmin != tc.storeAdm {
+			t.Fatalf("parseOptions(%q) = %+v, %v (want settings=%t public=%t shared=%t storeAdmin=%t)", tc.args, o, err, tc.settings, tc.pub, tc.shared, tc.storeAdm)
+		}
 	}
 	o, err = parseOptions([]string{"--store-admin"})
 	if err != nil || !o.storeAdmin {
@@ -133,11 +164,15 @@ func TestPublicDebugOptions(t *testing.T) {
 	}{
 		{nil, "", true},
 		{[]string{"--debug=raw"}, debugRaw, true},
+		{[]string{"--debug", "raw"}, debugRaw, true},
 		{[]string{"--debug=raw", "--shared-library"}, debugRaw, true},
-		{[]string{"--debug=false"}, "", true},
 		{[]string{"--debug"}, "", false},
 		{[]string{"--debug=web"}, "", false},
+		{[]string{"--debug", "web"}, "", false},
 		{[]string{"--debug=true"}, "", false},
+		{[]string{"--debug=false"}, "", false},
+		{[]string{"--debug=1"}, "", false},
+		{[]string{"--debug=0"}, "", false},
 		{[]string{"--debug=raw", "--https", "8443"}, "", false},
 	} {
 		args := append([]string{"--public"}, tc.args...)

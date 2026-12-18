@@ -32,6 +32,8 @@ const (
 	maxNumberLength        = 32
 	maxDrmKeyImportBytes   = 65_536
 	maxDrmKeyLabelRunes    = 128
+	maxDeviceImportBytes   = 262_144
+	maxDeviceBatchSize     = 64
 	maxFilterValuesCount   = 64
 )
 
@@ -309,3 +311,15 @@ func (r RenamePackageRequest) Validate() error {
 }
 
 func (RawLogRequest) Validate() error { return nil }
+
+func (r DeviceImportRequest) Validate() error {
+	trimmed := strings.TrimSpace(r.Data)
+	if trimmed == "" || !MultilineText(trimmed, maxDeviceImportBytes) {
+		return fault.InvalidDeviceData
+	}
+	return nil
+}
+
+func (r DeviceIdsRequest) Validate() error {
+	return invalid(len(r.Ids) >= 1 && len(r.Ids) <= maxDeviceBatchSize && distinctUuids(r.Ids))
+}

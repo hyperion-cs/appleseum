@@ -240,7 +240,7 @@ for (const width of [375, 1_280]) {
       )
       for (const other of [profile, settings]) {
         await page.getByRole('link', { name: other, exact: true }).click()
-        if (other === settings) await expect(page.locator('.device-form')).toBeVisible()
+        if (other === settings) await expect(page.locator('.devices-table')).toBeVisible()
         await page.getByRole('link', { name: downloads, exact: true }).click()
         await expect(
           picker.getByRole('button', { name: new RegExp('^' + hosting) }),
@@ -380,7 +380,7 @@ test('normal mode never loads the mock; module prefetch follows hover and focus 
   await expect(page.locator('.profile-details')).toContainText('Alex Morgan')
   await page.getByRole('link', { name: 'Settings', exact: true }).focus()
   await expect.poll(() => scripts.some((path) => path.includes('SettingsView'))).toBe(true)
-  expect(apiCalls.filter((path) => path === '/api/admin/device')).toHaveLength(0)
+  expect(apiCalls.filter((path) => path === '/api/admin/devices')).toHaveLength(0)
   expect(scripts.some((path) => /\/demo[-.]/.test(path))).toBe(false)
 })
 
