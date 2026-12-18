@@ -131,7 +131,9 @@ func (b *drmAppleBackend) SignIn(_ context.Context, _ *applekit.Authenticator, l
 		owner = "100001"
 	}
 	s := &drmAppleSession{fakeApple: fakeApple{owner: owner}, backend: b}
+	b.mu.Lock()
 	b.sessions[owner] = s
+	b.mu.Unlock()
 	return s, nil
 }
 
@@ -150,6 +152,8 @@ func strconvParseTestOwner(owner string) (uint64, error) {
 }
 
 func (b *drmAppleBackend) Open(_ *applekit.Authenticator, identity db.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if s := b.sessions[identity.Owner]; s != nil {
 		return s, nil
 	}

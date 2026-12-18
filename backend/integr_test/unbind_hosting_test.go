@@ -8,16 +8,19 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 	"howett.net/plist"
 
 	"appleseum/backend/internal/account"
+	server "appleseum/backend/internal/app"
 	"appleseum/backend/internal/wire"
 )
 
@@ -655,4 +658,75 @@ func TestLegacyUnnormalizedIpaAutoNormalizesOnHostingAndExport(t *testing.T) {
 	}
 	openBytes := fetchBytes(t, h.client, h.http.URL+expOpen.Url)
 	assertArchiveBytesNormalized(t, "exported-open.ipa", openBytes)
+}
+
+func TestPublicSharedPortableHostingSameTargetAccountAcrossOwners(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backend := &multiAccountDrmBackend{drmAppleBackend: newDrmAppleBackend()}
+	app, err := newTestServer(server.Config{
+		DataDir:       dir,
+		Public:        true,
+		SharedLibrary: true,
+		Admin:         true,
+		Apple:         backend,
+		Artwork:       func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(app.Handler())
+	defer func() { ts.Close(); app.Close() }()
+
+	one, two := newBrowser(t, ts), newBrowser(t, ts)
+	one.request("POST", "/api/login", wire.LoginRequest{Email: "800001@example.test", Password: "fixture", Remember: true}, 401, nil)
+	one.request("POST", "/api/login", wire.LoginRequest{Email: "800001@example.test", Password: "fixture", Code: "123456", Remember: true}, 200, nil)
+	two.request("POST", "/api/login", wire.LoginRequest{Email: "800002@example.test", Password: "fixture", Remember: true}, 401, nil)
+	two.request("POST", "/api/login", wire.LoginRequest{Email: "800002@example.test", Password: "fixture", Code: "123456", Remember: true}, 200, nil)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var profile wire.ProfileSummary
+		one.request("GET", "/api/profile", nil, 200, &profile)
+		if profile.Drm.Status == wire.DrmReady {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("one DRM key did not become ready: %+v", profile.Drm)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	raw := detailsAndBoundIpaFixture(t, "com.example.sharedtarget", "Shared Target App", uint32(800_001), 5, modelKeyForTestAccount(800_001), "800001@example.test")
+	r := importRequest(t, ts.URL, one.csrf, "bound.ipa", raw)
+	r.Host = publicHost
+	r.Header.Set("Origin", "https://"+publicHost)
+	r.Header.Set("X-Session-Key", one.key)
+	pkgId := doImport(t, one.client, r, 201)
+	one.request("POST", "/api/library/unbind/"+pkgId, nil, 200, nil)
+
+	var exported wire.DrmKeyExport
+	one.request("POST", "/api/drm-keys/800001/export", nil, 200, &exported)
+	two.request("POST", "/api/drm-keys/import", wire.DrmKeyImportRequest{Data: exported.Token}, 200, nil)
+
+	var hostingOne, hostingTwo wire.Hosting
+	one.request("POST", "/api/hostings", wire.HostingRequest{Ids: []string{pkgId}, TargetDsid: "800001"}, 201, &hostingOne)
+	two.request("POST", "/api/hostings", wire.HostingRequest{Ids: []string{pkgId}, TargetDsid: "800001"}, 201, &hostingTwo)
+	if hostingOne.Id == "" || hostingTwo.Id == "" || hostingOne.Id == hostingTwo.Id {
+		t.Fatalf("expected distinct hostings for different owners, got %+v and %+v", hostingOne, hostingTwo)
+	}
+
+	for _, b := range []*browser{one, two} {
+		var failure struct{ Code string }
+		b.request("POST", "/api/hostings", wire.HostingRequest{Ids: []string{pkgId}, TargetDsid: "800001"}, 409, &failure)
+		if failure.Code != "hosting_duplicate" {
+			t.Fatalf("expected hosting_duplicate for repeated hosting, got %+v", failure)
+		}
+	}
+
+	if one.state().HostingCount != 1 || two.state().HostingCount != 1 {
+		t.Fatalf("unexpected hosting counts: one=%d two=%d", one.state().HostingCount, two.state().HostingCount)
+	}
 }

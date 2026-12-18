@@ -55,77 +55,85 @@ func TestHostingsRejectExactSetsAndAllowOverlap(t *testing.T) {
 	}
 }
 
-func TestConcurrentBrowserHostingRequestsCreateOneHosting(t *testing.T) {
+func TestConcurrentBrowserHostingRequests(t *testing.T) {
 	const count = 8
 
-	_, ts, _ := publicAppWithSharedApps(t, true)
-	one, two := newBrowser(t, ts), newBrowser(t, ts)
-	one.login("one@example.test", "fixture")
-	two.login("two@example.test", "fixture")
-	item := one.download("1")
-	browsers := []*browser{one, two}
-	body, err := json.Marshal(wire.Selection{Ids: []string{item.Id}})
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name        string
+		secondLogin string
+		wantCreated int
+	}{
+		{name: "same owner creates one hosting", secondLogin: "one@example.test", wantCreated: 1},
+		{name: "different owners create independent hostings", secondLogin: "two@example.test", wantCreated: 2},
 	}
-	type result struct {
-		status  int
-		hosting wire.Hosting
-		code    string
-		err     error
-	}
-	start, results := make(chan struct{}), make(chan result, count)
-	for i := range count {
-		b := browsers[i%len(browsers)]
-		go func() {
-			<-start
-			request, err := http.NewRequest("POST", ts.URL+"/api/hostings", bytes.NewReader(body))
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, ts, _ := publicAppWithSharedApps(t, true)
+			one, two := newBrowser(t, ts), newBrowser(t, ts)
+			one.login("one@example.test", "fixture")
+			two.login(tc.secondLogin, "fixture")
+			item := one.download("1")
+			browsers := []*browser{one, two}
+			body, err := json.Marshal(wire.Selection{Ids: []string{item.Id}})
 			if err != nil {
-				results <- result{err: err}
-				return
+				t.Fatal(err)
 			}
-			request.Header.Set("Content-Type", "application/json")
-			request.Host = publicHost
-			request.Header.Set("Origin", "https://"+publicHost)
-			request.Header.Set("X-CSRF-Token", b.csrf)
-			response, err := b.client.Do(request)
-			if err != nil {
-				results <- result{err: err}
-				return
+			type result struct {
+				status  int
+				hosting wire.Hosting
+				code    string
+				err     error
 			}
-			defer response.Body.Close()
-			got := result{status: response.StatusCode}
-			if response.StatusCode == 409 {
-				var failure struct{ Code string }
-				got.err = json.NewDecoder(response.Body).Decode(&failure)
-				got.code = failure.Code
-			} else {
-				got.err = json.NewDecoder(response.Body).Decode(&got.hosting)
+			start, results := make(chan struct{}), make(chan result, count)
+			for i := range count {
+				b := browsers[i%len(browsers)]
+				go func() {
+					<-start
+					request, err := http.NewRequest("POST", ts.URL+"/api/hostings", bytes.NewReader(body))
+					if err != nil {
+						results <- result{err: err}
+						return
+					}
+					request.Header.Set("Content-Type", "application/json")
+					request.Host = publicHost
+					request.Header.Set("Origin", "https://"+publicHost)
+					request.Header.Set("X-CSRF-Token", b.csrf)
+					response, err := b.client.Do(request)
+					if err != nil {
+						results <- result{err: err}
+						return
+					}
+					defer response.Body.Close()
+					got := result{status: response.StatusCode}
+					if response.StatusCode == 409 {
+						var failure struct{ Code string }
+						got.err = json.NewDecoder(response.Body).Decode(&failure)
+						got.code = failure.Code
+					} else {
+						got.err = json.NewDecoder(response.Body).Decode(&got.hosting)
+					}
+					results <- got
+				}()
 			}
-			results <- got
-		}()
-	}
-	close(start)
-	created, blocked, hostingId := 0, 0, ""
-	for range count {
-		got := <-results
-		if got.err == nil && got.status == 409 && got.code == "hosting_duplicate" {
-			blocked++
-			continue
-		}
-		if got.err != nil || got.status != 201 || got.hosting.Id == "" {
-			t.Fatalf("concurrent hosting failed: %+v", got)
-		}
-		if got.status == 201 {
-			created++
-		}
-		if hostingId != "" && got.hosting.Id != hostingId {
-			t.Fatal("concurrent requests created different hostings")
-		}
-		hostingId = got.hosting.Id
-	}
-	hostings := one.state().HostingCount + two.state().HostingCount
-	if created != 1 || hostings != 1 || blocked != count-1 {
-		t.Fatalf("expected one creator and rejected all duplicate requests, got %d creations, %d active hostings and %d rejections", created, hostings, blocked)
+			close(start)
+			created, blocked := 0, 0
+			hostingIds := make(map[string]bool)
+			for range count {
+				got := <-results
+				if got.err == nil && got.status == 409 && got.code == "hosting_duplicate" {
+					blocked++
+					continue
+				}
+				if got.err != nil || got.status != 201 || got.hosting.Id == "" {
+					t.Fatalf("concurrent hosting failed: %+v", got)
+				}
+				created++
+				hostingIds[got.hosting.Id] = true
+			}
+			if created != tc.wantCreated || len(hostingIds) != tc.wantCreated || blocked != count-tc.wantCreated || one.state().HostingCount != 1 || two.state().HostingCount != 1 {
+				t.Fatalf("unexpected concurrent hosting result: created=%d unique=%d blocked=%d counts=(%d,%d)", created, len(hostingIds), blocked, one.state().HostingCount, two.state().HostingCount)
+			}
+		})
 	}
 }

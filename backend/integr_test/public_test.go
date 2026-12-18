@@ -212,11 +212,15 @@ func TestPublicManifestUrlsAndMultipleHostings(t *testing.T) {
 	one.login("one@example.test", "fixture")
 	two.login("two@example.test", "fixture")
 	item := one.download("1")
-	var first, second wire.Hosting
+	var first, twoSame, second wire.Hosting
 	one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &first)
+	two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &twoSame)
+	if twoSame.Id == first.Id || twoSame.Count != 1 {
+		t.Fatal("different owners must create independent hostings for the same file")
+	}
 	rawDuplicate := two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 409, nil)
 	if !bytes.Contains(rawDuplicate, []byte("hosting_duplicate")) {
-		t.Fatal("duplicate hosting was not rejected")
+		t.Fatal("second owner's duplicate hosting was not rejected")
 	}
 	rawDuplicate = one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 409, nil)
 	if !bytes.Contains(rawDuplicate, []byte("hosting_duplicate")) {
@@ -225,10 +229,10 @@ func TestPublicManifestUrlsAndMultipleHostings(t *testing.T) {
 	other := two.download("2")
 	two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id, other.Id}}, 201, &second)
 	two.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{first.Id}}, 404, nil)
-	if first.Id == second.Id || first.Count != 1 || second.Count != 2 {
+	if first.Id == second.Id || twoSame.Id == second.Id || first.Count != 1 || second.Count != 2 {
 		t.Fatal("overlapping sets must remain independent hostings")
 	}
-	if one.state().HostingCount != 1 || two.state().HostingCount != 1 {
+	if one.state().HostingCount != 1 || two.state().HostingCount != 2 {
 		t.Fatal("deduplication changed hosting visibility or ownership")
 	}
 	link, err := url.Parse(first.Url)

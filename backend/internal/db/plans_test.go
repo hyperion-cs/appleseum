@@ -26,7 +26,7 @@ func TestCurrentQueryPlans(t *testing.T) {
 		query, args := versionPageSql(scope, 1, paging.Page{Limit: 5, After: &paging.Key{Id: "5", Value: 5}, Back: back})
 		assertQueryPlan(t, s.conn, query, args, "app_versions_position")
 	}
-	assertQueryPlan(t, s.conn, duplicateHostingSql, []any{"fixture", "", 1, jsonArray[string]{"fixture"}}, "hosting_packages_package")
+	assertQueryPlan(t, s.conn, duplicateHostingSql, []any{"fixture", "local", "", 1, jsonArray[string]{"fixture"}}, "hosting_packages_package")
 	assertQueryPlan(t, s.conn, "SELECT DISTINCT icon FROM app_assets", nil, "app_assets_icon")
 	assertQueryPlan(t, s.conn, "SELECT app_id,is_ios FROM app_platforms WHERE account_id=?", []any{"fixture"}, "app_platforms")
 	assertQueryPlan(t, s.conn, "SELECT EXISTS(SELECT 1 FROM packages WHERE blob_sha256=? AND blob_sha256!='')", []any{strings.Repeat("a", 64)}, "packages_blob_sha256")

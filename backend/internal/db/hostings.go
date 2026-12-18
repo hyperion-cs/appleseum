@@ -14,7 +14,7 @@ import (
 const (
 	duplicateHostingSql = `SELECT 1 FROM hosting_packages candidate
  JOIN hostings h ON h.id=candidate.hosting_id
- WHERE candidate.package_id=? AND h.target_dsid=?
+ WHERE candidate.package_id=? AND h.owner_id=? AND h.target_dsid=?
  AND (SELECT count(*) FROM hosting_packages WHERE hosting_id=candidate.hosting_id)=?
  AND NOT EXISTS(SELECT 1 FROM hosting_packages hp WHERE hp.hosting_id=candidate.hosting_id
  AND hp.package_id NOT IN (SELECT value FROM json_each(?)))`
@@ -159,7 +159,7 @@ type NewHosting struct {
 // CreateHosting checks the duplicate and the owner's limit in the same transaction as the insert.
 func (d *Db) CreateHosting(ctx context.Context, h NewHosting) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		duplicate, err := exists(ctx, tx, duplicateHostingSql, h.Packages[0], h.TargetDsid, len(h.Packages), jsonArray[string](h.Packages))
+		duplicate, err := exists(ctx, tx, duplicateHostingSql, h.Packages[0], h.Owner, h.TargetDsid, len(h.Packages), jsonArray[string](h.Packages))
 		if err != nil {
 			return err
 		}
