@@ -288,7 +288,9 @@ docker compose -f compose.local.yaml up -d
 Appleseum написан на чистом [Go](https://en.wikipedia.org/wiki/Go_%28programming_language%29) и распространяется одним небольшим самодостаточным исполняемым файлом. Способы установки описаны в [соответствующем разделе](#3-install).
 
 #### <a name="6.11-internals"></a> [6.11.](#6.11-internals) Где узнать больше о внутреннем устройстве Appleseum?
-- [Статья на Хабре](https://habr.com/ru/articles/1109020/) [[зеркало в Gist](https://gist.github.com/hyperion-cs/0e22b34837b834e43de1e99f92e7ad7a)]
+Напр., в серии статей на Хабре:
+- [Запретный плод: возвращаем на iOS делистнутые из App Store приложения без кабеля](https://habr.com/ru/articles/1109020/) [[зеркало в Gist](https://gist.github.com/hyperion-cs/0e22b34837b834e43de1e99f92e7ad7a)];
+- [Свой ларёк за забором App Store: отвязываем .ipa от DRM и собираем народный стор для iOS без джейлбрейка](https://habr.com/ru/articles/1119518/) [[зеркало в Gist](https://gist.github.com/hyperion-cs/4b6f72b025b7d07c10f86018922a1b5d)].
 
 #### <a name="6.12-build-from-source"></a> [6.12.](#6.12-build-from-source) Как собрать Appleseum из исходников?
 В этом вопросе можно ориентироваться на [файл релизной сборки](.github/workflows/release.yml).
