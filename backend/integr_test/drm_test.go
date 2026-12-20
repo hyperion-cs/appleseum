@@ -82,6 +82,7 @@ func (s *drmAppleSession) PrepareDownload(ctx context.Context, id int64, version
 type drmAppleBackend struct {
 	fetches      atomic.Int32
 	limitErr     atomic.Bool
+	noKeysErr    atomic.Bool
 	mu           sync.Mutex
 	customKeys   []applekit.FairPlayKey
 	downloadSinf []byte
@@ -166,6 +167,9 @@ func (b *drmAppleBackend) FetchFairPlayKeys(_ context.Context, _ *applekit.Authe
 	b.fetches.Add(1)
 	if b.limitErr.Load() {
 		return applekit.FairPlayAccountKeys{}, applekit.ErrMachineAuthorizationLimit
+	}
+	if b.noKeysErr.Load() {
+		return applekit.FairPlayAccountKeys{}, applekit.ErrAccountDrmKeysAbsent
 	}
 	dsid, err := strconvParseTestOwner(s.OwnerId())
 	if err != nil {
@@ -287,6 +291,27 @@ func TestDrmSlotLimitAndRetry(t *testing.T) {
 
 	// Free one slot -> Retry succeeds.
 	backend.limitErr.Store(false)
+	h.request(t, "POST", "/api/drm-keys/retry", nil, 202, nil)
+	profile = waitDrmStatus(t, h, wire.DrmReady)
+	if backend.fetches.Load() != 2 || len(profile.Drm.KeyIds) != 2 {
+		t.Fatalf("expected retry to fetch keys cleanly, fetches=%d profile=%+v", backend.fetches.Load(), profile.Drm)
+	}
+}
+
+func TestDrmNoAccountKeysAndRetry(t *testing.T) {
+	backend := newDrmAppleBackend()
+	backend.noKeysErr.Store(true)
+	h := launchDrmHarness(t, t.TempDir(), false, backend)
+	defer h.close()
+
+	h.login(t, "300002")
+	profile := waitDrmStatus(t, h, wire.DrmFailed)
+	if profile.Drm.Error != "drm_no_account_keys" || backend.fetches.Load() != 1 {
+		t.Fatalf("expected drm_no_account_keys with 1 fetch, got status=%+v fetches=%d", profile.Drm, backend.fetches.Load())
+	}
+
+	// After installing an App Store app outside Appleseum -> Retry succeeds.
+	backend.noKeysErr.Store(false)
 	h.request(t, "POST", "/api/drm-keys/retry", nil, 202, nil)
 	profile = waitDrmStatus(t, h, wire.DrmReady)
 	if backend.fetches.Load() != 2 || len(profile.Drm.KeyIds) != 2 {

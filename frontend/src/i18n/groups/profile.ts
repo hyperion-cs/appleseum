@@ -8,6 +8,7 @@ export const ru = {
   profileDrmPending: 'Получаем в фоне…',
   profileDrmLimit: 'Не получен: занято 5 / 5 слотов',
   profileDrmFailed: 'Не удалось получить',
+  profileDrmAbsentInAccount: 'Не найдены в аккаунте',
   profileDrmAbsent: 'Отсутствует',
   profileDrmRetry: 'Получить',
   profileDrmLimitHint:
@@ -32,6 +33,7 @@ export const en: typeof ru = {
   profileDrmPending: 'Obtaining in background…',
   profileDrmLimit: 'Not obtained: 5 / 5 slots used',
   profileDrmFailed: 'Failed to obtain',
+  profileDrmAbsentInAccount: 'Not found in account',
   profileDrmAbsent: 'Absent',
   profileDrmRetry: 'Get',
   profileDrmLimitHint:

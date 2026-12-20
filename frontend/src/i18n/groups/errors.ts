@@ -61,6 +61,8 @@ export const ru = {
     device_in_use: 'Текущее устройство нельзя удалить. Сначала переключитесь на другое.',
     drm_slot_limit:
       'Заняты все 5 слотов DRM-авторизации Apple. Освободите один слот на другом Mac (App Store / iTunes) и попробуйте снова — или импортируйте готовый DRM-ключ в Настройках.',
+    drm_no_account_keys:
+      'В аккаунте не обнаружено DRM-ключей. Установите любое приложение из App Store вне Appleseum — утилита пока не умеет оформлять покупки — и повторите попытку.',
     drm_unavailable: 'Не удалось получить DRM-ключ (FairPlay). Попробуйте ещё раз.',
     drm_key_missing:
       'Не найден сохранённый DRM-ключ для этого аккаунта. Получите или импортируйте ключ в Настройках.',
@@ -175,6 +177,8 @@ export const en: typeof ru = {
     device_in_use: 'The current device cannot be deleted. Switch to another device first.',
     drm_slot_limit:
       'All 5 Apple DRM authorization slots are in use. Deauthorize another Mac (App Store / iTunes) and try again — or import an existing DRM key in Settings.',
+    drm_no_account_keys:
+      'No DRM keys were found in this account. Install any App Store app outside Appleseum — it cannot make new purchases yet — then try again.',
     drm_unavailable: 'Could not obtain the FairPlay DRM key. Please try again.',
     drm_key_missing: 'No saved DRM key found for this account. Fetch or import a key in Settings.',
     server_unavailable: 'The server is shutting down or busy. Try again shortly.',

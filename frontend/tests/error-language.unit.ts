@@ -79,6 +79,16 @@ test('password rejection asks for a corrected password in both languages', () =>
       message.value,
       'Apple временно ограничила отправку кодов (возможно, из-за частых попыток).',
     )
+    code.value = 'drm_no_account_keys'
+    assert.equal(
+      message.value,
+      'В аккаунте не обнаружено DRM-ключей. Установите любое приложение из App Store вне Appleseum — утилита пока не умеет оформлять покупки — и повторите попытку.',
+    )
+    language.value = 'en'
+    assert.equal(
+      message.value,
+      'No DRM keys were found in this account. Install any App Store app outside Appleseum — it cannot make new purchases yet — then try again.',
+    )
   } finally {
     language.value = previous
   }

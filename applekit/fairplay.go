@@ -14,6 +14,7 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/fairplay/keybag"
 	"github.com/hyperion-cs/appleseum/applekit/internal/fairplay/sidb"
 	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
+	"github.com/hyperion-cs/appleseum/applekit/internal/plistutil"
 )
 
 const (
@@ -23,6 +24,8 @@ const (
 var (
 	// ErrMachineAuthorizationLimit indicates Apple rejected machine authorization because 5 devices are already authorized.
 	ErrMachineAuthorizationLimit = errors.New("maximum authorized computers reached")
+	// ErrAccountDrmKeysAbsent indicates Apple accepted machine authorization (status=0) but returned no FairPlay keybag.
+	ErrAccountDrmKeysAbsent = errors.New("machine authorization succeeded without keybag")
 )
 
 // FairPlayKey holds one FairPlay model key recovered from an account's enrolled SIDB.
@@ -113,9 +116,9 @@ func (a *Authenticator) FetchFairPlayKeys(ctx context.Context, c *Client, machin
 		return FairPlayAccountKeys{}, err
 	}
 
-	keybagBytes, _ := fields["keybag"].([]byte)
-	if len(keybagBytes) == 0 {
-		return FairPlayAccountKeys{}, errors.New("machine authorization succeeded without keybag")
+	keybagBytes, err := machineAuthorizationKeybag(fields)
+	if err != nil {
+		return FairPlayAccountKeys{}, err
 	}
 
 	sidbBytes, err := keybag.Import(keybagBytes, payload, hardware, dsid)
@@ -154,6 +157,16 @@ func (a *Authenticator) FetchFairPlayKeys(ctx context.Context, c *Client, machin
 		rawKeys[i].Clear()
 	}
 	return out, nil
+}
+
+func machineAuthorizationKeybag(fields map[string]any) ([]byte, error) {
+	if keybagBytes, _ := fields["keybag"].([]byte); len(keybagBytes) > 0 {
+		return keybagBytes, nil
+	}
+	if status, ok := plistutil.Int64(fields["status"]); ok && status == 0 {
+		return nil, ErrAccountDrmKeysAbsent
+	}
+	return nil, errors.New("machine authorization succeeded without keybag")
 }
 
 func classifyMachineAuthorizationError(status int, fields map[string]any) error {

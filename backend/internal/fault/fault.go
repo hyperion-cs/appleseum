@@ -54,6 +54,7 @@ const (
 	InvalidDeviceData     Code = "invalid_device_data"
 	DeviceInUse           Code = "device_in_use"
 	DrmSlotLimit          Code = "drm_slot_limit"
+	DrmNoAccountKeys      Code = "drm_no_account_keys"
 	DrmKeyMissing         Code = "drm_key_missing"
 	DrmUnavailable        Code = "drm_unavailable"
 

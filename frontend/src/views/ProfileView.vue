@@ -66,7 +66,9 @@ const drmText = computed(() => {
     case 'limit_reached':
       return t.value.profileDrmLimit
     case 'failed':
-      return t.value.profileDrmFailed
+      return drm.error === 'drm_no_account_keys'
+        ? t.value.profileDrmAbsentInAccount
+        : t.value.profileDrmFailed
     default:
       return t.value.profileDrmAbsent
   }

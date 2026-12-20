@@ -280,6 +280,9 @@ func classifyDrmFetchFailure(err error) (wire.DrmKeyStatus, fault.Code) {
 	if errors.Is(err, applekit.ErrMachineAuthorizationLimit) {
 		return wire.DrmLimitReached, fault.DrmSlotLimit
 	}
+	if errors.Is(err, applekit.ErrAccountDrmKeysAbsent) {
+		return wire.DrmFailed, fault.DrmNoAccountKeys
+	}
 	var code fault.Code
 	if errors.As(err, &code) {
 		return wire.DrmFailed, code

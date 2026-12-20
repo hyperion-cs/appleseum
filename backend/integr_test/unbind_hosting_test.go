@@ -33,6 +33,9 @@ func (b *multiAccountDrmBackend) FetchFairPlayKeys(_ context.Context, _ *appleki
 	if b.limitErr.Load() {
 		return applekit.FairPlayAccountKeys{}, applekit.ErrMachineAuthorizationLimit
 	}
+	if b.noKeysErr.Load() {
+		return applekit.FairPlayAccountKeys{}, applekit.ErrAccountDrmKeysAbsent
+	}
 	dsid, err := strconvParseTestOwner(s.OwnerId())
 	if err != nil {
 		dsid = 800_001
@@ -104,6 +107,23 @@ func TestOneTimeDrmLoginIsolatesMainSessionAndHandlesTwoFactorAndSlots(t *testin
 	}, 409, &limitErr)
 	if limitErr.Code != "drm_slot_limit" {
 		t.Fatalf("expected drm_slot_limit, got %+v", limitErr)
+	}
+
+	// Empty keybag on status=0 returns 409 drm_no_account_keys.
+	backend.limitErr.Store(false)
+	backend.noKeysErr.Store(true)
+	var noKeysErr struct{ Code string }
+	h.request(t, "POST", "/api/drm-keys/one-time-login", wire.OneTimeDrmLoginRequest{
+		Email:    "800004@example.test",
+		Password: "secret-password",
+	}, 401, nil)
+	h.request(t, "POST", "/api/drm-keys/one-time-login", wire.OneTimeDrmLoginRequest{
+		Email:    "800004@example.test",
+		Password: "secret-password",
+		Code:     "123456",
+	}, 409, &noKeysErr)
+	if noKeysErr.Code != "drm_no_account_keys" {
+		t.Fatalf("expected drm_no_account_keys, got %+v", noKeysErr)
 	}
 }
 
