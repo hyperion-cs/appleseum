@@ -279,8 +279,13 @@ func (r HostingRequest) Validate() error {
 	if err := r.Selection().For(LibraryTable); err != nil {
 		return err
 	}
+	if r.ReplaceId != "" && !Uuid(r.ReplaceId) {
+		return fault.InvalidRequest
+	}
 	return invalid(r.TargetDsid == "" || Number(r.TargetDsid))
 }
+
+func (HostingUpdateRequest) Validate() error { return nil }
 
 func (r ExportRequest) Validate() error {
 	if err := r.Selection().For(LibraryTable); err != nil {

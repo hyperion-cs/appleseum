@@ -39,6 +39,8 @@ type attempt struct {
 	files                             map[string]*fileProgress
 	manifests                         int // manifest responses in flight
 	manifestRequested, manifestFailed bool
+	completedOnce, autoStopped        bool
+	owner                             string
 	last                              time.Time
 }
 
@@ -122,25 +124,26 @@ func (a *attempt) file(id string, size int64) *fileProgress {
 
 // Manifest observes one manifest GET and returns the function that ends it.
 // Every package of the hosting session joins the attempt before any of it is requested.
-func (p *Progress) Manifest(hosting, trace string, files []Package) func(success bool) {
+func (p *Progress) Manifest(hosting, trace string, files []Package) func(success bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
 	a := p.open(attemptKey{hosting, trace}, now)
 	if a == nil {
-		return func(bool) {}
+		return func(bool) bool { return false }
 	}
 	for _, file := range files {
 		a.file(file.Id, file.Size)
 	}
 	a.manifests++
 	a.manifestRequested, a.manifestFailed = true, false
-	return func(success bool) {
+	return func(success bool) bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		a.manifests--
 		a.manifestFailed = !success
 		a.last = time.Now()
+		return a.checkCompletedLocked()
 	}
 }
 
@@ -201,10 +204,11 @@ func (t *Transfer) Sent(start, end int64) {
 	t.attempt.last = f.last
 }
 
-// Finish ends the request; a successful one completes the file once all of it was sent.
-func (t *Transfer) Finish(success bool) {
+// Finish ends the request; returns true once when the manifest and every package
+// of the hosting session have been delivered in full with no skipped apps.
+func (t *Transfer) Finish(success bool) bool {
 	if t.progress == nil {
-		return
+		return false
 	}
 	t.progress.mu.Lock()
 	defer t.progress.mu.Unlock()
@@ -215,7 +219,66 @@ func (t *Transfer) Finish(success bool) {
 		f.complete = true
 	}
 	f.last = time.Now()
-	t.attempt.last = f.last
+	a := t.attempt
+	a.last = f.last
+	return a.checkCompletedLocked()
+}
+
+func (a *attempt) checkCompletedLocked() bool {
+	if a.completedOnce || !a.manifestRequested || a.manifestFailed || a.manifests != 0 || len(a.files) == 0 {
+		return false
+	}
+	for _, file := range a.files {
+		if !file.requested || !file.complete || file.active != 0 {
+			return false
+		}
+	}
+	a.completedOnce = true
+	return true
+}
+
+// MarkAutoStopped preserves the completed attempt for its retention window after the hosting ends.
+func (p *Progress) MarkAutoStopped(hostingId, trace, owner string) {
+	if hostingId == "" || trace == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	a := p.find(attemptKey{hostingId, trace}, now)
+	if a == nil {
+		return
+	}
+	a.autoStopped = true
+	a.owner = owner
+	a.last = now
+}
+
+// ClearAutoStopped reverts an optimistic auto-stop marker when persistence fails.
+func (p *Progress) ClearAutoStopped(hostingId, trace string) {
+	if hostingId == "" || trace == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	a := p.find(attemptKey{hostingId, trace}, time.Now())
+	if a == nil {
+		return
+	}
+	a.autoStopped = false
+	a.owner = ""
+}
+
+// AutoStoppedSnapshot returns the retained completion snapshot and owner for an auto-stopped hosting session.
+func (p *Progress) AutoStoppedSnapshot(hostingId, trace string) (wire.InstallationProgress, string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	a := p.find(attemptKey{hostingId, trace}, now)
+	if a == nil || !a.autoStopped {
+		return wire.InstallationProgress{}, "", false
+	}
+	return a.snapshot(now), a.owner, true
 }
 
 // Snapshot reports the attempt's stage and the fraction of all its bytes delivered.
@@ -227,6 +290,10 @@ func (p *Progress) Snapshot(hosting, trace string) wire.InstallationProgress {
 	if a == nil {
 		return wire.InstallationProgress{Stage: wire.InstallWaiting}
 	}
+	return a.snapshot(now)
+}
+
+func (a *attempt) snapshot(now time.Time) wire.InstallationProgress {
 	requested, transferring, interrupted, unfinished := false, false, false, false
 	skipped := 0
 	var sent, total int64
@@ -248,7 +315,7 @@ func (p *Progress) Snapshot(hosting, trace string) wire.InstallationProgress {
 			sent += span.end - span.start
 		}
 	}
-	result := wire.InstallationProgress{Stage: wire.InstallWaiting}
+	result := wire.InstallationProgress{Stage: wire.InstallWaiting, AutoStopped: a.autoStopped}
 	// Every package counts with its full size, including those not yet requested;
 	// 100% waits until every response has finished.
 	if sizesKnown && total > 0 {

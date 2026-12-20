@@ -58,7 +58,7 @@ func TestSqlCursorCannotEscapeAccountScope(t *testing.T) {
 		if _, err := s.conn.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES(?,?,'done')", ids[i], owner); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.CreateHosting(ctx, NewHosting{Id: hostings[i], SessionId: owner, Owner: owner, Name: attack, Packages: []string{ids[i]}, Limit: 8}); err != nil {
+		if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostings[i], SessionId: owner, Owner: owner, Name: attack, Packages: []string{ids[i]}, Limit: 8}); err != nil {
 			t.Fatal(err)
 		}
 	}

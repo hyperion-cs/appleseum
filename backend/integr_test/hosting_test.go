@@ -10,7 +10,7 @@ import (
 	"appleseum/backend/internal/wire"
 )
 
-func TestHostingsRejectExactSetsAndAllowOverlap(t *testing.T) {
+func TestHostingsReuseExactSetsAndAllowOverlap(t *testing.T) {
 	dir := t.TempDir()
 	h := launch(t, dir, nil)
 	defer func() { h.close() }()
@@ -28,20 +28,20 @@ func TestHostingsRejectExactSetsAndAllowOverlap(t *testing.T) {
 		t.Fatal("different sets were treated as identical")
 	}
 	for _, input := range []wire.Selection{{Ids: []string{ids[2], ids[0], ids[1]}}, {Filter: &wire.Filter{}}} {
-		var failure struct{ Code string }
-		h.request(t, "POST", "/api/hostings", input, 409, &failure)
-		if failure.Code != "hosting_duplicate" {
-			t.Fatalf("identical set did not return a duplicate error: %+v", failure)
+		var reused wire.Hosting
+		h.request(t, "POST", "/api/hostings", input, 201, &reused)
+		if reused.Id != triple.Id {
+			t.Fatalf("identical set created new hosting %q instead of reusing %q", reused.Id, triple.Id)
 		}
 	}
-	var failure struct{ Code string }
-	h.request(t, "POST", "/api/hostings", wire.Selection{Filter: &wire.Filter{Query: "App 1"}}, 409, &failure)
-	if failure.Code != "hosting_duplicate" {
-		t.Fatal("selection by query bypassed set deduplication")
+	var reused wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Filter: &wire.Filter{Query: "App 1"}}, 201, &reused)
+	if reused.Id != single.Id {
+		t.Fatalf("selection by query did not reuse single hosting: got %q, want %q", reused.Id, single.Id)
 	}
-	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{ids[1], ids[0]}}, 409, &failure)
-	if failure.Code != "hosting_duplicate" {
-		t.Fatal("reordered set bypassed hosting deduplication")
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{ids[1], ids[0]}}, 201, &reused)
+	if reused.Id != pair.Id {
+		t.Fatalf("reordered set did not reuse pair hosting: got %q, want %q", reused.Id, pair.Id)
 	}
 	var state wire.State
 	h.request(t, "GET", "/api/state", nil, 200, &state)
@@ -117,22 +117,18 @@ func TestConcurrentBrowserHostingRequests(t *testing.T) {
 				}()
 			}
 			close(start)
-			created, blocked := 0, 0
+			created := 0
 			hostingIds := make(map[string]bool)
 			for range count {
 				got := <-results
-				if got.err == nil && got.status == 409 && got.code == "hosting_duplicate" {
-					blocked++
-					continue
-				}
 				if got.err != nil || got.status != 201 || got.hosting.Id == "" {
 					t.Fatalf("concurrent hosting failed: %+v", got)
 				}
 				created++
 				hostingIds[got.hosting.Id] = true
 			}
-			if created != tc.wantCreated || len(hostingIds) != tc.wantCreated || blocked != count-tc.wantCreated || one.state().HostingCount != 1 || two.state().HostingCount != 1 {
-				t.Fatalf("unexpected concurrent hosting result: created=%d unique=%d blocked=%d counts=(%d,%d)", created, len(hostingIds), blocked, one.state().HostingCount, two.state().HostingCount)
+			if created != count || len(hostingIds) != tc.wantCreated || one.state().HostingCount != 1 || two.state().HostingCount != 1 {
+				t.Fatalf("unexpected concurrent hosting result: created=%d unique=%d counts=(%d,%d)", created, len(hostingIds), one.state().HostingCount, two.state().HostingCount)
 			}
 		})
 	}

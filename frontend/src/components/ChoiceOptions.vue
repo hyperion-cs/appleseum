@@ -93,7 +93,7 @@ watch(
   query,
   (next, prev) => {
     // Searching narrows the list; keep the laid-out height it had before filtering.
-    if (!props.mobile && searchable.value && !prev && next && !height.value && list.value) {
+    if (searchable.value && !prev && next && !height.value && list.value) {
       height.value = list.value.offsetHeight + 'px'
     }
   },

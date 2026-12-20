@@ -551,7 +551,9 @@ export interface HostingItem {
 export interface Hosting {
   cursor: string
   owner: string
+  targetDsid: string
   targetAccount: string
+  autoStop: boolean
   createdAt: string
   name: string
   icon: string
@@ -566,9 +568,13 @@ export interface InstallationProgress {
   stage: InstallationStage
   percent: number
   skipped: number
+  autoStopped: boolean
 }
 export interface HostingPrepared {
   url: string
+}
+export interface HostingUpdateRequest {
+  autoStop: boolean
 }
 export interface HostingPreflightItem {
   id: string
@@ -599,6 +605,8 @@ export interface HostingRequest {
   ids: string[]
   filter: Filter | null
   targetDsid: string
+  autoStop: boolean | null
+  replaceId: string
 }
 export interface DebugEvent {
   cursor: string

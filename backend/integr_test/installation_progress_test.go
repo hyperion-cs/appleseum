@@ -2,14 +2,22 @@ package integration_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"howett.net/plist"
 
+	server "appleseum/backend/internal/app"
 	"appleseum/backend/internal/wire"
 )
 
@@ -27,7 +35,10 @@ func TestInstallationProgressFlow(t *testing.T) {
 		total += int64(len(data))
 	}
 	var hosting wire.Hosting
-	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: ids}, 201, &hosting)
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{Ids: ids, AutoStop: new(false)}, 201, &hosting)
+	if hosting.AutoStop {
+		t.Fatal("expected AutoStop=false when explicitly disabled")
+	}
 	read := func(trace string) wire.InstallationProgress {
 		t.Helper()
 		var got wire.InstallationProgress
@@ -127,4 +138,109 @@ func TestInstallationProgressRespectsHostingScope(t *testing.T) {
 	one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
 	one.request("GET", "/api/hostings/"+hosting.Id+"/progress/abc1234", nil, 200, nil)
 	two.request("GET", "/api/hostings/"+hosting.Id+"/progress/abc1234", nil, 404, nil)
+}
+
+func TestInstallationAutoStopAfterDelivery(t *testing.T) {
+	h := launch(t, t.TempDir(), nil)
+	defer func() { h.close() }()
+
+	var ids []string
+	for _, name := range []string{"One", "Two"} {
+		data := importFixture(t, "test.autostop."+name, name)
+		ids = append(ids, doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "file.ipa", data), 201))
+	}
+
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: ids}, 201, &hosting)
+	if !hosting.AutoStop {
+		t.Fatal("expected AutoStop=true by default")
+	}
+
+	getDelivery := func(path string, status int) {
+		t.Helper()
+		resp, err := h.client.Get(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		if resp.StatusCode != status {
+			t.Fatalf("GET %s status=%d, want %d", path, resp.StatusCode, status)
+		}
+	}
+
+	getDelivery(h.dist.URL+"/manifests/"+hosting.Id+".plist?trace_id=abc1234", 200)
+	// First IPA completes: second is still pending, so hosting stays active.
+	getDelivery(h.http.URL+"/packages/"+hosting.Id+"/"+ids[0]+".ipa?trace_id=abc1234", 200)
+	var state wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if state.HostingCount != 1 {
+		t.Fatalf("hosting stopped after partial delivery: count=%d", state.HostingCount)
+	}
+
+	// Second IPA completes: hosting auto-stops, while progress endpoint keeps returning autoStopped=true.
+	getDelivery(h.http.URL+"/packages/"+hosting.Id+"/"+ids[1]+".ipa?trace_id=abc1234", 200)
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if state.HostingCount != 0 {
+		t.Fatalf("hosting did not auto-stop after full delivery: count=%d", state.HostingCount)
+	}
+	h.request(t, "GET", "/api/hostings/"+hosting.Id, nil, 404, nil)
+
+	var snap wire.InstallationProgress
+	h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/abc1234", nil, 200, &snap)
+	if snap.Stage != wire.InstallComplete || snap.Percent != 100 || !snap.AutoStopped {
+		t.Fatalf("unexpected auto-stopped progress snapshot: %+v", snap)
+	}
+}
+
+func TestHostingUpdateAndLocalIdleSweeper(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{
+		DataDir:              dir,
+		HostingIdleTimeout:   150 * time.Millisecond,
+		HostingSweepInterval: 25 * time.Millisecond,
+		Artwork:              func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	h := &harness{artworkCalls: &atomic.Int32{}, app: app, http: httptest.NewServer(app.Handler()), dist: httptest.NewServer(app.Distribution()), client: client}
+	var initState wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &initState)
+	h.csrf = initState.Csrf
+	defer func() { h.close() }()
+
+	id1 := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "one.ipa", importFixture(t, "test.local.sweep.1", "One")), 201)
+	id2 := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "two.ipa", importFixture(t, "test.local.sweep.2", "Two")), 201)
+
+	var persistent, autoExpire wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{id1}}, 201, &persistent)
+	h.request(t, "POST", "/api/hostings", wire.Selection{Ids: []string{id2}}, 201, &autoExpire)
+
+	var updated wire.Hosting
+	h.request(t, "PUT", "/api/hostings/"+persistent.Id, wire.HostingUpdateRequest{AutoStop: false}, 200, &updated)
+	if updated.AutoStop || updated.Id != persistent.Id {
+		t.Fatalf("unexpected update result: %+v", updated)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		var state wire.State
+		h.request(t, "GET", "/api/state", nil, 200, &state)
+		if state.HostingCount == 1 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	var page wire.HostingPage
+	h.request(t, "GET", "/api/hostings", nil, 200, &page)
+	if page.Total != 1 || page.Items[0].Id != persistent.Id || page.Items[0].AutoStop {
+		t.Fatalf("expected only persistent hosting to survive local idle sweep: %+v", page)
+	}
 }

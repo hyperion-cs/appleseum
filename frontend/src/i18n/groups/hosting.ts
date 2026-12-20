@@ -1,13 +1,13 @@
 // Hosting: active hosting sessions and installation.
 export const ru = {
-  searchHostings: 'Поиск раздач',
+  searchHostings: 'Поиск установок',
   hostingOwner: 'Владелец',
-  hostingStarted: 'Начало раздачи',
-  noHostings: 'Раздач пока нет',
-  viewHosting: 'Посмотреть раздачу',
-  confirmStopHosting: 'Остановить раздачу?',
-  confirmStopHostings: 'Остановить выбранные раздачи?',
-  hostingMimicryListTitle: 'Приложения в раздаче',
+  hostingStarted: 'Начало установки',
+  noHostings: 'Активных установок нет',
+  viewHosting: 'Открыть установку',
+  confirmStopHosting: 'Остановить установку?',
+  confirmStopHostings: 'Остановить выбранные установки?',
+  hostingMimicryListTitle: 'Выбранные приложения',
   hostingTitle: 'Приложения готовы к установке',
   hostingSafariRequired: (publicMode: boolean) =>
     `Откройте эту страницу в Safari на iPhone/iPad${publicMode ? '' : ' в той же локальной сети'} и следуйте инструкциям установки.`,
@@ -16,8 +16,10 @@ export const ru = {
   hostingQrIntro: (publicMode: boolean) =>
     `Отсканируйте QR-код камерой iPhone/iPad${publicMode ? '' : ' в той же локальной сети'} и подтвердите установку.`,
   hostingQrAlt: 'QR-код для установки приложений',
-  hostingQrCopyAlternative:
-    'Либо скопируйте ссылку и вставьте её в адресную строку Safari на устройстве.',
+  hostingQrCopyBefore: 'Либо можно ',
+  hostingQrCopyAfter: ' и вставить её в адресную строку Safari на устройстве.',
+  hostingCopyInline: 'скопировать ссылку',
+  hostingLinkCopied: 'Ссылка скопирована',
   hostingText: 'Нажмите "Установить" и подтвердите установку в системном окне iOS.',
   copy: 'Скопировать ссылку',
   install: 'Установить',
@@ -31,20 +33,26 @@ export const ru = {
   installManifest: 'Загрузка манифеста…',
   installWaitingIpa: 'Манифест передан. Ожидаем начала скачивания.',
   installTransferring: (percent: number) => `Загрузка IPA-файлов (${percent}%)…`,
-  installComplete: 'Все файлы переданы. Раздачу можно остановить, если она больше не нужна.',
+  installComplete: 'Все файлы переданы. Установку можно остановить, если она больше не нужна.',
+  installCompleteAutoStopped: 'Все файлы переданы на устройство.',
+  hostingStoppedTitle: 'Файлы переданы',
+  hostingOneTime: 'Одноразовая установка',
+  hostingOneTimeHint: 'Завершится автоматически после передачи всех приложений.',
   installSkipped: (count: number) =>
-    `Все запрошенные файлы переданы. Ещё ${count} шт. устройство не запросило — вероятно, они уже установлены. Раздачу можно остановить, если она больше не нужна.`,
+    `Все запрошенные файлы переданы. Ещё ${count} шт. устройство не запросило — вероятно, они уже установлены. Установку можно остановить, если она больше не нужна.`,
   installNothingRequested:
-    'Устройство не стало скачивать приложения — вероятно, они уже установлены. Раздачу можно остановить, если она больше не нужна.',
-  installHomeScreen: 'Завершение установки проверьте на экране "Домой". Браузер можно свернуть.',
-  hostingFallback:
-    'Если установка не началась, можно попробовать скопировать ссылку и вставить её в адресную строку Safari.',
+    'Устройство не стало скачивать приложения — вероятно, они уже установлены. Установку можно остановить, если она больше не нужна.',
+  installHomeScreen: (onIos: boolean): string =>
+    onIos
+      ? 'Завершение установки проверьте на экране "Домой". Браузер можно свернуть.'
+      : 'Завершение установки проверьте на экране "Домой" на устройстве.',
+  hostingFallbackBefore: 'Если установка не началась, можно ',
+  hostingFallbackAfter: ' и вставить её в адресную строку Safari.',
   copied: 'Скопировано',
   stop: 'Остановить',
   stopHostingText: 'Ссылка установки станет недоступна. Приложения останутся в разделе "Загрузки".',
-  hostingPrepareTitle: 'Подготовка к раздаче',
+  hostingPrepareTitle: 'Подготовка к установке',
   hostingTargetKey: 'Целевой аккаунт Apple',
-  hostingTargetHint: 'Выберите тот аккаунт Apple, который используется на целевом устройстве.',
   hostingTargetOtherAccount: 'Другой аккаунт',
   hostingTargetNone: 'Не выбран',
   hostingTargetCurrentNoKey: 'Текущий аккаунт; без DRM-ключа',
@@ -59,7 +67,7 @@ export const ru = {
     return `${ready} из ${total} ${totalNoun} ${readySingular ? 'готово' : 'готовы'} к установке.`
   },
   hostingPortableNeedKey:
-    'Добавьте целевой аккаунт Apple, чтобы раздать выбранные приложения на iPhone.',
+    'Добавьте целевой аккаунт Apple, чтобы установить выбранные приложения на iPhone.',
   hostingPortableNeedKeyForSelected:
     'Для отвязанных приложений нужен DRM-ключ выбранного аккаунта.',
   hostingIssuesHeading: (count: number) => `Не удастся установить: ${count} шт.`,
@@ -95,7 +103,7 @@ export const ru = {
   hostingSigReasonOther: 'Нет подписи App Store',
   hostingUnbindAll: (count: number) => `Отвязать (${count} шт.)`,
   hostingGetDrmKey: 'Добавить аккаунт Apple',
-  hostAnyway: 'Всё равно раздать',
+  hostAnyway: 'Всё равно установить',
   oneTimeDrmTitle: 'DRM-ключ аккаунта',
   oneTimeDrmTabLogin: 'Вход в Apple ID',
   oneTimeDrmTabImport: 'Добавить ключ вручную',
@@ -108,14 +116,14 @@ export const ru = {
 }
 
 export const en: typeof ru = {
-  searchHostings: 'Search hosting sessions',
+  searchHostings: 'Search installations',
   hostingOwner: 'Owner',
-  hostingStarted: 'Hosting started',
-  noHostings: 'No active hosting sessions',
-  viewHosting: 'View hosting session',
-  confirmStopHosting: 'Stop hosting?',
-  confirmStopHostings: 'Stop selected hosting sessions?',
-  hostingMimicryListTitle: 'Apps in hosting session',
+  hostingStarted: 'Started',
+  noHostings: 'No active installations',
+  viewHosting: 'View installation',
+  confirmStopHosting: 'Stop installation?',
+  confirmStopHostings: 'Stop selected installations?',
+  hostingMimicryListTitle: 'Selected apps',
   hostingTitle: 'Your apps are ready to install',
   hostingSafariRequired: (publicMode: boolean) =>
     `Open this page in Safari on your iPhone/iPad${publicMode ? '' : ' on the same local network'} and follow the installation instructions.`,
@@ -124,8 +132,10 @@ export const en: typeof ru = {
   hostingQrIntro: (publicMode: boolean) =>
     `Scan the QR code with your iPhone/iPad camera${publicMode ? '' : ' on the same local network'} and confirm the installation.`,
   hostingQrAlt: 'QR code to install apps',
-  hostingQrCopyAlternative:
-    'Or copy the link and paste it into the Safari address bar on your device.',
+  hostingQrCopyBefore: 'Or you can ',
+  hostingQrCopyAfter: ' and paste it into the Safari address bar on your device.',
+  hostingCopyInline: 'copy the link',
+  hostingLinkCopied: 'Link copied',
   hostingText: 'Tap Install, then confirm the installation in the iOS system prompt.',
   copy: 'Copy link',
   install: 'Install',
@@ -139,21 +149,27 @@ export const en: typeof ru = {
   installManifest: 'Downloading the manifest…',
   installWaitingIpa: 'Manifest sent. Waiting for the download to start.',
   installTransferring: (percent: number) => `Downloading IPA files (${percent}%)…`,
-  installComplete: 'All files have been sent. You can stop hosting if you no longer need it.',
+  installComplete:
+    'All files have been sent. You can stop the installation if you no longer need it.',
+  installCompleteAutoStopped: 'All files have been sent to your device.',
+  hostingStoppedTitle: 'Files sent',
+  hostingOneTime: 'One-time installation',
+  hostingOneTimeHint: 'Ends automatically after all apps are sent.',
   installSkipped: (count: number) =>
-    `All requested files have been sent. The device did not request ${count} more ${count === 1 ? 'app' : 'apps'}, probably because ${count === 1 ? 'it is' : 'they are'} already installed. You can stop hosting if you no longer need it.`,
+    `All requested files have been sent. The device did not request ${count} more ${count === 1 ? 'app' : 'apps'}, probably because ${count === 1 ? 'it is' : 'they are'} already installed. You can stop the installation if you no longer need it.`,
   installNothingRequested:
-    'The device did not download the apps, probably because they are already installed. You can stop hosting if you no longer need it.',
-  installHomeScreen:
-    'Check that installation has finished on your Home Screen. You can leave the browser in the background.',
-  hostingFallback:
-    'If installation does not start, you can try copying the link and pasting it into the Safari address bar.',
+    'The device did not download the apps, probably because they are already installed. You can stop the installation if you no longer need it.',
+  installHomeScreen: (onIos: boolean) =>
+    onIos
+      ? 'Check that installation has finished on your Home Screen. You can leave the browser in the background.'
+      : 'Check that installation has finished on your device Home Screen.',
+  hostingFallbackBefore: 'If installation did not start, you can ',
+  hostingFallbackAfter: ' and paste it into the Safari address bar.',
   copied: 'Copied',
   stop: 'Stop',
   stopHostingText: 'The install link will stop working. Your apps will stay in Downloads.',
-  hostingPrepareTitle: 'Prepare for hosting',
+  hostingPrepareTitle: 'Prepare for installation',
   hostingTargetKey: 'Target Apple account',
-  hostingTargetHint: 'Select the Apple account signed in on the target device.',
   hostingTargetOtherAccount: 'Another account',
   hostingTargetNone: 'Not selected',
   hostingTargetCurrentNoKey: 'Current account; no DRM key',
@@ -166,7 +182,7 @@ export const en: typeof ru = {
     ready === 1
       ? `1 of ${total} apps is ready to install.`
       : `${ready} of ${total} apps are ready to install.`,
-  hostingPortableNeedKey: 'Add a target Apple account to host the selected apps for an iPhone.',
+  hostingPortableNeedKey: 'Add a target Apple account to install the selected apps on iPhone.',
   hostingPortableNeedKeyForSelected: 'Unbound apps require a DRM key for the selected account.',
   hostingIssuesHeading: (count: number) => `Cannot be installed: ${count}`,
   hostingWarningsHeading: (count: number) => `Installation restrictions: ${count}`,
@@ -201,7 +217,7 @@ export const en: typeof ru = {
   hostingSigReasonOther: 'No App Store signature',
   hostingUnbindAll: (count: number) => `Unbind (${count})`,
   hostingGetDrmKey: 'Add Apple account',
-  hostAnyway: 'Host anyway',
+  hostAnyway: 'Install anyway',
   oneTimeDrmTitle: 'Account DRM key',
   oneTimeDrmTabLogin: 'Sign in with Apple ID',
   oneTimeDrmTabImport: 'Add key manually',

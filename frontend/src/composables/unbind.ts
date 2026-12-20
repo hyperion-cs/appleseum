@@ -1,4 +1,11 @@
 import { api } from '../api/http.ts'
+import type { HostingPreflightItem } from '../api/types.ts'
+
+export function unlockableBoundIds(items: readonly HostingPreflightItem[]): string[] {
+  return items
+    .filter((item) => item.fairPlay === 'bound' && item.canUnbind && item.canManage)
+    .map((item) => item.id)
+}
 
 export async function unbindPackages(
   ids: readonly string[],

@@ -6,13 +6,17 @@ import (
 )
 
 const (
-	PublicHostingIdleTimeout   = 30 * time.Minute
-	PublicHostingSweepInterval = time.Minute
+	HostingIdleTimeout   = 30 * time.Minute
+	HostingSweepInterval = time.Minute
 )
 
 type hostingActivity struct {
-	inFlight   int
-	lastActive time.Time
+	inFlight      int
+	autoStop      bool
+	idleExpire    bool
+	owner         string
+	autoStopTrace string
+	lastActive    time.Time
 }
 
 // Activity tracks in-flight delivery requests and last device activity per hosting session.
@@ -42,32 +46,81 @@ func (a *Activity) entryLocked(hostingId string) *hostingActivity {
 }
 
 func isIdle(entry *hostingActivity, now time.Time, timeout time.Duration) bool {
-	return entry != nil && entry.inFlight == 0 && now.Sub(entry.lastActive) >= timeout
+	return entry != nil && entry.idleExpire && entry.inFlight == 0 && now.Sub(entry.lastActive) >= timeout
 }
 
-// Touch records device or creation activity for hostingId.
-func (a *Activity) Touch(hostingId string) {
+// Touch records device or creation activity for hostingId and sets its owner and auto-stop/idle policies.
+func (a *Activity) Touch(hostingId, owner string, autoStop, idleExpire bool) {
 	if hostingId == "" {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.entryLocked(hostingId).lastActive = a.clock()
+	entry := a.entryLocked(hostingId)
+	entry.lastActive = a.clock()
+	entry.owner = owner
+	entry.autoStop = autoStop
+	entry.idleExpire = idleExpire
+	if !autoStop {
+		entry.autoStopTrace = ""
+	}
+}
+
+// SetAutoStop updates auto-stop and idle expiry for hostingId, resetting the idle timer when enabled.
+func (a *Activity) SetAutoStop(hostingId string, autoStop, idleExpire bool) {
+	if hostingId == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	entry := a.hostings[hostingId]
+	if entry == nil {
+		return
+	}
+	entry.autoStop = autoStop
+	entry.idleExpire = idleExpire
+	if !autoStop {
+		entry.autoStopTrace = ""
+	}
+	if idleExpire {
+		entry.lastActive = a.clock()
+	}
+}
+
+// MarkAutoStopPending marks hostingId to auto-stop once all in-flight deliveries finish,
+// ignoring sessions that do not have auto-stop enabled.
+func (a *Activity) MarkAutoStopPending(hostingId, trace string) {
+	if hostingId == "" || trace == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	entry := a.hostings[hostingId]
+	if entry == nil || !entry.autoStop {
+		return
+	}
+	entry.autoStopTrace = trace
 }
 
 // Begin marks an active delivery request for hostingId and returns an idempotent finish callback.
-func (a *Activity) Begin(hostingId string) func() {
+// Once inFlight reaches zero for a pending auto-stop session, finish returns its trace id and owner.
+func (a *Activity) Begin(hostingId string) func() (autoStopTrace, owner string) {
 	if hostingId == "" {
-		return func() {}
+		return func() (string, string) { return "", "" }
 	}
 	a.mu.Lock()
-	entry := a.entryLocked(hostingId)
+	entry := a.hostings[hostingId]
+	if entry == nil {
+		a.mu.Unlock()
+		return func() (string, string) { return "", "" }
+	}
 	entry.inFlight++
 	entry.lastActive = a.clock()
 	a.mu.Unlock()
 
 	var once sync.Once
-	return func() {
+	return func() (string, string) {
+		var drainedTrace, owner string
 		once.Do(func() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
@@ -79,7 +132,13 @@ func (a *Activity) Begin(hostingId string) func() {
 				current.inFlight--
 			}
 			current.lastActive = a.clock()
+			if current.inFlight == 0 && current.autoStop && current.autoStopTrace != "" {
+				drainedTrace = current.autoStopTrace
+				owner = current.owner
+				current.autoStopTrace = ""
+			}
 		})
+		return drainedTrace, owner
 	}
 }
 
@@ -106,20 +165,5 @@ func (a *Activity) Forget(ids ...string) {
 	defer a.mu.Unlock()
 	for _, id := range ids {
 		delete(a.hostings, id)
-	}
-}
-
-// ForgetIdle removes tracked entries only if they are still idle at or past timeout.
-func (a *Activity) ForgetIdle(ids []string, timeout time.Duration) {
-	if timeout <= 0 {
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := a.clock()
-	for _, id := range ids {
-		if isIdle(a.hostings[id], now, timeout) {
-			delete(a.hostings, id)
-		}
 	}
 }

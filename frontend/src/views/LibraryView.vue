@@ -16,10 +16,11 @@ import type {
   HostingPreflight,
   State,
 } from '../api/types.ts'
-import { useActive, useAlive, useLatest } from '../composables/lifetime.ts'
-import { unbindPackages } from '../composables/unbind.ts'
+import { useActive, useAlive } from '../composables/lifetime.ts'
+import { unbindPackages, unlockableBoundIds } from '../composables/unbind.ts'
 import { useReadError } from '../composables/useAction.ts'
 import { useFileDrop } from '../composables/useFileDrop.ts'
+import { tryStartHosting } from '../composables/useHostingDialog.ts'
 import { useIpaImport } from '../composables/useIpaImport.ts'
 import { useLibrary } from '../composables/useLibrary.ts'
 import { useListScreen } from '../composables/useListScreen.ts'
@@ -39,22 +40,15 @@ import ExportDialog from './ExportDialog.vue'
 import HostingDialog from './HostingDialog.vue'
 import HostingsView from './HostingsView.vue'
 import { appColumns } from './columns.ts'
-import {
-  loadLibraryVersionPickerDialog,
-  loadPackageDetailsDialog,
-  loadHostingPrepareDialog,
-  warm,
-} from './lazy.ts'
+import { loadLibraryVersionPickerDialog, loadPackageDetailsDialog, warm } from './lazy.ts'
 
 const LibraryVersionPickerDialog = defineAsyncComponent(loadLibraryVersionPickerDialog)
 const PackageDetailsDialog = defineAsyncComponent(loadPackageDetailsDialog)
-const HostingPrepareDialog = defineAsyncComponent(loadHostingPrepareDialog)
 const props = defineProps<{ state: State; systemNotice?: boolean; downloadsStarted?: number }>()
 const emit = defineEmits<{ expired: []; state: [value: State] }>()
 const section = defineModel<'downloads' | 'hosting'>('section', { required: true })
 const alive = useAlive()
 const active = useActive()
-const hostingPoll = useLatest()
 const { code: errorCode, message: error } = useErrorMessage()
 
 const {
@@ -103,11 +97,11 @@ const columns = computed(() =>
 )
 const showingHostings = computed(() => section.value === 'hosting' && props.state.hostingCount > 0)
 const sections = computed(() => [
-  { value: 'downloads' as const, label: t.value.libraryFiles, icon: 'download' },
+  { value: 'downloads' as const, label: t.value.libraryFiles, icon: 'folder' },
   {
     value: 'hosting' as const,
     label: t.value.activeHostings,
-    icon: 'hosting',
+    icon: 'download',
     count: t.value.itemCount(props.state.hostingCount),
   },
 ])
@@ -194,8 +188,11 @@ function openDetails() {
   openDetailsFor({ id, name: row?.name ?? '', icon: row?.icon })
 }
 
-const hosting = ref<Hosting | null>(null)
-const prepareHosting = ref<{ selection: Selection; preflight: HostingPreflight } | null>(null)
+const hostingModal = ref<{
+  hosting: Hosting | null
+  selection: Selection | null
+  preflight: HostingPreflight | null
+} | null>(null)
 const exportModal = ref<{ selection: Selection; preflight: HostingPreflight } | null>(null)
 const versionPicker = ref<{
   mode: 'host' | 'export' | 'delete'
@@ -220,15 +217,17 @@ function reloadPackages() {
   void list.load(true)
 }
 
-function canFastHost(preflight: HostingPreflight) {
-  return preflight.items.every((item) => item.signature === 'ok' && item.fairPlay === 'open')
-}
-
-async function finishHostingStarted(started: Hosting, ids: string[]) {
-  prepareHosting.value = null
+async function finishHostingStarted(
+  started: Hosting,
+  ids: string[],
+  preflight: HostingPreflight | null = hostingModal.value?.preflight ?? null,
+) {
   list.deselect([...ids, ...list.readyIds])
-  section.value = 'hosting'
-  hosting.value = started
+  hostingModal.value = {
+    hosting: started,
+    selection: hostingModal.value?.selection ?? selection(ids),
+    preflight,
+  }
   await syncHostings()
 }
 
@@ -236,9 +235,7 @@ async function unbindUnlockable(
   requested: Selection,
   preflight: HostingPreflight,
 ): Promise<HostingPreflight> {
-  const unlockIds = preflight.items
-    .filter((item) => item.fairPlay === 'bound' && item.canUnbind && item.canManage)
-    .map((item) => item.id)
+  const unlockIds = unlockableBoundIds(preflight.items)
   if (unlockIds.length === 0) return preflight
   const unbound = await unbindPackages(unlockIds, true)
   if (!alive() || unbound === 0) return preflight
@@ -254,17 +251,13 @@ async function performHost(ids: string[]) {
   if (!alive()) return
   preflight = await unbindUnlockable(requested, preflight)
   if (!alive()) return
-  if (!canFastHost(preflight)) {
-    prepareHosting.value = { selection: requested, preflight }
+  const started = await tryStartHosting(requested, preflight, props.state.account)
+  if (!alive()) return
+  if (!started) {
+    hostingModal.value = { hosting: null, selection: requested, preflight }
     return
   }
-  const started = await api.post<Hosting>('/hostings', {
-    ids: requested.ids,
-    filter: requested.filter,
-    targetDsid: '',
-  })
-  if (!alive()) return
-  await finishHostingStarted(started, requested.ids)
+  await finishHostingStarted(started, requested.ids, preflight)
 }
 
 function runHost(ids: string[]) {
@@ -306,36 +299,27 @@ function startHosting() {
 }
 
 function showHosting(active: Hosting) {
-  hosting.value = active
+  hostingModal.value = { hosting: active, selection: null, preflight: null }
   notice.value = ''
+  errorCode.value = ''
 }
 
 function hostingsStopped(ids: string[]) {
-  if (hosting.value && ids.includes(hosting.value.id)) hosting.value = null
+  if (hostingModal.value?.hosting && ids.includes(hostingModal.value.hosting.id))
+    hostingModal.value = null
 }
 
 function hostingEnded() {
-  hosting.value = null
+  hostingModal.value = null
   errorCode.value = ''
   void syncHostings()
 }
 
-// Each state poll re-reads the hosting session on screen, which may have ended elsewhere.
-watch(
-  () => props.state,
-  async () => {
-    const id = hosting.value?.id
-    if (!id || busyTask.value === 'host') return
-    const currentPoll = hostingPoll.start()
-    try {
-      const current = await api.get<Hosting>('/hostings/' + id)
-      if (currentPoll() && alive() && hosting.value?.id === id) hosting.value = current
-    } catch (e) {
-      const ended = ['not_found', 'sign_in_required'].includes(apiErrorCode(e, ''))
-      if (ended && currentPoll() && alive() && hosting.value?.id === id) hosting.value = null
-    }
-  },
-)
+function hostingChanged(updated: Hosting) {
+  if (!hostingModal.value) return
+  hostingModal.value = { ...hostingModal.value, hosting: updated }
+  void syncHostings()
+}
 
 async function performExport(ids: string[]) {
   const requested = selection(ids)
@@ -523,10 +507,8 @@ function retryDownloads(ids: string[], task: string) {
             :aria-label="t.host"
             :title="t.host"
             @click="startHosting"
-            @pointerenter="list.canHost && warm(loadHostingPrepareDialog)"
-            @focus="list.canHost && warm(loadHostingPrepareDialog)"
           >
-            <Icon name="hosting" :size="18" />
+            <Icon name="download" :size="18" />
             <span>{{ t.host }}</span>
             <span v-if="list.readyIds.length">{{ t.countInParens(list.readyIds.length) }}</span>
           </button>
@@ -590,8 +572,7 @@ function retryDownloads(ids: string[], task: string) {
         !dialog &&
         !mixedAction &&
         !versionPicker &&
-        !hosting &&
-        !prepareHosting &&
+        !hostingModal &&
         !exportModal &&
         !detailsTarget &&
         (errorCode || notice || (!importing && importFailures.length))
@@ -735,15 +716,6 @@ function retryDownloads(ids: string[], task: string) {
       @change="errorCode = ''"
       @close="((versionPicker = null), (errorCode = ''))"
     />
-    <HostingPrepareDialog
-      v-if="prepareHosting && !state.mode.service"
-      :selection="prepareHosting.selection"
-      :initial-preflight="prepareHosting.preflight"
-      :current-account="state.account"
-      @started="finishHostingStarted($event, prepareHosting.selection.ids)"
-      @updated="reloadPackages"
-      @close="prepareHosting = null"
-    />
     <Modal
       v-if="mixedAction"
       :dismissible="!busy"
@@ -775,13 +747,18 @@ function retryDownloads(ids: string[], task: string) {
       @close="exportModal = null"
     />
     <HostingDialog
-      v-if="hosting"
-      :key="hosting.id"
-      :hosting="hosting"
+      v-if="hostingModal"
+      :hosting="hostingModal.hosting"
+      :selection="hostingModal.selection"
+      :initial-preflight="hostingModal.preflight"
+      :state="state"
       :error="errorCode"
-      :public-mode="state.mode.public"
+      @started="finishHostingStarted($event, hostingModal?.selection?.ids ?? [])"
+      @changed="hostingChanged"
+      @updated="reloadPackages"
+      @auto-stopped="void syncHostings()"
       @ended="hostingEnded"
-      @close="((hosting = null), (errorCode = ''))"
+      @close="((hostingModal = null), (errorCode = ''))"
     />
   </main>
 </template>

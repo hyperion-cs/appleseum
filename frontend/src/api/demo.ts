@@ -10,6 +10,7 @@ import type {
   Hosting,
   HostingPreflight,
   HostingRequest,
+  HostingUpdateRequest,
   CatalogItem,
   DownloadRequest,
   DrmKeyExport,
@@ -992,23 +993,34 @@ export function createDemo(now: () => number = Date.now) {
           (req.targetDsid
             ? drmKeys.find((item) => item.dsid === req.targetDsid)
             : (drmKeys.find((item) => item.dsid === state.account?.id) ?? drmKeys[0])) ?? null
+        const targetDsid = targetKey?.dsid ?? ''
         const targetAccount = targetKey
           ? `${targetKey.label || targetKey.dsid}; 0x${targetKey.userHex}`
           : ''
-        if (
-          hostings.some(
-            (existing) =>
-              existing.targetAccount === targetAccount &&
-              JSON.stringify(hostingFiles.get(existing.id) ?? []) === JSON.stringify(ids),
-          )
+        const sameIdSet = (a: readonly string[], sortedB: readonly string[]) => {
+          if (a.length !== sortedB.length) return false
+          const sortedA = [...a].sort()
+          return sortedA.every((value, i) => value === sortedB[i])
+        }
+        if (req.replaceId) {
+          const oldIdx = hostings.findIndex((item) => item.id === req.replaceId)
+          if (oldIdx === -1) return failure('not_found', 404)
+          hostingFiles.delete(req.replaceId)
+          hostings.splice(oldIdx, 1)
+        }
+        const existing = hostings.find(
+          (item) =>
+            item.targetDsid === targetDsid && sameIdSet(hostingFiles.get(item.id) ?? [], ids),
         )
-          return failure('hosting_duplicate', 409)
+        if (existing) return json(existing, 201)
         if (hostings.length >= 8) return failure('hosting_limit', 409)
         const key = randomId()
         const hosting: Hosting = {
           cursor: '',
           owner: state.account?.email ?? '',
+          targetDsid,
           targetAccount,
+          autoStop: req.autoStop ?? true,
           createdAt: timestamp(),
           id: key,
           name: selected[0].name,
@@ -1626,10 +1638,22 @@ export function createDemo(now: () => number = Date.now) {
       if (!item) return failure('not_found', 404)
       return json(demoPackageDetails(item, unboundIds.has(item.id)))
     }
+    if (method === 'PUT' && /^\/hostings\/[^/]+$/.test(route)) {
+      const idx = hostings.findIndex((item) => item.id === route.split('/')[2])
+      if (idx === -1) return failure('not_found', 404)
+      const req = body as HostingUpdateRequest
+      hostings[idx] = { ...hostings[idx]!, autoStop: Boolean(req.autoStop) }
+      return json(hostings[idx])
+    }
     if (method === 'GET' && route.startsWith('/hostings/')) {
       const hosting = hostings.find((hosting) => hosting.id === route.split('/')[2])
       if (hosting && /^\/hostings\/[^/]+\/progress\/[a-z0-9]{7}$/.test(route))
-        return json({ stage: 'waiting', percent: 0, skipped: 0 } satisfies InstallationProgress)
+        return json({
+          stage: 'waiting',
+          percent: 0,
+          skipped: 0,
+          autoStopped: false,
+        } satisfies InstallationProgress)
       return hosting ? json(hosting) : failure('not_found', 404)
     }
     return failure('operation_unavailable', 403)

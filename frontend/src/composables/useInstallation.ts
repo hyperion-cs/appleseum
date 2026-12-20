@@ -13,10 +13,15 @@ const maxPollFailures = 3
 
 // The dialog observes either an explicit tap on Install or passively watches a
 // QR or copied link until the device requests the manifest.
-export function useInstallation(hostingId: () => string, onEnded?: () => void) {
+export function useInstallation(
+  hostingId: () => string,
+  onEnded?: () => void,
+  onAutoStopped?: () => void,
+) {
   const alive = useAlive()
   const requested = ref(false)
   const activated = ref(false)
+  const observing = ref(false)
   const visible = computed(() => requested.value || activated.value)
   const delayed = ref(false)
   const failures = ref(0)
@@ -24,6 +29,8 @@ export function useInstallation(hostingId: () => string, onEnded?: () => void) {
   const progress = shallowRef<InstallationProgress | null>(null)
   let trace = ''
   let passive = false
+  let standby = false
+  let standbyFailures = 0
   let controller: AbortController | undefined
   const warningTimer = useTimeoutFn(() => (delayed.value = true), warningDelayMs, {
     immediate: false,
@@ -52,34 +59,57 @@ export function useInstallation(hostingId: () => string, onEnded?: () => void) {
 
   async function refresh() {
     const attempt = trace
+    const id = hostingId()
+    if (!id || !attempt) return
     const pending = new AbortController()
     controller = pending
     try {
       const next = await api.get<InstallationProgress>(
-        `/hostings/${hostingId()}/progress/${attempt}`,
+        `/hostings/${id}/progress/${attempt}`,
         pending.signal,
       )
-      if (!alive() || trace !== attempt) return
-      failures.value = 0
-      if (passive && !activated.value && next.stage !== 'waiting') {
+      if (!alive() || trace !== attempt || hostingId() !== id) return
+      if (standby) {
+        standbyFailures = 0
+        if (next.stage === 'waiting') return
+        standby = false
+        passive = true
+        requested.value = false
         activated.value = true
+        delayed.value = expired.value = false
+        failures.value = 0
+        progress.value = next
         if (next.stage !== 'complete' && next.stage !== 'failed') warningTimer.start()
+      } else {
+        failures.value = 0
+        if (passive && !activated.value && next.stage !== 'waiting') {
+          activated.value = true
+          if (next.stage !== 'complete' && next.stage !== 'failed') warningTimer.start()
+        }
+        // The server forgets an idle attempt; that must not erase what was seen here.
+        if (next.stage === 'waiting' && progress.value && progress.value.stage !== 'waiting')
+          expired.value = true
+        else progress.value = next
       }
-      // The server forgets an idle attempt; that must not erase what was seen here.
-      if (next.stage === 'waiting' && progress.value && progress.value.stage !== 'waiting')
-        expired.value = true
-      else progress.value = next
+      if (next.stage === 'complete' && next.autoStopped) {
+        stop()
+        onAutoStopped?.()
+      }
     } catch (e) {
-      if (!alive() || trace !== attempt) return
+      if (!alive() || trace !== attempt || hostingId() !== id) return
       if (['not_found', 'sign_in_required'].includes(apiErrorCode(e, ''))) {
         stop()
         onEnded?.()
         return
       }
-      failures.value++
+      if (standby) standbyFailures++
+      else failures.value++
     } finally {
-      if (alive() && trace === attempt) {
-        if (
+      if (alive() && trace === attempt && hostingId() === id) {
+        if (standby) {
+          if (standbyFailures >= maxPollFailures) stop()
+          else poll.start()
+        } else if (
           stage.value === 'complete' ||
           error.value ||
           (passive && !activated.value && failures.value >= maxPollFailures)
@@ -97,7 +127,10 @@ export function useInstallation(hostingId: () => string, onEnded?: () => void) {
     poll.stop()
     warningTimer.stop()
     trace = next
+    observing.value = true
     passive = false
+    standby = false
+    standbyFailures = 0
     activated.value = false
     progress.value = null
     requested.value = true
@@ -108,15 +141,25 @@ export function useInstallation(hostingId: () => string, onEnded?: () => void) {
     return link
   }
 
-  function observe(source: string, traceId: string) {
+  function observe(source: string, traceId: string, preserve = false) {
     const link = installationLink(source, traceId)
     if (link === source) return source
-    if (requested.value || (passive && trace === traceId)) return link
+    if (!preserve && (requested.value || (passive && observing.value && trace === traceId)))
+      return link
     controller?.abort()
     poll.stop()
     warningTimer.stop()
     trace = traceId
+    observing.value = true
+    if (preserve) {
+      standby = true
+      standbyFailures = 0
+      poll.start()
+      return link
+    }
     passive = true
+    standby = false
+    standbyFailures = 0
     activated.value = false
     requested.value = false
     progress.value = null
@@ -128,11 +171,37 @@ export function useInstallation(hostingId: () => string, onEnded?: () => void) {
 
   function stop() {
     trace = ''
+    observing.value = false
+    standby = false
+    standbyFailures = 0
     controller?.abort()
     poll.stop()
     warningTimer.stop()
   }
 
+  function reset() {
+    stop()
+    passive = false
+    requested.value = false
+    activated.value = false
+    delayed.value = false
+    failures.value = 0
+    expired.value = false
+    progress.value = null
+  }
+
   onScopeDispose(stop)
-  return { start, observe, stop, requested, visible, progress, stage, warning, error }
+  return {
+    start,
+    observe,
+    stop,
+    reset,
+    observing,
+    requested,
+    visible,
+    progress,
+    stage,
+    warning,
+    error,
+  }
 }

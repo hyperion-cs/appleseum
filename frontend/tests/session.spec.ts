@@ -386,7 +386,7 @@ for (const width of [375, 1_280]) {
     await expect(header.getByRole('link', { name: 'Профиль', exact: true })).toHaveCount(0)
     await expect(page.getByRole('region', { name: 'Загрузки', exact: true })).toBeVisible()
     await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
-    await page.getByRole('button', { name: 'Раздать', exact: true }).click()
+    await page.getByRole('button', { name: 'Установить', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     expect(calls).toContain('POST /api/hostings')
     expect(calls.some((call) => /api\/(login|catalog|profile)/.test(call))).toBe(false)
@@ -406,7 +406,7 @@ test('local sign-out opens the library and keeps an active hosting session', asy
   await fakeApi(page)
   await page.goto('/downloads')
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
-  await page.getByRole('button', { name: 'Раздать', exact: true }).click()
+  await page.getByRole('button', { name: 'Установить', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -420,7 +420,7 @@ test('local sign-out opens the library and keeps an active hosting session', asy
   await expect(page).toHaveURL('/downloads')
   await expect(page.getByRole('region', { name: 'Загрузки', exact: true })).toBeVisible()
   await expect(page.locator('.downloads-table')).toBeVisible()
-  await page.getByRole('button', { name: /^Раздачи/ }).click()
+  await page.getByRole('button', { name: /^Установки/ }).click()
   await expect(page.locator('.hostings-section')).toBeVisible()
 })
 
@@ -481,9 +481,10 @@ for (const action of ['logout', 'catalog', 'stop']) {
       button = 'Очистить'
     } else {
       await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
-      await page.getByRole('button', { name: 'Раздать', exact: true }).click()
+      await page.getByRole('button', { name: 'Установить', exact: true }).click()
       await page.getByRole('dialog').getByRole('button', { name: 'Закрыть', exact: true }).click()
       await page.waitForFunction(() => !history.state?.modal)
+      await page.getByRole('button', { name: /^Установки/ }).click()
       await page.getByRole('button', { name: /^Остановить —/ }).click()
       button = 'Остановить'
     }

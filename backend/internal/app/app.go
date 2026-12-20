@@ -251,9 +251,7 @@ func New(cfg Config) (app *App, err error) {
 		stats := a.db.Stats()
 		rawlog.Log("sqlite open=%d in_use=%d idle=%d wait_count=%d wait_duration=%s max_open=%d", stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration, stats.MaxOpenConnections)
 	})
-	if cfg.Public {
-		a.wg.Go(func() { a.api.RunHostingSweeper(ctx, cfg.HostingIdleTimeout, cfg.HostingSweepInterval) })
-	}
+	a.wg.Go(func() { a.api.RunHostingSweeper(ctx, cfg.HostingIdleTimeout, cfg.HostingSweepInterval) })
 	return a, nil
 }
 

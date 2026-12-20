@@ -177,15 +177,17 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	apps, files, packages, err := hosting.ManifestApps(r.Context(), a.db, id)
 	unlock()
 	if err == nil {
-		defer a.beginHostingDelivery(id)()
+		defer a.trackHostingDelivery(id)()
 	}
 	// Only a traced GET belongs to an installation attempt; HEAD probes do not.
-	finish, delivered := func(bool) {}, false
+	finish, delivered := func(bool) bool { return false }, false
 	if err == nil && trace != "" && r.Method == http.MethodGet {
 		finish = a.progress.Manifest(id, trace, packages)
 	}
 	defer func() {
-		finish(delivered)
+		if finish(delivered) {
+			a.markHostingAutoStopPending(id, trace)
+		}
 	}()
 	if err == nil {
 		lang := manifestRequestLang(r)
@@ -231,6 +233,8 @@ func (a *Server) hostedFile(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
+	finishDelivery := func() {}
+	defer func() { finishDelivery() }()
 	defer a.library.LockFilesRead()()
 	path, sinfs, err := hosting.File(r.Context(), a.db, hostingId, file)
 	if err != nil {
@@ -238,7 +242,7 @@ func (a *Server) hostedFile(w http.ResponseWriter, r *http.Request) {
 		deliveryFailure(w, r, err)
 		return
 	}
-	defer a.beginHostingDelivery(hostingId)()
+	finishDelivery = a.trackHostingDelivery(hostingId)
 	content, modTime, size, err := openServedIpa(path, sinfs)
 	if err != nil {
 		rawlog.Log("delivery file open overlay=%t error=%s", len(sinfs) > 0, rawlog.Error(err))
@@ -256,7 +260,11 @@ func (a *Server) hostedFile(w http.ResponseWriter, r *http.Request) {
 	// A traced GET counts even when the file fails halfway: the device asked for it.
 	if trace != "" && r.Method == http.MethodGet {
 		observed := &deliveryProgress{ResponseWriter: w, transfer: a.progress.File(hostingId, trace, file, size)}
-		defer observed.finish(r)
+		defer func() {
+			if observed.finish(r) {
+				a.markHostingAutoStopPending(hostingId, trace)
+			}
+		}()
 		w = observed
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -269,6 +277,8 @@ func (a *Server) hostedIcon(w http.ResponseWriter, r *http.Request, hostingId, f
 		return
 	}
 	a.ensureStoreProjections(r.Context())
+	finishDelivery := func() {}
+	defer func() { finishDelivery() }()
 	defer a.library.LockFilesRead()()
 	hosted, err := a.db.HostedPackage(r.Context(), hostingId, file)
 	if err != nil {
@@ -276,7 +286,7 @@ func (a *Server) hostedIcon(w http.ResponseWriter, r *http.Request, hostingId, f
 		deliveryFailure(w, r, err)
 		return
 	}
-	defer a.beginHostingDelivery(hostingId)()
+	finishDelivery = a.trackHostingDelivery(hostingId)
 	iconPath := a.resolveHostedIconPath(r.Context(), hosted)
 	if iconPath == "" {
 		http.NotFound(w, r)

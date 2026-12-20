@@ -34,7 +34,6 @@ const (
 	ActionUnavailable Code = "action_unavailable"
 	FilesInUse        Code = "files_in_use"
 	HostedFiles       Code = "hosted_files"
-	HostingDuplicate  Code = "hosting_duplicate"
 	HostingLimit      Code = "hosting_limit"
 	MissingPackage    Code = "missing_package"
 	VersionsChanged   Code = "versions_changed"

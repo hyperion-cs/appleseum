@@ -549,10 +549,28 @@ func TestHostingReportsTargetAccountAndAllowsDifferentTargets(t *testing.T) {
 		t.Fatalf("unexpected hostingB TargetAccount: %q", hostingB.TargetAccount)
 	}
 
-	// Repeating hosting for the same target account still returns hosting_duplicate (409).
+	// Repeating hosting for the same target account reuses the existing hosting.
+	var repeatedHostingA wire.Hosting
 	h.request(t, "POST", "/api/hostings", wire.HostingRequest{
 		Ids: []string{pkgId}, TargetDsid: "800001",
-	}, 409, nil)
+	}, 201, &repeatedHostingA)
+	if repeatedHostingA.Id != hostingA.Id {
+		t.Fatalf("expected repeated hosting to reuse %q, got %q", hostingA.Id, repeatedHostingA.Id)
+	}
+
+	// Stop B, disable autoStop on A, then retarget A -> 800002 via replaceId and verify SINF & AutoStop preserved.
+	h.request(t, "POST", "/api/hostings/stop", wire.Selection{Ids: []string{hostingB.Id}}, 204, nil)
+	h.request(t, "PUT", "/api/hostings/"+hostingA.Id, wire.HostingUpdateRequest{AutoStop: false}, 200, &hostingA)
+	var retargeted wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{
+		Ids: []string{pkgId}, TargetDsid: "800002", AutoStop: new(false), ReplaceId: hostingA.Id,
+	}, 201, &retargeted)
+	if retargeted.Id == hostingA.Id || retargeted.TargetDsid != "800002" || retargeted.AutoStop {
+		t.Fatalf("unexpected retargeted hosting: %+v", retargeted)
+	}
+	h.request(t, "GET", "/api/hostings/"+hostingA.Id, nil, 404, nil)
+	retargetedBytes := fetchBytes(t, h.client, h.dist.URL+"/packages/"+retargeted.Id+"/"+pkgId+".ipa")
+	checkArchiveSinfAndNoManifest(t, retargetedBytes, 800_002, 5, modelKeyForTestAccount(800_002), true)
 }
 
 func rewriteAsLegacyUnnormalizedZip(t *testing.T, path string) {
@@ -738,11 +756,12 @@ func TestPublicSharedPortableHostingSameTargetAccountAcrossOwners(t *testing.T) 
 		t.Fatalf("expected distinct hostings for different owners, got %+v and %+v", hostingOne, hostingTwo)
 	}
 
-	for _, b := range []*browser{one, two} {
-		var failure struct{ Code string }
-		b.request("POST", "/api/hostings", wire.HostingRequest{Ids: []string{pkgId}, TargetDsid: "800001"}, 409, &failure)
-		if failure.Code != "hosting_duplicate" {
-			t.Fatalf("expected hosting_duplicate for repeated hosting, got %+v", failure)
+	for i, b := range []*browser{one, two} {
+		expected := []string{hostingOne.Id, hostingTwo.Id}[i]
+		var repeated wire.Hosting
+		b.request("POST", "/api/hostings", wire.HostingRequest{Ids: []string{pkgId}, TargetDsid: "800001"}, 201, &repeated)
+		if repeated.Id != expected {
+			t.Fatalf("expected repeated hosting to reuse %q, got %q", expected, repeated.Id)
 		}
 	}
 

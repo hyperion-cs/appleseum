@@ -151,6 +151,11 @@ func (a *Server) preflightHosting(r *http.Request, v visit, input wire.Selection
 	return res, nil
 }
 
+func (a *Server) presentHosting(r *http.Request, item *wire.Hosting) error {
+	a.describe(r, item)
+	return a.enrichHostings(r.Context(), item)
+}
+
 func (a *Server) startHosting(r *http.Request, v visit, input wire.HostingRequest) (wire.Hosting, error) {
 	if v.actor.Service {
 		return wire.Hosting{}, fault.NotFound
@@ -160,22 +165,62 @@ func (a *Server) startHosting(r *http.Request, v visit, input wire.HostingReques
 			return wire.Hosting{}, err
 		}
 	}
+	autoStop := true
+	if input.AutoStop != nil {
+		autoStop = *input.AutoStop
+	}
 	a.ensureStoreProjections(r.Context())
 	if err := a.library.EnsureNormalized(r.Context(), v.actor.Scope(), input.Selection()); err != nil {
 		return wire.Hosting{}, err
 	}
 	defer a.library.LockFilesRead()()
-	item, err := hosting.Start(r.Context(), a.db, v.actor.Scope(), v.actor.HostingOwner(), v.space.Id, input.Selection(), a.resolveDrmTarget(r, v, input.TargetDsid))
-	rawlog.Log("hosting start count=%d target_selected=%t has_target_account=%t error=%s",
-		item.Count, input.TargetDsid != "", item.TargetAccount != "", rawlog.Error(err))
-	if err == nil {
-		a.touchHosting(item.Id)
-		a.describe(r, &item)
-		if enrichErr := a.enrichHostings(r.Context(), &item); enrichErr != nil {
-			return wire.Hosting{}, enrichErr
-		}
+	owner := v.actor.HostingOwner()
+	item, err := hosting.Start(r.Context(), a.db, hosting.StartParams{
+		LibScope:      v.actor.Scope(),
+		HostingScope:  v.actor.HostingScope(),
+		Owner:         owner,
+		SessionId:     v.space.Id,
+		Selection:     input.Selection(),
+		AutoStop:      autoStop,
+		ReplaceId:     input.ReplaceId,
+		ResolveTarget: a.resolveDrmTarget(r, v, input.TargetDsid),
+	})
+	rawlog.Log("hosting start count=%d target_selected=%t has_target_account=%t auto_stop=%t error=%s",
+		item.Count, input.TargetDsid != "", item.TargetAccount != "", item.AutoStop, rawlog.Error(err))
+	if err != nil {
+		return wire.Hosting{}, err
 	}
-	return item, err
+	if input.ReplaceId != "" {
+		a.forgetHostings(input.ReplaceId)
+	}
+	a.touchHosting(item.Id, owner.Id, item.AutoStop)
+	if err := a.presentHosting(r, &item); err != nil {
+		return wire.Hosting{}, err
+	}
+	return item, nil
+}
+
+func (a *Server) updateHosting(r *http.Request, v visit, input wire.HostingUpdateRequest) (wire.Hosting, error) {
+	if v.actor.Service {
+		return wire.Hosting{}, fault.NotFound
+	}
+	id := r.PathValue("id")
+	if !wire.Uuid(id) {
+		return wire.Hosting{}, fault.NotFound
+	}
+	a.ensureStoreProjections(r.Context())
+	if err := a.db.UpdateHostingAutoStop(r.Context(), v.actor.HostingScope(), id, input.AutoStop); err != nil {
+		return wire.Hosting{}, err
+	}
+	a.setHostingAutoStop(id, input.AutoStop)
+	item, err := a.db.Hosting(r.Context(), v.actor.HostingScope(), id)
+	if err != nil {
+		return wire.Hosting{}, err
+	}
+	if err := a.presentHosting(r, &item); err != nil {
+		return wire.Hosting{}, err
+	}
+	return item, nil
 }
 
 // verifyManifestHost checks, when the hosting session is created on the device that
@@ -231,8 +276,7 @@ func (a *Server) hosting(r *http.Request, v visit) (wire.Hosting, error) {
 	a.ensureStoreProjections(r.Context())
 	item, err := a.db.Hosting(r.Context(), v.actor.HostingScope(), id)
 	if err == nil {
-		a.describe(r, &item)
-		if enrichErr := a.enrichHostings(r.Context(), &item); enrichErr != nil {
+		if enrichErr := a.presentHosting(r, &item); enrichErr != nil {
 			return wire.Hosting{}, enrichErr
 		}
 	}
@@ -254,14 +298,12 @@ func (a *Server) stopHostings(r *http.Request, v visit, input wire.Selection) (n
 		return none{}, err
 	}
 	a.ensureStoreProjections(r.Context())
-	err := a.db.StopHostings(r.Context(), v.actor.HostingScope(), input)
+	stopped, err := a.db.StopHostings(r.Context(), v.actor.HostingScope(), input)
 	rawlog.Log("hostings stop filter=%t count=%d error=%s", input.Filter != nil, len(input.Ids), rawlog.Error(err))
 	if err != nil {
 		return none{}, err
 	}
-	if input.Filter == nil {
-		a.forgetHostings(input.Ids...)
-	}
+	a.forgetHostings(stopped...)
 	return none{}, nil
 }
 
@@ -271,6 +313,11 @@ func (a *Server) installationProgress(r *http.Request, v visit) (wire.Installati
 		return wire.InstallationProgress{}, fault.NotFound
 	}
 	if _, err := a.db.Hosting(r.Context(), v.actor.HostingScope(), id); err != nil {
+		if fault.Is(err, fault.NotFound) {
+			if snap, owner, ok := a.progress.AutoStoppedSnapshot(id, trace); ok && v.actor.HostingScope().Owns(owner) {
+				return snap, nil
+			}
+		}
 		return wire.InstallationProgress{}, err
 	}
 	return a.progress.Snapshot(id, trace), nil

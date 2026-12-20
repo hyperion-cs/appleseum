@@ -10,8 +10,13 @@ test.use({
   hasTouch: true,
 })
 
-function progress(stage: InstallationProgress['stage'] = 'waiting', percent = 0, skipped = 0) {
-  return { stage, percent, skipped } satisfies InstallationProgress
+function progress(
+  stage: InstallationProgress['stage'] = 'waiting',
+  percent = 0,
+  skipped = 0,
+  autoStopped = false,
+) {
+  return { stage, percent, skipped, autoStopped } satisfies InstallationProgress
 }
 
 // count is the number of apps in the hosting session the dialog opens for.
@@ -55,7 +60,7 @@ async function openInstallation(page: Page, count = 1) {
   })
   await page.goto('/downloads')
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).tap()
-  await page.getByRole('button', { name: 'Раздать', exact: true }).tap()
+  await page.getByRole('button', { name: 'Установить', exact: true }).tap()
   const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
   await expect(dialog).toBeVisible()
   return { dialog, control }
@@ -80,7 +85,7 @@ async function expectStatusBlock(page: Page, dialog: ReturnType<Page['getByRole'
       }
     }
     expect(await status.evaluate(typography)).toEqual(
-      await dialog.locator('.modal-body > p').last().evaluate(typography),
+      await dialog.locator('.modal-body p').last().evaluate(typography),
     )
     const colors = await status.evaluate((element, tone) => {
       const probe = document.createElement('div')
@@ -111,7 +116,7 @@ test('the install dialog keeps one colored status block with consistent typograp
   page,
 }) => {
   const { dialog, control } = await openInstallation(page)
-  await dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }).tap()
+  await dialog.getByRole('button', { name: 'скопировать ссылку', exact: true }).tap()
   await expect.poll(() => control.traces.length).toBeGreaterThan(0)
   const copyTrace = control.traces[0]!
   expect(copyTrace).toMatch(/^[a-z0-9]{7}$/)
@@ -128,18 +133,22 @@ test('the install dialog keeps one colored status block with consistent typograp
   expect(control.traces.at(-1)).toBe(trace)
   await expect(dialog).not.toContainText(trace)
   await expect(dialog.getByRole('status')).toContainText('Подтвердите установку')
+  await expect(dialog.locator('.install-feedback')).not.toContainText('экране "Домой"')
   await expectStatusBlock(page, dialog, 'info')
   control.status = progress('manifest')
   await page.clock.runFor(1_100)
   await expect(dialog.getByRole('status')).toHaveText('Загрузка манифеста…')
+  await expect(dialog.locator('.install-feedback')).not.toContainText('экране "Домой"')
   await expectStatusBlock(page, dialog, 'info')
   control.status = progress('waitingIpa')
   await page.clock.runFor(1_100)
   await expect(dialog.getByRole('status')).toContainText('Манифест передан')
+  await expect(dialog.locator('.install-feedback')).not.toContainText('экране "Домой"')
   await expectStatusBlock(page, dialog, 'info')
   control.status = progress('transferring', 43)
   await page.clock.runFor(1_100)
   await expect(dialog.getByRole('status')).toHaveText('Загрузка IPA-файлов (43%)…')
+  await expect(dialog.locator('.install-feedback')).not.toContainText('экране "Домой"')
   await expectStatusBlock(page, dialog, 'info')
   await expect(dialog.locator('dl, ul, ol, progress, [role=progressbar]')).toHaveCount(0)
   control.status = progress('complete', 100)
@@ -147,6 +156,7 @@ test('the install dialog keeps one colored status block with consistent typograp
   await expect(dialog.getByRole('status')).toContainText('Все файлы переданы')
   await expectStatusBlock(page, dialog, 'success')
   await expect(dialog.locator('.install-feedback')).toContainText('экране "Домой"')
+  await expect(dialog.locator('.install-feedback')).toContainText('Браузер можно свернуть.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await install.tap()
   await expect.poll(() => control.traces.at(-1)).not.toBe(trace)
@@ -182,7 +192,7 @@ for (const delay of [
     await expect(dialog.getByRole('status')).toHaveCount(0)
     await expectStatusBlock(page, dialog, 'warning')
     await expect(page.getByRole('dialog')).toHaveCount(1)
-    await expect(dialog.locator('.install-feedback')).toContainText('экране "Домой"')
+    await expect(dialog.locator('.install-feedback')).not.toContainText('экране "Домой"')
     const before = control.traces.length
     await page.clock.runFor(3_100)
     await expect.poll(() => control.traces.length).toBeGreaterThan(before)
@@ -241,7 +251,8 @@ for (const failure of [
     await expect(dialog.getByRole('alert')).toHaveText(new RegExp(failure.text))
     await expect(dialog.getByRole('status')).toHaveCount(0)
     await expectStatusBlock(page, dialog, failure.kind === 'manifestFailed' ? 'danger' : 'warning')
-    await expect(dialog).toContainText('экране "Домой"')
+    if (failure.kind === 'manifestFailed') await expect(dialog).not.toContainText('экране "Домой"')
+    else await expect(dialog).toContainText('экране "Домой"')
     const before = control.traces.length
     await page.clock.runFor(15_000)
     expect(control.traces).toHaveLength(before)
@@ -269,7 +280,7 @@ test('copy failure replaces the hosting dialog without starting installation obs
   await page.evaluate(() => {
     document.execCommand = () => false
   })
-  await dialog.getByRole('button', { name: 'Скопировать ссылку', exact: true }).tap()
+  await dialog.getByRole('button', { name: 'скопировать ссылку', exact: true }).tap()
   const message = page.getByRole('dialog', { name: 'Действие не выполнено', exact: true })
   await expect(message).toBeVisible()
   await expect(message.getByRole('alert')).toHaveText(
@@ -279,4 +290,113 @@ test('copy failure replaces the hosting dialog without starting installation obs
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await page.clock.runFor(15_000)
   expect(control.traces).toHaveLength(0)
+})
+
+test('iOS Safari enforces install cooldown, hides delivery during one-time transfer, and disables install during multi-use transfer', async ({
+  page,
+}) => {
+  const { dialog, control } = await openInstallation(page)
+  const install = dialog.getByRole('link', { name: 'Установить', exact: true })
+  const copy = dialog.getByRole('button', { name: 'скопировать ссылку', exact: true })
+
+  // Cooldown ignores a rapid second tap while still waiting, then re-enables after 1.5s.
+  await install.tap()
+  await expect.poll(() => control.traces.length).toBeGreaterThan(0)
+  const firstTrace = control.traces.at(-1)!
+  await expect(install).toHaveAttribute('aria-disabled', 'true')
+  await install.dispatchEvent('click')
+  await page.clock.runFor(1_000)
+  expect(control.traces.every((item) => item === firstTrace)).toBe(true)
+  await page.clock.runFor(600)
+  await expect(install).not.toHaveAttribute('aria-disabled', 'true')
+  await install.tap()
+  await expect.poll(() => control.traces.at(-1)).not.toBe(firstTrace)
+  const secondTrace = control.traces.at(-1)!
+
+  // One-time mode hides install & copy while transfer is active.
+  control.status = progress('manifest')
+  await page.clock.runFor(1_100)
+  await expect(dialog.getByRole('status')).toHaveText('Загрузка манифеста…')
+  await expect(install).toHaveCount(0)
+  await expect(copy).toHaveCount(0)
+
+  control.status = progress('waitingIpa')
+  await page.clock.runFor(1_100)
+  await expect(install).toHaveCount(0)
+  await expect(copy).toHaveCount(0)
+
+  control.status = progress('transferring', 50)
+  await page.clock.runFor(1_100)
+  await expect(install).toHaveCount(0)
+  await expect(copy).toHaveCount(0)
+
+  // Warning restores delivery controls for retry.
+  control.status = progress('interrupted', 50)
+  await page.clock.runFor(1_100)
+  await expect(dialog.getByRole('alert')).toContainText('Скачивание прервалось')
+  await expect(install).toBeVisible()
+  await expect(copy).toBeVisible()
+
+  // Terminal error keeps delivery controls available.
+  control.status = progress('failed')
+  await page.clock.runFor(1_100)
+  await expect(dialog.getByRole('alert')).toContainText('Не удалось передать манифест')
+  await expect(install).toBeVisible()
+  await expect(copy).toBeVisible()
+
+  // Successful auto-stop never brings delivery controls back.
+  control.status = progress('transferring', 80)
+  await install.tap()
+  await expect.poll(() => control.traces.at(-1)).not.toBe(secondTrace)
+  await expect(install).toHaveCount(0)
+  await expect(copy).toHaveCount(0)
+  control.status = progress('complete', 100, 0, true)
+  await page.clock.runFor(1_100)
+  const stopped = page.getByRole('dialog', { name: 'Файлы переданы', exact: true })
+  await expect(stopped).toBeVisible()
+  await expect(stopped.getByRole('status')).toHaveText('Все файлы переданы на устройство.')
+  await expect(stopped.getByRole('link', { name: 'Установить', exact: true })).toHaveCount(0)
+  await expect(
+    stopped.getByRole('button', { name: 'скопировать ссылку', exact: true }),
+  ).toHaveCount(0)
+
+  // Multi-use mode keeps install visible (disabled) and copy enabled while transferring.
+  await stopped.getByRole('button', { name: 'Закрыть', exact: true }).tap()
+  const multiHosting = {
+    id: 'test-hosting-multi',
+    url: 'itms-services://localhost/?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
+    count: 1,
+    icon: '',
+    autoStop: false,
+  }
+  await page.route('**/api/hostings', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 201, json: multiHosting })
+      : route.fulfill({ json: { items: [multiHosting], nextCursor: '' } }),
+  )
+  await page.route('**/api/hostings/test-hosting-multi', (route) =>
+    route.fulfill({ json: multiHosting }),
+  )
+  control.status = progress('waiting')
+  await page.goto('/downloads')
+  await page.getByRole('checkbox', { name: 'Example App', exact: true }).tap()
+  await page.getByRole('button', { name: 'Установить', exact: true }).tap()
+  const multiDialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
+  const multiInstall = multiDialog.getByRole('link', { name: 'Установить', exact: true })
+  const multiCopy = multiDialog.getByRole('button', { name: 'скопировать ссылку', exact: true })
+  await multiInstall.tap()
+  control.status = progress('transferring', 30)
+  await page.clock.runFor(1_600)
+  await expect(multiInstall).toBeVisible()
+  await expect(multiInstall).toHaveAttribute('aria-disabled', 'true')
+  await expect(multiCopy).toBeEnabled()
+  control.status = progress('interrupted', 30)
+  await page.clock.runFor(1_100)
+  await expect(multiInstall).not.toHaveAttribute('aria-disabled', 'true')
+  control.status = progress('transferring', 60)
+  await page.clock.runFor(1_100)
+  await expect(multiInstall).toHaveAttribute('aria-disabled', 'true')
+  control.status = progress('complete', 100)
+  await page.clock.runFor(1_100)
+  await expect(multiInstall).not.toHaveAttribute('aria-disabled', 'true')
 })

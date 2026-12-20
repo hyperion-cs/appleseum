@@ -198,52 +198,74 @@ func (a *Server) BeginShutdown() {
 
 func (a *Server) Wait() { a.flights.Wait() }
 
-func (a *Server) touchHosting(id string) {
-	if a.cfg.Public {
-		a.hostingActivity.Touch(id)
-	}
+func (a *Server) touchHosting(id, owner string, autoStop bool) {
+	a.hostingActivity.Touch(id, owner, autoStop, a.cfg.Public || autoStop)
 }
 
-func (a *Server) beginHostingDelivery(id string) func() {
-	if !a.cfg.Public {
-		return func() {}
+func (a *Server) setHostingAutoStop(id string, autoStop bool) {
+	a.hostingActivity.SetAutoStop(id, autoStop, a.cfg.Public || autoStop)
+}
+
+func (a *Server) markHostingAutoStopPending(id, trace string) {
+	a.hostingActivity.MarkAutoStopPending(id, trace)
+}
+
+func (a *Server) trackHostingDelivery(id string) func() {
+	finish := a.hostingActivity.Begin(id)
+	return func() {
+		if trace, owner := finish(); trace != "" {
+			a.finishAutoStop(id, trace, owner)
+		}
 	}
-	return a.hostingActivity.Begin(id)
 }
 
 func (a *Server) forgetHostings(ids ...string) {
-	if a.cfg.Public {
-		a.hostingActivity.Forget(ids...)
-	}
+	a.hostingActivity.Forget(ids...)
 }
 
-// SweepIdleHostings stops hosting sessions in public mode that have been inactive for at least timeout.
+func (a *Server) finishAutoStop(hostingId, trace, owner string) {
+	// Mark before deleting so concurrent progress polls cannot observe NotFound mid-transition.
+	a.progress.MarkAutoStopped(hostingId, trace, owner)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	removed, err := a.db.ExpireAutoStopHosting(ctx, hostingId)
+	if err != nil {
+		a.progress.ClearAutoStopped(hostingId, trace)
+		a.report("hosting_auto_stop", err)
+		return
+	}
+	if !removed {
+		a.progress.ClearAutoStopped(hostingId, trace)
+		return
+	}
+	a.hostingActivity.Forget(hostingId)
+	rawlog.Log("hosting auto-stopped after delivery")
+}
+
+// SweepIdleHostings stops idle hosting sessions eligible for expiry after at least timeout.
 func (a *Server) SweepIdleHostings(ctx context.Context, timeout time.Duration) error {
-	if !a.cfg.Public || timeout <= 0 {
+	if timeout <= 0 {
 		return nil
 	}
 	expired := a.hostingActivity.Expired(timeout)
 	if len(expired) == 0 {
 		return nil
 	}
-	removed, err := a.db.ExpireHostings(ctx, expired)
+	removed, err := a.db.ExpireHostings(ctx, expired, !a.cfg.Public)
 	if err != nil {
 		return err
 	}
-	a.hostingActivity.ForgetIdle(expired, timeout)
-	if removed > 0 {
-		rawlog.Log("hostings auto-stopped count=%d timeout=%s", removed, timeout)
+	a.hostingActivity.Forget(removed...)
+	if len(removed) > 0 {
+		rawlog.Log("hostings auto-stopped count=%d timeout=%s", len(removed), timeout)
 	}
 	return nil
 }
 
-// RunHostingSweeper periodically expires inactive public hosting sessions until ctx is canceled.
+// RunHostingSweeper periodically expires inactive eligible hosting sessions until ctx is canceled.
 func (a *Server) RunHostingSweeper(ctx context.Context, timeout, interval time.Duration) {
-	if !a.cfg.Public {
-		return
-	}
-	timeout = cmp.Or(timeout, hosting.PublicHostingIdleTimeout)
-	interval = cmp.Or(interval, hosting.PublicHostingSweepInterval)
+	timeout = cmp.Or(timeout, hosting.HostingIdleTimeout)
+	interval = cmp.Or(interval, hosting.HostingSweepInterval)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {

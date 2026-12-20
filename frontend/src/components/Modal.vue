@@ -323,7 +323,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 .sheet-modal .choice-results {
-  height: 50dvh;
   max-height: 50dvh;
 }
 @media (max-width: 820px) {

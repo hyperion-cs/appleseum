@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"appleseum/backend/internal/paging"
@@ -81,7 +82,7 @@ func TestHostingPackageSinfsPersistAndCascadeOnStop(t *testing.T) {
 	sinfPath := "Payload/Example.app/SC_Info/Example.sinf"
 	sinfBlob := bytes.Repeat([]byte{0x42}, 128)
 	hostingId := NewId()
-	if err := s.CreateHosting(ctx, NewHosting{
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{
 		Id:        hostingId,
 		SessionId: "local",
 		Owner:     "local",
@@ -97,8 +98,8 @@ func TestHostingPackageSinfsPersistAndCascadeOnStop(t *testing.T) {
 		t.Fatalf("HostingPackageSinfs = (%v, %v)", got, err)
 	}
 
-	if err := s.StopHostings(ctx, Scope{Owner: "local"}, wire.Selection{Ids: []string{hostingId}}); err != nil {
-		t.Fatal(err)
+	if stopped, err := s.StopHostings(ctx, Scope{Owner: "local"}, wire.Selection{Ids: []string{hostingId}}); err != nil || !slices.Equal(stopped, []string{hostingId}) {
+		t.Fatalf("StopHostings = (%v, %v)", stopped, err)
 	}
 	got, err = s.HostingPackageSinfs(ctx, hostingId, pkgId)
 	if err != nil || len(got) != 0 {
@@ -192,5 +193,87 @@ func TestMigrationV5ToV6RenamesShareSchemaToHosting(t *testing.T) {
 		if err := s.conn.QueryRow("SELECT count(*) FROM sqlite_master WHERE name=?", oldName).Scan(&found); err != nil || found != 0 {
 			t.Fatalf("old sqlite object %s still present: %d (%v)", oldName, found, err)
 		}
+	}
+	if !item.AutoStop {
+		t.Fatalf("expected migrated hosting auto_stop=true, got %+v", item)
+	}
+}
+
+func TestHostingAutoStopReuseReplaceAndExpire(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('s1','local','csrf')"); err != nil {
+		t.Fatal(err)
+	}
+	pkg1 := NewId()
+	pkg2 := NewId()
+	for i, pkgId := range []string{pkg1, pkg2} {
+		partial := filepath.Join(s.Directory(), "packages", pkgId+".partial")
+		if err := s.BeginImport(ctx, Import{Id: pkgId, SessionId: "s1", Name: "App", AppId: -int64(i + 1)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(partial, []byte("ipa"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PublishDownload(ctx, Scope{}, pkgId, partial, ipa.Metadata{Bundle: "com.example.app" + string(rune('1'+i)), Version: "1"}, 3, "", "", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h1 := NewId()
+	gotId, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
+		Id: h1, SessionId: "s1", Owner: "account:1", TargetDsid: "111", AutoStop: true, Packages: []string{pkg1}, Limit: 1,
+	})
+	if err != nil || gotId != h1 {
+		t.Fatalf("CreateHosting = (%q, %v)", gotId, err)
+	}
+	// Duplicate reuses existing hosting id.
+	dupId, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
+		Id: NewId(), SessionId: "s1", Owner: "account:1", TargetDsid: "111", AutoStop: true, Packages: []string{pkg1}, Limit: 1,
+	})
+	if err != nil || dupId != h1 {
+		t.Fatalf("duplicate CreateHosting = (%q, %v), want (%q, nil)", dupId, err, h1)
+	}
+	// CreateHosting with ReplaceId works even when owner is at hosting limit (Limit: 1).
+	h2 := NewId()
+	replacedId, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
+		Id: h2, ReplaceId: h1, SessionId: "s1", Owner: "account:1", TargetDsid: "222", AutoStop: false, Packages: []string{pkg1}, Limit: 1,
+	})
+	if err != nil || replacedId != h2 {
+		t.Fatalf("CreateHosting(ReplaceId) = (%q, %v)", replacedId, err)
+	}
+	if _, err := s.Hosting(ctx, Scope{}, h1); err == nil {
+		t.Fatal("old hosting survived ReplaceId")
+	}
+	// AutoStop=false is not removed by ExpireAutoStopHosting or autoStopOnly ExpireHostings.
+	removed, err := s.ExpireAutoStopHosting(ctx, h2)
+	if err != nil || removed {
+		t.Fatalf("ExpireAutoStopHosting(auto_stop=0) = (%t, %v)", removed, err)
+	}
+	expiredIds, err := s.ExpireHostings(ctx, []string{h2}, true)
+	if err != nil || len(expiredIds) != 0 {
+		t.Fatalf("ExpireHostings(autoStopOnly=true) = (%v, %v)", expiredIds, err)
+	}
+	// Foreign owner cannot toggle autoStop.
+	if err := s.UpdateHostingAutoStop(ctx, Scope{Owner: "account:2", Public: true}, h2, true); err == nil {
+		t.Fatal("foreign owner updated auto_stop")
+	}
+	if err := s.UpdateHostingAutoStop(ctx, Scope{Owner: "account:1", Public: true}, h2, true); err != nil {
+		t.Fatal(err)
+	}
+	removed, err = s.ExpireAutoStopHosting(ctx, h2)
+	if err != nil || !removed {
+		t.Fatalf("ExpireAutoStopHosting(auto_stop=1) = (%t, %v)", removed, err)
+	}
+
+	// ExpireHostings respects autoStopOnly when false vs true.
+	h3 := NewId()
+	if _, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
+		Id: h3, SessionId: "s1", Owner: "account:1", TargetDsid: "111", AutoStop: false, Packages: []string{pkg2}, Limit: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if expiredIds, err := s.ExpireHostings(ctx, []string{h3}, false); err != nil || !slices.Equal(expiredIds, []string{h3}) {
+		t.Fatalf("ExpireHostings(autoStopOnly=false) = (%v, %v)", expiredIds, err)
 	}
 }

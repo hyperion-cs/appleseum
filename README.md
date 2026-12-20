@@ -212,7 +212,7 @@ Updating does not affect apps already installed on your iPhone/iPad.
 This assumes you have already [installed Appleseum](#3-install), as well as [started the server component and opened the web interface](#2-modes).
 
 > [!NOTE]
-> Steps 1–4 can be done from any device (including the target one), while the installation itself in step 5 must be triggered on the target iPhone/iPad (by scanning the QR code with the camera or via Safari).
+> Steps 1–3 can be done from any device (including the target one), while the installation itself in step 4 must be triggered on the target iPhone/iPad (by scanning the QR code with the camera or via Safari).
 
 You can now continue:
 
@@ -221,12 +221,11 @@ You can now continue:
    - **From [Appleseum Store](https://github.com/hyperion-cs/appleseum-store):** in "Available", select the apps you want and choose "Download";
    - **From the App Store catalog:** switch the catalog source to App Store (requires signing in to an Apple account; shows apps from the account's "purchase" history, including hidden ones), select the apps you want and choose "Download";
    - <a name="4-ipa-import"></a> **Manually:** upload `.ipa` files in "Downloads" (choose "More" => "Import .ipa" => "Choose files", or use [drag and drop](https://en.wikipedia.org/wiki/Drag_and_drop)).
-3. In "Downloads", wait for the downloads to finish, then select the apps to install and choose "Start hosting";
-4. In the "Prepare for hosting" window, select the target Apple account (the one signed in on your iPhone/iPad) and choose "Start hosting";
-5. Start the installation on the target iPhone/iPad and confirm when the system prompts you:
-   - **If you were already in Safari on the target iPhone/iPad:** simply tap "Install" in the corresponding window;
-   - **If you did the preparation on another device:** scan the QR code in the hosting window with your iPhone/iPad camera. If no QR code is shown, open the Appleseum web interface in Safari on the target device and tap "Install" in "Hosting", or copy the link from the hosting window into the Safari address bar.
-6. Wait for Appleseum to confirm that the [transfer is complete](#4-ipa-transfer), then go to the Home Screen and check that the apps are installed (if they are still installing, wait until they finish).
+3. In "Downloads", wait for the downloads to finish, then select the apps and choose "Install";
+4. If needed, select or add the target Apple account (the one signed in on your iPhone/iPad) in the window that opens, then start the installation and confirm when iOS prompts you:
+   - **If you are already in Safari on the target iPhone/iPad:** simply tap "Install" in that window;
+   - **If you are using another device:** scan the QR code with your iPhone/iPad camera. If no QR code is shown, open the Appleseum web interface in Safari on the target device, go to "Downloads" → "Installations" and tap "Install", or copy the link into the Safari address bar.
+5. Wait for Appleseum to confirm that the [transfer is complete](#4-ipa-transfer), then go to the Home Screen and check that the apps are installed (if they are still installing, wait until they finish).
 
 > [!NOTE]
 > <a name="4-ipa-transfer"></a> Keep Appleseum's server component running until the `.ipa` files have finished transferring to the iPhone/iPad; progress is shown in the web interface. Ctrl+C in the terminal stops the utility.
@@ -243,8 +242,9 @@ You can now continue:
 | `--url-prefix prefix`   | `string`      | —                                | URL path prefix when serving behind a reverse proxy (for example, `/appleseum`). Requires `--public`. The reverse proxy must forward requests with the prefix intact.                                                                                                                                                                                                                 |
 | `--data path` | `string` | Windows: `%LOCALAPPDATA%\Appleseum\data`<br>macOS: `~/Library/Application Support/Appleseum`<br>Linux, Android (Termux), iOS/iPadOS (iSH): `~/.local/share/appleseum` | Runtime data directory. Linux, Android (Termux) and iOS/iPadOS (iSH) respect an absolute `XDG_DATA_HOME`. The selected absolute path is printed at startup. |
 | <code>--settings[=on&#124;off]</code> | `bool`     | `on`                             | Enable the settings tab and its API.                                                                                                                                                                                                                                                                                         |
-| `--idle-timeout duration` | `duration`  | `0` (disabled)                   | Automatically stop the server after the specified period of inactivity ([Go duration](https://pkg.go.dev/time#ParseDuration) format, e.g., `5m`, `30m`, `1h`). `0` disables the timeout. |
+| `--idle-timeout duration` | `duration`  | `0` (disabled)                   | Automatically stop the server after the specified period of inactivity ([golang duration](https://pkg.go.dev/time#ParseDuration) format, e.g., `5m`, `30m`, `1h`). `0` disables the timeout. |
 | <code>--debug web&#124;raw</code>     | `string`      | —                                | `--debug web` (or `--debug=web`): enable the debug tab, http logs and internal errors. Web logs are stored in `logs/` inside the data directory. `--debug raw` (or `--debug=raw`): write process, network and database diagnostics to `logs/debug.log` inside the data directory, without the debug tab. Only web mode is incompatible with `--public`. |
+| `--version`             | —             | —                                | Show version and exit. |
 | `-h, --help`            | —             | —                                | Show this help and exit.                                                                                                                                                                                                                                                                                                                 |
 
 ## <a name="6-faq"></a> [6.](#6-faq) FAQ
@@ -271,7 +271,7 @@ Yes, but for now you need to uninstall the old version before installing the new
 #### <a name="6.7-sharing-ipa"></a> [6.7.](#6.7-sharing-ipa) Is it safe to share my `.ipa` files?
 Yes, as long as the file is de-identified and unbound from an account. Fortunately, for new downloads, Appleseum strips personal and account-related data from `.ipa` [metadata](https://en.wikipedia.org/wiki/Metadata) on its own and removes the owner binding ([FairPlay](https://en.wikipedia.org/wiki/FairPlay) DRM — it fetches the corresponding key for the current account automatically). To share such a file safely, you can export it in "Portable" mode. You can also contribute such portable files to [Appleseum Store](https://github.com/hyperion-cs/appleseum-store#3.1-submit-app).
 
-There can be caveats with manually imported `.ipa` files and downloads from older versions of Appleseum: if no DRM key is available for them, personal and account-related data may remain in the metadata. None of these details can be used to sign in to an Apple account or unlock a device, though they still expose some information about the owner. When the original account's DRM key is available, Appleseum automatically unbinds and cleans the `.ipa` on export, hosting or when you open its details (where you can also check the safety status of any app file).
+There can be caveats with manually imported `.ipa` files and downloads from older versions of Appleseum: if no DRM key is available for them, personal and account-related data may remain in the metadata. None of these details can be used to sign in to an Apple account or unlock a device, though they still expose some information about the owner. When the original account's DRM key is available, Appleseum automatically unbinds and cleans the `.ipa` on export, installation or when you open its details (where you can also check the safety status of any app file).
 
 #### <a name="6.8-compatibility"></a> [6.8.](#6.8-compatibility) Which iOS/iPadOS versions does Appleseum work with?
 App installation through Appleseum has been successfully tested in [all modes](#2-modes) on Apple devices running the iOS/iPadOS versions listed below. App files must also be compatible with your device: they usually are, but there may be restrictions, e.g., based on the OS version.

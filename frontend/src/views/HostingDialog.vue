@@ -3,45 +3,162 @@ import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
-import type { InstallationStage, Hosting, HostingItem, HostingPrepared } from '../api/types.ts'
-import { useAlive } from '../composables/lifetime.ts'
-import { useClientPagination } from '../composables/useClientPagination.ts'
+import type {
+  Hosting,
+  HostingPreflight,
+  HostingPrepared,
+  InstallationStage,
+  Selection,
+  State,
+} from '../api/types.ts'
+import { useAlive, useLatest } from '../composables/lifetime.ts'
+import { notifications } from '../composables/notifications.ts'
+import { useHostingDialog } from '../composables/useHostingDialog.ts'
 import { useInstallation } from '../composables/useInstallation.ts'
-import { usePageSizing } from '../composables/usePageSizing.ts'
-import { formatVersion, purchaseDate } from '../i18n/format.ts'
 import { errorText, language, t } from '../i18n/index.ts'
 import { copyText } from '../platform/browser.ts'
 import { ios, iosSafari } from '../platform/device.ts'
 import { installationLink, installationTrace } from '../platform/installation.ts'
 import { renderQrSvgDataUrl } from '../platform/qr.ts'
 import { resolveWebrtcHosting } from '../platform/webrtcHost.ts'
-import AppArtwork from '../components/AppArtwork.vue'
-import DataTable from '../components/DataTable.vue'
+import ChoiceSelect from '../components/ChoiceSelect.vue'
 import ErrorText from '../components/ErrorText.vue'
 import Icon from '../components/Icon.vue'
-import Modal from '../components/Modal.vue'
 import MessageContent from '../components/MessageContent.vue'
-import TableRow from '../components/TableRow.vue'
-import type { TableColumn } from '../components/table.ts'
+import Modal from '../components/Modal.vue'
+import PreflightIssueList from '../components/PreflightIssueList.vue'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
+import HostingAppsTable from './HostingAppsTable.vue'
+import OneTimeDrmDialog from './OneTimeDrmDialog.vue'
 
-const copiedNoticeMs = 5_000
+const installCooldownMs = 1_500
 
-const props = defineProps<{ hosting: Hosting; publicMode: boolean; error?: string }>()
-const emit = defineEmits<{ close: []; ended: [] }>()
+const props = defineProps<{
+  hosting: Hosting | null
+  selection?: Selection | null
+  initialPreflight?: HostingPreflight | null
+  state: State
+  error?: string
+}>()
+const emit = defineEmits<{
+  close: []
+  ended: []
+  autoStopped: []
+  started: [hosting: Hosting]
+  changed: [hosting: Hosting]
+  updated: []
+}>()
+
 const alive = useAlive()
+const hostingPoll = useLatest()
 const copying = ref(false)
 const failure = ref('')
+const autoStopped = ref(false)
+
+const dialog = reactive(
+  useHostingDialog({
+    initialHosting: props.hosting,
+    selection: props.selection ?? null,
+    initialPreflight: props.initialPreflight ?? null,
+    currentAccount: () => props.state.account,
+    serviceMode: () => props.state.mode.service,
+    locked: (): boolean => transferLocked.value,
+    onMutate: () => hostingPoll.start(),
+    onStarted: (started) => emit('started', started),
+    onHostingChanged: (updated) => emit('changed', updated),
+    onPackagesUpdated: () => emit('updated'),
+  }),
+)
+
 const installation = reactive(
   useInstallation(
-    () => props.hosting.id,
+    (): string => dialog.activeHosting?.id ?? '',
     () => emit('ended'),
+    () => {
+      autoStopped.value = true
+      emit('autoStopped')
+    },
   ),
 )
-// iOS does not request apps it already has; the server reports them as skipped.
+
+const {
+  isPending: installCoolingDown,
+  start: startInstallCooldown,
+  stop: stopInstallCooldown,
+} = useTimeoutFn(() => {}, installCooldownMs, { immediate: false })
+
+const transferLocked = computed<boolean>(
+  () =>
+    autoStopped.value ||
+    (!installation.error &&
+      installation.stage !== 'waiting' &&
+      installation.stage !== 'failed' &&
+      installation.stage !== 'complete'),
+)
+const installationInFlight = computed(
+  () =>
+    !installation.error &&
+    !installation.warning &&
+    (installation.stage === 'manifest' ||
+      installation.stage === 'waitingIpa' ||
+      installation.stage === 'transferring'),
+)
+const hideDelivery = computed(
+  () => Boolean(dialog.activeHosting?.autoStop) && installationInFlight.value,
+)
+const serviceMode = computed(() => props.state.mode.service)
+const controlsLocked = computed(() => dialog.busy || transferLocked.value)
+const retargeting = computed(
+  () => dialog.busy && Boolean(dialog.activeHosting) && dialog.busyAction !== 'autoStop',
+)
+const installDisabled = computed(
+  () => retargeting.value || installationInFlight.value || installCoolingDown.value,
+)
+const showingActiveHosting = computed(
+  () =>
+    Boolean(dialog.activeHosting) &&
+    !failure.value &&
+    !autoStopped.value &&
+    (serviceMode.value || !dialog.showingIssues),
+)
+const showingPrepareIssues = computed(
+  () => !failure.value && !autoStopped.value && !serviceMode.value && dialog.showingIssues,
+)
+const modalTitle = computed(() => {
+  if (failure.value) return t.value.actionFailed
+  if (autoStopped.value) return t.value.hostingStoppedTitle
+  return showingPrepareIssues.value ? t.value.hostingPrepareTitle : t.value.hostingTitle
+})
+
+// Each state poll re-reads the hosting session on screen, which may have ended elsewhere.
+watch(
+  () => props.state,
+  async () => {
+    const id = dialog.activeHosting?.id
+    if (!id || autoStopped.value || dialog.busy) return
+    const currentPoll = hostingPoll.start()
+    const isCurrent = () =>
+      currentPoll() &&
+      alive() &&
+      dialog.activeHosting?.id === id &&
+      !autoStopped.value &&
+      !dialog.busy
+    try {
+      const current = await api.get<Hosting>('/hostings/' + id)
+      if (isCurrent()) dialog.syncHosting(current)
+    } catch (e) {
+      const code = apiErrorCode(e, '')
+      const ended = ['not_found', 'sign_in_required'].includes(code)
+      const keep = code === 'not_found' && installation.observing
+      if (ended && !keep && isCurrent()) emit('ended')
+    }
+  },
+)
+
 function completed(skipped: number) {
+  const count = dialog.activeHosting?.count ?? 0
   if (skipped === 0) return t.value.installComplete
-  if (skipped >= props.hosting.count) return t.value.installNothingRequested
-  return t.value.installSkipped(skipped)
+  return skipped >= count ? t.value.installNothingRequested : t.value.installSkipped(skipped)
 }
 
 const installationMessage = computed(() => {
@@ -59,6 +176,7 @@ const installationMessage = computed(() => {
   }
   return messages[installation.stage]
 })
+
 const installationTone = computed(() => {
   if (installation.error === 'installation_manifest_failed') return 'danger'
   if (installation.error || installation.warning) return 'warning'
@@ -66,6 +184,7 @@ const installationTone = computed(() => {
     return installation.progress?.skipped ? 'warning' : 'success'
   return 'info'
 })
+
 function fail(code: string) {
   if (!code || failure.value) return
   failure.value = code
@@ -74,134 +193,175 @@ function fail(code: string) {
 
 watch(
   () => props.error,
-  (code) => {
-    if (code) fail(code)
-  },
+  (code) => code && fail(code),
   { immediate: true },
 )
 
 const canInstall = iosSafari(navigator.userAgent, navigator.maxTouchPoints)
-const canShowQr = !ios(navigator.userAgent, navigator.maxTouchPoints)
-const hostingItems = computed<HostingItem[]>(() => props.hosting.items ?? [])
-const hasMimicry = computed(() => hostingItems.value.some((item) => Boolean(item.productId)))
-const { limit: hostingListLimit, choosePageSize: chooseHostingListPageSize } = usePageSizing(
-  () => 'versions',
+const isIos = ios(navigator.userAgent, navigator.maxTouchPoints)
+const canShowQr = !isIos
+const showHomeScreenHint = computed(
+  () =>
+    installation.stage === 'complete' ||
+    installation.error === 'installation_status_expired' ||
+    installation.error === 'installation_status_unavailable',
 )
-const hostingListPager = useClientPagination(() => hostingItems.value, {
-  pageSize: hostingListLimit,
-  choosePageSize: chooseHostingListPageSize,
-})
-const hostingListColumns = computed<TableColumn[]>(() => [
-  {
-    key: 'name',
-    label: t.value.hostingMimicryListTitle,
-    class: 'hosting-list-col-name',
-    sortable: false,
-  },
-])
-watch(
-  () => props.hosting.id,
-  () => {
-    hostingListPager.pageIndex.value = 0
-  },
-)
-function hostingRowIcon(item: HostingItem): string {
-  return item.productId ? item.bundleIcon : item.icon
-}
-function hostingRowMimic(item: HostingItem): string {
-  return item.productId && item.bundleName && item.bundleName !== item.name ? item.bundleName : ''
-}
-function hostingRowMeta(item: HostingItem): string {
-  const ver = formatVersion(item.version, item.minimumOs, '')
-  return [item.releasedAt ? purchaseDate(item.releasedAt) : '', ver].filter(Boolean).join('; ')
-}
-const linkTrace = installationTrace()
-const qrState = ref<'ready' | 'unavailable'>('unavailable')
-const qrSrc = ref('')
-let qrObserved = false
-
-function syncQr() {
-  if (!canShowQr || failure.value || !props.hosting.qrUrl) {
-    qrSrc.value = ''
-    qrState.value = 'unavailable'
-    return
-  }
-  qrSrc.value = renderQrSvgDataUrl(installationLink(props.hosting.qrUrl, linkTrace, language.value))
-  qrState.value = qrSrc.value ? 'ready' : 'unavailable'
-  if (qrState.value === 'ready' && !qrObserved) {
-    qrObserved = true
-    installation.observe(props.hosting.url, linkTrace)
-  }
-}
-
-syncQr()
-watch([() => props.hosting.qrUrl, failure, language], syncQr)
-
-const { isPending: copied, start: showCopied } = useTimeoutFn(() => {}, copiedNoticeMs, {
-  immediate: false,
-})
-
-const needsPrepare = Boolean(props.hosting.resolveWebrtc) && canInstall
-const resolvedUrl = ref(needsPrepare ? '' : props.hosting.url)
-const preparing = ref(needsPrepare)
+const resolvedUrl = ref('')
+const preparing = ref(false)
 const prepareError = ref('')
-const prepareAbort = needsPrepare ? new AbortController() : undefined
+let prepareAbort: AbortController | undefined
 let closeWebrtcPeer: (() => void) | undefined
 
-if (prepareAbort) {
-  void (async () => {
-    try {
-      const result = await resolveWebrtcHosting(props.hosting.id, prepareAbort.signal)
-      if (prepareAbort.signal.aborted || !alive()) {
-        result?.close()
-        return
-      }
-      if (result) {
-        resolvedUrl.value = result.url
-        closeWebrtcPeer = result.close
-        return
-      }
-      const prepared = await api.post<HostingPrepared>(
-        `/hostings/${props.hosting.id}/prepare`,
-        undefined,
-        prepareAbort.signal,
-      )
-      if (!prepareAbort.signal.aborted && alive()) resolvedUrl.value = prepared.url
-    } catch (err) {
-      if (prepareAbort.signal.aborted || !alive()) return
-      if (err instanceof DOMException && err.name === 'AbortError') return
-      prepareError.value = apiErrorCode(err, 'delivery_verification_failed')
-    } finally {
-      if (alive()) preparing.value = false
-    }
-  })()
-}
-
-onScopeDispose(() => {
+function cleanupPrepare() {
   prepareAbort?.abort()
+  prepareAbort = undefined
   closeWebrtcPeer?.()
   closeWebrtcPeer = undefined
+}
+
+watch(
+  () =>
+    [
+      dialog.activeHosting?.id ?? '',
+      dialog.activeHosting?.url ?? '',
+      Boolean(dialog.activeHosting?.resolveWebrtc),
+      showingActiveHosting.value,
+    ] as const,
+  ([id, url, resolveWebrtc, shown]) => {
+    cleanupPrepare()
+    if (!id || !shown) {
+      resolvedUrl.value = ''
+      preparing.value = false
+      prepareError.value = ''
+      return
+    }
+    const needsPrepare = resolveWebrtc && canInstall
+    resolvedUrl.value = needsPrepare ? '' : url
+    preparing.value = needsPrepare
+    prepareError.value = ''
+    if (!needsPrepare) return
+    const abort = new AbortController()
+    prepareAbort = abort
+    void (async () => {
+      try {
+        const result = await resolveWebrtcHosting(id, abort.signal)
+        if (abort.signal.aborted || !alive()) {
+          result?.close()
+          return
+        }
+        if (result) {
+          resolvedUrl.value = result.url
+          closeWebrtcPeer = result.close
+          return
+        }
+        const prepared = await api.post<HostingPrepared>(
+          `/hostings/${id}/prepare`,
+          undefined,
+          abort.signal,
+        )
+        if (!abort.signal.aborted && alive()) resolvedUrl.value = prepared.url
+      } catch (err) {
+        if (
+          !abort.signal.aborted &&
+          alive() &&
+          !(err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          prepareError.value = apiErrorCode(err, 'delivery_verification_failed')
+        }
+      } finally {
+        if (alive() && prepareAbort === abort) preparing.value = false
+      }
+    })()
+  },
+  { immediate: true },
+)
+onScopeDispose(cleanupPrepare)
+
+const linkTrace = ref(installationTrace())
+const qrSrc = computed(() => {
+  const qrUrl = dialog.activeHosting?.qrUrl
+  return canShowQr && showingActiveHosting.value && qrUrl
+    ? renderQrSvgDataUrl(installationLink(qrUrl, linkTrace.value, language.value))
+    : ''
 })
+let qrObserved = false
+
+watch(
+  () =>
+    [
+      dialog.activeHosting?.id ?? '',
+      dialog.activeHosting?.url ?? '',
+      Boolean(qrSrc.value),
+    ] as const,
+  ([id, url, hasQr], prev) => {
+    if (prev && id !== prev[0]) {
+      installation.reset()
+      stopInstallCooldown()
+      linkTrace.value = installationTrace()
+      qrObserved = false
+    }
+    if (hasQr && url && !qrObserved) {
+      qrObserved = true
+      installation.observe(url, linkTrace.value)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [installation.error, installation.stage === 'complete', autoStopped.value] as const,
+  ([err, done, stopped]) => {
+    const url = dialog.activeHosting?.url
+    if (
+      (err || done) &&
+      !stopped &&
+      showingActiveHosting.value &&
+      !installation.observing &&
+      qrSrc.value &&
+      url
+    ) {
+      linkTrace.value = installationTrace()
+      installation.observe(url, linkTrace.value, true)
+    }
+  },
+)
+
+const copyDisabled = computed(
+  () =>
+    copying.value ||
+    preparing.value ||
+    retargeting.value ||
+    Boolean(prepareError.value) ||
+    !resolvedUrl.value,
+)
 
 function install(event: MouseEvent) {
-  if (!resolvedUrl.value) {
+  if (!resolvedUrl.value || installDisabled.value) {
     event.preventDefault()
     return
   }
-  // Set the native link synchronously: iOS must receive the handoff during
-  // the user's activation, without waiting for Vue's DOM update or the API.
   const link = event.currentTarget as HTMLAnchorElement
   link.href = installation.start(resolvedUrl.value, language.value)
+  startInstallCooldown()
 }
 
 async function copy() {
-  if (copying.value || preparing.value || prepareError.value || !resolvedUrl.value) return
+  if (copyDisabled.value) return
   copying.value = true
+  const preserve =
+    !installation.observing && (Boolean(installation.error) || installation.stage === 'complete')
+  const trace = preserve ? installationTrace() : linkTrace.value
   try {
-    await copyText(installationLink(resolvedUrl.value, linkTrace, language.value))
+    await copyText(installationLink(resolvedUrl.value, trace, language.value))
     if (alive()) {
-      showCopied()
-      installation.observe(resolvedUrl.value, linkTrace)
+      if (preserve) linkTrace.value = trace
+      notifications.push({
+        text: t.value.hostingLinkCopied,
+        kind: 'info',
+        durationMs: 3_000,
+        slot: 'hosting-copy',
+      })
+      installation.observe(resolvedUrl.value, trace, preserve)
     }
   } catch {
     if (alive()) fail('copy_failed')
@@ -209,133 +369,322 @@ async function copy() {
     copying.value = false
   }
 }
+
+const showTargetSelect = computed(() => {
+  if (serviceMode.value || failure.value || autoStopped.value) return false
+  return dialog.preflight ? dialog.hasTargetSelector : Boolean(dialog.activeHosting?.targetAccount)
+})
 </script>
 <template>
-  <Modal :title="failure ? t.actionFailed : t.hostingTitle" @close="emit('close')">
+  <Modal :dismissible="!dialog.busy" :title="modalTitle" @close="emit('close')">
     <MessageContent v-if="failure" :code="failure" @close="emit('close')" />
-    <template v-else>
-      <div v-if="hosting.targetAccount" class="hosting-target-banner">
-        <span class="hosting-target-label">{{ t.hostingTargetKey }}</span>
-        <strong class="hosting-target-value mono">{{ hosting.targetAccount }}</strong>
-      </div>
-      <p v-if="prepareError" class="installation-status installation-status-danger" role="alert">
-        <ErrorText :code="prepareError" />
-      </p>
-      <div v-if="installation.visible" class="install-feedback">
-        <p
-          class="installation-status"
-          :class="`installation-status-${installationTone}`"
-          :role="installation.error || installation.warning ? 'alert' : 'status'"
-          aria-atomic="true"
-        >
-          {{ installationMessage }}
+    <div v-else class="hosting-dialog">
+      <div v-if="autoStopped" class="install-feedback">
+        <p class="installation-status installation-status-success" role="status" aria-atomic="true">
+          {{ t.installCompleteAutoStopped }}
         </p>
-        <p class="muted">{{ t.installHomeScreen }}</p>
+        <p class="muted">{{ t.installHomeScreen(isIos) }}</p>
       </div>
-      <template v-if="canInstall">
-        <p v-if="!installation.visible && !prepareError">{{ t.hostingText }}</p>
-        <p v-if="!prepareError">{{ t.hostingFallback }}</p>
-      </template>
       <template v-else>
-        <template v-if="qrState !== 'unavailable'">
-          <p>{{ t.hostingQrIntro(publicMode) }}</p>
-          <div class="hosting-qr-box">
-            <img
-              v-if="qrSrc"
-              class="hosting-qr-image"
-              :src="qrSrc"
-              :alt="t.hostingQrAlt"
-              width="200"
-              height="200"
-            />
+        <div
+          v-if="serviceMode && dialog.activeHosting?.targetAccount"
+          class="hosting-target-banner"
+        >
+          <span class="hosting-target-label">{{ t.hostingTargetKey }}</span>
+          <strong class="hosting-target-value mono">
+            {{ dialog.activeHosting.targetAccount }}
+          </strong>
+        </div>
+
+        <label v-else-if="showTargetSelect" class="prepare-field">
+          <span>{{ t.hostingTargetKey }}</span>
+          <ChoiceSelect
+            :model-value="dialog.preflight ? dialog.targetValue : ''"
+            :label="t.hostingTargetKey"
+            :options="dialog.preflight ? dialog.keyOptions : []"
+            :summary="
+              dialog.preflight
+                ? dialog.selectedTarget
+                  ? undefined
+                  : t.hostingTargetNone
+                : dialog.activeHosting?.targetAccount || t.hostingTargetNone
+            "
+            :disabled="controlsLocked || !dialog.preflight || dialog.keyOptions.length === 0"
+            @update:model-value="dialog.selectTarget"
+          />
+        </label>
+
+        <template v-if="showingPrepareIssues">
+          <div v-if="dialog.portableNeedsKey" class="prepare-card prepare-danger">
+            <p>
+              {{
+                dialog.selectedTarget
+                  ? t.hostingPortableNeedKeyForSelected
+                  : t.hostingPortableNeedKey
+              }}
+            </p>
+            <div class="prepare-inline-actions">
+              <button
+                type="button"
+                class="primary"
+                :disabled="dialog.busy"
+                @click="dialog.openAcquire(dialog.selectedTarget?.hint ?? '')"
+              >
+                {{ t.hostingGetDrmKey }}
+              </button>
+            </div>
           </div>
-          <p>{{ t.hostingQrCopyAlternative }}</p>
-        </template>
-        <template v-else>
-          <p>{{ t.hostingSafariRequired(publicMode) }}</p>
-          <p>{{ t.hostingCopyAlternative }}</p>
-        </template>
-      </template>
-      <div class="hosting-actions">
-        <button v-if="canInstall && preparing" class="wide" disabled aria-busy="true">
-          <span class="spinner" aria-hidden="true"></span>
-          {{ t.hostingPreparing }}
-        </button>
-        <a
-          v-else-if="canInstall && !prepareError"
-          class="button wide"
-          :href="resolvedUrl"
-          @click="install"
-        >
-          <Icon name="download" :size="18" />
-          {{ t.install }}
-        </a>
-        <button
-          class="wide"
-          :disabled="copying || preparing || Boolean(prepareError)"
-          :aria-busy="copying"
-          :class="{ pending: copying }"
-          @click="copy"
-        >
-          <Icon :name="copied ? 'check' : 'copy'" :size="18" />
-          <span aria-live="polite">{{ copied ? t.copied : t.copy }}</span>
-        </button>
-      </div>
-      <div v-if="hostingItems.length > 0" class="hosting-apps-section">
-        <div class="hosting-apps-table-host">
-          <DataTable
-            :columns="hostingListColumns"
-            dense
-            scrollable
-            wrapper-class="hosting-apps-table-wrap"
-            :aria-label="t.hostingMimicryListTitle"
-            :empty="!hostingItems.length"
-            :empty-text="t.noValue"
-            :pagination="
-              hostingItems.length > 1
-                ? { ...hostingListPager.pagination(false), pending: '' }
+
+          <div v-else-if="dialog.readyCount > 0" class="prepare-card prepare-success">
+            <p>
+              {{
+                dialog.issueRows.length === 0
+                  ? t.hostingReady(dialog.readyCount)
+                  : t.hostingReadyPartial(
+                      dialog.readyCount,
+                      dialog.readyCount + dialog.issueRows.length,
+                    )
+              }}
+            </p>
+          </div>
+
+          <PreflightIssueList
+            v-if="dialog.issueRows.length > 0"
+            class="prepare-issues-block"
+            table-class="prepare-table"
+            :heading="
+              dialog.hasInstallBlockers
+                ? t.hostingIssuesHeading(dialog.issueRows.length)
+                : t.hostingWarningsHeading(dialog.issueRows.length)
+            "
+            :rows="dialog.issueRows"
+            :unbind-label="
+              dialog.unbindableForeignItems.length > 0
+                ? t.hostingUnbindAll(dialog.unbindableForeignItems.length)
                 : undefined
             "
-            @page-size="hostingListPager.choosePageSize"
-            @navigate="hostingListPager.navigate"
-          >
-            <TableRow
-              v-for="item in hostingListPager.pagedItems.value"
-              :key="item.id"
-              :label="item.name"
+            :unbinding="dialog.busyAction === 'unbind'"
+            :busy="dialog.busy"
+            @unbind="dialog.unbindForeign"
+          />
+
+          <p v-if="dialog.actionError" class="prepare-error" role="alert">
+            {{ errorText(dialog.actionError) }}
+          </p>
+
+          <div class="modal-actions">
+            <button type="button" :disabled="dialog.busy" @click="emit('close')">
+              {{ t.cancel }}
+            </button>
+            <button
+              type="button"
+              class="primary"
+              :disabled="dialog.busy || dialog.portableNeedsKey"
+              @click="dialog.confirmHostAnyway"
             >
-              <td class="hosting-list-col-name">
-                <div class="hosting-bundle-row">
-                  <AppArtwork :src="hostingRowIcon(item)" class="hosting-bundle-icon" />
-                  <div class="hosting-bundle-info">
-                    <div class="hosting-row-title">
-                      <strong>{{ item.name }}</strong>
-                      <span v-if="hostingRowMimic(item)" class="hosting-row-mimic">
-                        → {{ hostingRowMimic(item) }}
-                      </span>
-                    </div>
-                    <small v-if="hostingRowMeta(item)" class="muted tabular">
-                      {{ hostingRowMeta(item) }}
-                    </small>
-                  </div>
+              <span v-if="dialog.busyAction === 'host' || retargeting" class="spinner"></span>
+              {{ dialog.hasProblems ? t.hostAnyway : t.host }}
+            </button>
+          </div>
+        </template>
+
+        <template v-else-if="dialog.activeHosting">
+          <p v-if="dialog.actionError" class="prepare-error" role="alert">
+            {{ errorText(dialog.actionError) }}
+          </p>
+
+          <div class="hosting-delivery-body" :class="{ 'hosting-retargeting': retargeting }">
+            <p
+              v-if="prepareError"
+              class="installation-status installation-status-danger"
+              role="alert"
+            >
+              <ErrorText :code="prepareError" />
+            </p>
+            <div v-if="installation.visible" class="install-feedback">
+              <p
+                class="installation-status"
+                :class="`installation-status-${installationTone}`"
+                :role="installation.error || installation.warning ? 'alert' : 'status'"
+                aria-atomic="true"
+              >
+                {{ installationMessage }}
+              </p>
+              <p v-if="showHomeScreenHint" class="muted">{{ t.installHomeScreen(isIos) }}</p>
+            </div>
+            <template v-if="!hideDelivery">
+              <template v-if="canInstall">
+                <p v-if="!installation.visible && !prepareError">{{ t.hostingText }}</p>
+                <button v-if="preparing" class="primary wide" disabled aria-busy="true">
+                  <span class="spinner" aria-hidden="true"></span>
+                  {{ t.hostingPreparing }}
+                </button>
+                <a
+                  v-else-if="!prepareError"
+                  class="button primary wide"
+                  :class="{ disabled: installDisabled }"
+                  :aria-disabled="installDisabled || undefined"
+                  :tabindex="installDisabled ? -1 : undefined"
+                  :href="resolvedUrl"
+                  @click="install"
+                >
+                  <Icon name="download" :size="18" />
+                  {{ t.install }}
+                </a>
+                <p v-if="!prepareError" class="hosting-copy-note">
+                  {{ t.hostingFallbackBefore }}
+                  <button
+                    type="button"
+                    class="inline-copy-link"
+                    :disabled="copyDisabled"
+                    :aria-busy="copying"
+                    @click="copy"
+                  >
+                    {{ t.hostingCopyInline }}
+                  </button>
+                  {{ t.hostingFallbackAfter }}
+                </p>
+              </template>
+              <template v-else-if="qrSrc">
+                <p>{{ t.hostingQrIntro(state.mode.public) }}</p>
+                <div class="hosting-qr-box">
+                  <img
+                    class="hosting-qr-image"
+                    :src="qrSrc"
+                    :alt="t.hostingQrAlt"
+                    width="200"
+                    height="200"
+                  />
                 </div>
-              </td>
-            </TableRow>
-          </DataTable>
-        </div>
-        <p v-if="hasMimicry" class="muted hosting-product-note">{{ t.storeProductMimicryNote }}</p>
+                <p class="hosting-copy-note">
+                  {{ t.hostingQrCopyBefore }}
+                  <button
+                    type="button"
+                    class="inline-copy-link"
+                    :disabled="copyDisabled"
+                    :aria-busy="copying"
+                    @click="copy"
+                  >
+                    {{ t.hostingCopyInline }}
+                  </button>
+                  {{ t.hostingQrCopyAfter }}
+                </p>
+              </template>
+              <template v-else>
+                <p>{{ t.hostingSafariRequired(state.mode.public) }}</p>
+                <p>{{ t.hostingCopyAlternative }}</p>
+                <div class="hosting-actions">
+                  <button
+                    class="wide"
+                    :disabled="copyDisabled"
+                    :aria-busy="copying"
+                    :class="{ pending: copying }"
+                    @click="copy"
+                  >
+                    <Icon name="copy" :size="18" />
+                    <span>{{ t.copy }}</span>
+                  </button>
+                </div>
+              </template>
+            </template>
+          </div>
+        </template>
+      </template>
+
+      <HostingAppsTable
+        v-if="dialog.activeHosting?.items?.length && !showingPrepareIssues"
+        :hosting-id="dialog.activeHosting.id"
+        :items="dialog.activeHosting.items"
+      />
+
+      <div
+        v-if="!serviceMode && showingActiveHosting && dialog.activeHosting"
+        class="prepare-field hosting-toggle-field"
+      >
+        <ToggleSwitch
+          :model-value="dialog.activeHosting.autoStop"
+          :label="t.hostingOneTime"
+          :disabled="controlsLocked"
+          @update:model-value="dialog.toggleAutoStop"
+        />
+        <small class="prepare-field-hint">{{ t.hostingOneTimeHint }}</small>
       </div>
-    </template>
+    </div>
+
+    <OneTimeDrmDialog
+      v-if="dialog.showAcquireKey"
+      :account-hint="dialog.acquireHint || undefined"
+      @acquired="dialog.onKeyAcquired"
+      @close="dialog.showAcquireKey = false"
+    />
   </Modal>
 </template>
 
 <style scoped>
+.hosting-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.prepare-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  font-size: var(--sm);
+}
+.prepare-field-hint {
+  color: var(--muted);
+  font-size: var(--xs);
+  line-height: 1.4;
+}
+.hosting-toggle-field {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--subtle-line);
+}
+.prepare-card {
+  border-radius: var(--r2);
+  padding: var(--s3);
+  font-size: var(--sm);
+}
+.prepare-card p {
+  margin: 0;
+  color: inherit;
+  font-weight: var(--medium);
+}
+.prepare-success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.prepare-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.prepare-inline-actions {
+  margin-top: var(--s2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.prepare-issues-block:not(:first-child) {
+  margin-top: var(--s1);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--subtle-line);
+}
+.prepare-error {
+  color: var(--danger);
+  font-size: var(--sm);
+  margin: 0;
+}
+.hosting-retargeting {
+  opacity: 0.55;
+  pointer-events: none;
+}
 .hosting-target-banner {
   display: flex;
   flex-direction: column;
   gap: 1px;
   padding: 6px 10px;
-  margin-bottom: var(--s3);
   border-radius: var(--r2);
   background: color-mix(in srgb, var(--selected) 45%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
@@ -350,72 +699,41 @@ async function copy() {
   color: var(--text);
   overflow-wrap: anywhere;
 }
-.hosting-bundle-row {
+.hosting-delivery-body {
   display: flex;
-  align-items: center;
-  gap: var(--s2);
+  flex-direction: column;
+  gap: var(--s3);
 }
-.hosting-bundle-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  flex-shrink: 0;
-}
-.hosting-bundle-icon :deep(svg) {
-  width: 15px;
-  height: 15px;
-}
-.hosting-bundle-info {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  font-size: var(--sm);
-}
-.hosting-row-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--s1);
-}
-.hosting-bundle-info strong {
-  font-weight: var(--medium);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.hosting-row-mimic {
-  font-size: var(--xs);
-  color: var(--muted);
-  font-weight: var(--normal);
-  overflow-wrap: anywhere;
-}
-.hosting-product-note {
+.hosting-delivery-body > p {
   margin: 0;
-  font-size: var(--xs);
-  line-height: 1.45;
 }
-.hosting-apps-section {
-  display: grid;
-  gap: var(--s2);
-  margin-top: var(--s3);
-  min-width: 0;
+.hosting-copy-note {
+  color: var(--muted);
 }
-.hosting-apps-table-host {
-  min-width: 0;
+.inline-copy-link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--medium);
+  white-space: normal;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  vertical-align: baseline;
 }
-.hosting-apps-table-host :deep(.hosting-apps-table-wrap) {
-  overflow: auto;
-  max-height: min(40vh, 260px);
-}
-.hosting-apps-table-host :deep(th.hosting-list-col-name) {
-  width: auto;
-}
-.hosting-apps-table-host :deep(.page-size) {
-  flex-wrap: wrap;
+.inline-copy-link:not(:disabled):hover {
+  background: transparent;
+  opacity: 0.8;
 }
 .hosting-qr-box {
   width: 216px;
   height: 216px;
-  margin: var(--s3) auto;
+  margin: 0 auto;
   padding: var(--s2);
   border-radius: var(--r2);
   background: #ffffff;
@@ -432,8 +750,11 @@ async function copy() {
 .installation-status {
   border-radius: var(--r2);
   padding: var(--s3) var(--s4);
-  margin-bottom: var(--s4);
+  margin-bottom: var(--s2);
   overflow-wrap: anywhere;
+}
+.install-feedback p:last-child {
+  margin-bottom: 0;
 }
 .installation-status-info {
   color: var(--accent);
@@ -455,10 +776,16 @@ async function copy() {
   color: inherit;
   text-decoration: underline;
 }
+.button.disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.modal-actions {
+  margin-top: var(--s1);
+}
 @media (max-width: 600px) {
-  .hosting-apps-table-host :deep(tbody tr) {
-    grid-template-columns: minmax(0, 1fr);
-    padding: var(--s2) var(--s3);
+  .modal-actions {
+    margin-top: 0;
   }
 }
 </style>

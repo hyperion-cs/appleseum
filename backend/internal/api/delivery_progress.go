@@ -52,14 +52,14 @@ func (w *deliveryProgress) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// finish ends the observation once the handler has returned.
-func (w *deliveryProgress) finish(r *http.Request) {
+// finish ends the observation once the handler has returned and reports whether all files completed.
+func (w *deliveryProgress) finish(r *http.Request) bool {
 	sent := !w.failed && r.Context().Err() == nil && w.written == w.length &&
 		(w.status == http.StatusOK || w.status == http.StatusPartialContent)
 	rawlog.Log("delivery file finish status=%d written=%d length=%d failed=%t sent=%t ctx_err=%s",
 		w.status, w.written, w.length, w.failed, sent, rawlog.Error(r.Context().Err()))
 	// A conditional request has no payload and is not a broken transfer.
-	w.transfer.Finish(sent || w.status == http.StatusNotModified)
+	return w.transfer.Finish(sent || w.status == http.StatusNotModified)
 }
 
 // rangeStart reads the first byte of a single-range Content-Range header.

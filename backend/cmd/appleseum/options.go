@@ -247,9 +247,9 @@ Options:
     Default: on
 
   --idle-timeout DURATION
-    Stop the server after DURATION without HTTP requests or background work
-    (Go duration such as 5m or 1h; 0 disables).
-    Default: 0
+    Automatically stop the server after the specified period of inactivity
+    (golang duration format, e.g., 5m, 30m, 1h). 0 disables the timeout.
+    Default: 0 (disabled)
 
   --debug web|raw
     web: enable the debug tab, HTTP logs and internal errors.

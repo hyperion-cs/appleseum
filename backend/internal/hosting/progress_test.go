@@ -238,3 +238,67 @@ func TestProgressSettlesPackagesTheDeviceSkips(t *testing.T) {
 		})
 	})
 }
+
+func TestProgressFinishReportsFullDeliveryOnceAndAutoStopScope(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := new(Progress)
+		p.Manifest("h1", "trace01", []Package{{Id: "a", Size: 100}, {Id: "b", Size: 100}})(true)
+		t1 := p.File("h1", "trace01", "a", 100)
+		t1.Sent(0, 100)
+		if t1.Finish(true) {
+			t.Fatal("completedAll reported while second package was not requested")
+		}
+		t2 := p.File("h1", "trace01", "b", 100)
+		t2.Sent(0, 50)
+		if t2.Finish(false) {
+			t.Fatal("completedAll reported on broken transfer")
+		}
+		t2 = p.File("h1", "trace01", "b", 100)
+		t2.Sent(0, 100)
+		if !t2.Finish(true) {
+			t.Fatal("expected completedAll when all packages finished")
+		}
+		t3 := p.File("h1", "trace01", "b", 100)
+		t3.Sent(0, 100)
+		if t3.Finish(true) {
+			t.Fatal("completedAll reported twice for same attempt")
+		}
+
+		p.MarkAutoStopped("h1", "trace01", "account:one")
+		snap, owner, ok := p.AutoStoppedSnapshot("h1", "trace01")
+		if !ok || owner != "account:one" || snap.Stage != wire.InstallComplete || snap.Percent != 100 || !snap.AutoStopped {
+			t.Fatalf("unexpected auto-stopped snapshot for owner: %+v, owner=%q ok=%t", snap, owner, ok)
+		}
+		p.ClearAutoStopped("h1", "trace01")
+		if _, _, ok := p.AutoStoppedSnapshot("h1", "trace01"); ok {
+			t.Fatal("expected ClearAutoStopped to revert auto-stop marker")
+		}
+		p.MarkAutoStopped("h1", "trace01", "account:one")
+		time.Sleep(progressLifetime)
+		synctest.Wait()
+		if _, _, ok := p.AutoStoppedSnapshot("h1", "trace01"); ok {
+			t.Fatal("expired auto-stopped snapshot remained available")
+		}
+	})
+}
+
+func TestProgressOverlappingManifestCompletesOnFinish(t *testing.T) {
+	p := new(Progress)
+	finish1 := p.Manifest("h1", "trace01", []Package{{Id: "a", Size: 100}})
+	finish2 := p.Manifest("h1", "trace01", []Package{{Id: "a", Size: 100}})
+	finish1(true)
+
+	tr := p.File("h1", "trace01", "a", 100)
+	tr.Sent(0, 100)
+	if tr.Finish(true) {
+		t.Fatal("completedAll reported while second manifest GET was still in flight")
+	}
+	if !finish2(true) {
+		t.Fatal("expected overlapping manifest finish to report completion once")
+	}
+
+	finish3 := p.Manifest("h1", "trace01", []Package{{Id: "a", Size: 100}})
+	if finish3(true) {
+		t.Fatal("completedAll reported twice on subsequent manifest finish")
+	}
+}

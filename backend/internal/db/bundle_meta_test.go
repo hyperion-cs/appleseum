@@ -95,7 +95,7 @@ func TestBundleMetaRenameSearchHostingsAndExportRecords(t *testing.T) {
 
 	// Hosting creation, search, HostingPackages, and HostedFiles use the custom name.
 	hostingId := NewId()
-	if err := s.CreateHosting(ctx, NewHosting{Id: hostingId, SessionId: "s1", Owner: "local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostingId, SessionId: "s1", Owner: "local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	hostings, err := s.Hostings(ctx, localScope, Query{Sort: "name", Search: "админ", Page: paging.Page{Limit: 10}})

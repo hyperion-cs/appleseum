@@ -204,7 +204,7 @@ func TestCacheHitAndCowBlobReplace(t *testing.T) {
 
 	// CoW ReplacePackageBlob on pkgA with hosting SINF snapshot preserves blobSha for pkgB and pkgC.
 	hostingId := NewId()
-	if err := s.CreateHosting(ctx, NewHosting{Id: hostingId, SessionId: "s-a", Owner: "acc-a", Packages: []string{pkgA}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostingId, SessionId: "s-a", Owner: "acc-a", Packages: []string{pkgA}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	newSha := strings.Repeat("2", 64)

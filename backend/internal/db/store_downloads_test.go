@@ -260,7 +260,7 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 
 	// Create hosting on mimicId and verify HostingPackages + Hostings search by product alias.
 	hostingId := NewId()
-	if err := s.CreateHosting(ctx, NewHosting{
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{
 		Id:        hostingId,
 		SessionId: "local",
 		Owner:     "local-user",

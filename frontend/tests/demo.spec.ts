@@ -34,7 +34,7 @@ async function expectProductionUntouched(page: Page) {
 }
 
 async function startDemoHosting(page: Page, russian = false) {
-  const label = russian ? 'Раздать' : 'Start hosting'
+  const label = russian ? 'Установить' : 'Install'
   await page.getByRole('button', { name: label, exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
@@ -96,7 +96,7 @@ for (const mobile of [false, true]) {
 }
 
 for (const width of [390, 1_365]) {
-  test(`action messages use the shared dialog in both languages and themes at ${width}px`, async ({
+  test(`repeated hosting stays on Files and reuses active hosting in both languages and themes at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -106,28 +106,30 @@ for (const width of [390, 1_365]) {
     await selected.click()
     await startDemoHosting(page)
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
-    await page.getByRole('button', { name: 'Files', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     for (const russian of [false, true]) {
       if (russian) {
         await page.getByRole('button', { name: 'Light theme', exact: true }).click()
         await page.getByRole('button', { name: 'Русский', exact: true }).click()
       }
-      if (!russian) await selected.click()
+      await selected.click()
       await startDemoHosting(page, russian)
       const dialog = page.getByRole('dialog', {
-        name: russian ? 'Подготовка к раздаче' : 'Prepare for hosting',
+        name: russian ? 'Приложения готовы к установке' : 'Your apps are ready to install',
         exact: true,
       })
-      await expect(dialog.getByRole('alert')).toContainText(
-        russian ? 'уже запущена' : 'already being hosted',
-      )
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByRole('alert')).toHaveCount(0)
       await expect(page.locator('.notice')).toHaveCount(0)
       const box = (await dialog.boundingBox())!
       expect(box.x).toBeGreaterThanOrEqual(0)
       expect(box.x + box.width).toBeLessThanOrEqual(width)
-      await dialog.getByRole('button', { name: russian ? 'Отмена' : 'Cancel', exact: true }).click()
+      await dialog.getByRole('button', { name: russian ? 'Закрыть' : 'Close', exact: true }).click()
       await expect(dialog).toHaveCount(0)
-      await expect(selected).toHaveAttribute('aria-checked', 'true')
+      await expect(selected).toHaveAttribute('aria-checked', 'false')
     }
     expect(requests).toEqual([])
     await expectProductionUntouched(page)
@@ -190,12 +192,12 @@ for (const width of [375, 1_280]) {
       }
       const downloads = russian ? 'Загрузки' : 'Downloads',
         files = russian ? 'Файлы' : 'Files',
-        hosting = russian ? 'Раздачи' : 'Hosting',
+        hosting = russian ? 'Установки' : 'Installations',
         profile = russian ? 'Профиль' : 'Profile',
         settings = russian ? 'Настройки' : 'Settings',
         close = russian ? 'Закрыть' : 'Close',
         stop = russian ? 'Остановить' : 'Stop',
-        start = russian ? 'Раздать' : 'Start hosting',
+        start = russian ? 'Установить' : 'Install',
         search = page.getByRole('searchbox', {
           name: russian ? 'Поиск приложений' : 'Search apps',
           exact: true,
@@ -206,9 +208,10 @@ for (const width of [375, 1_280]) {
         await startDemoHosting(page, russian)
         await expect(page.getByRole('dialog')).toBeVisible()
         await page.getByRole('dialog').getByRole('button', { name: close, exact: true }).click()
-        await expect(
-          picker.getByRole('button', { name: new RegExp('^' + hosting) }),
-        ).toHaveAttribute('aria-pressed', 'true')
+        await expect(picker.getByRole('button', { name: files, exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        )
         await expect(picker.getByRole('button', { name: new RegExp('^' + hosting) })).toContainText(
           russian ? `${index + 1} шт.` : `${index + 1} ${index ? 'items' : 'item'}`,
         )
@@ -220,6 +223,12 @@ for (const width of [375, 1_280]) {
             .first()
             .evaluate((element) => getComputedStyle(element).fontSize),
         )
+        await expect(page.locator('.downloads-table')).toBeVisible()
+        await expect(page.locator('.hostings-table')).toBeHidden()
+        await picker.getByRole('button', { name: new RegExp('^' + hosting) }).click()
+        await expect(
+          picker.getByRole('button', { name: new RegExp('^' + hosting) }),
+        ).toHaveAttribute('aria-pressed', 'true')
         await expect(page.locator('.downloads-table')).toBeHidden()
         await expect(page.locator('.hostings-table').getByText(name, { exact: true })).toBeVisible()
         await expect(page.locator('.table-wrap:visible')).toHaveCount(1)
@@ -269,7 +278,14 @@ test('a new download opens its progress even when Hosting was selected', async (
   await startDemoHosting(page)
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
   await expect(
-    page.locator('.library-sections').getByRole('button', { name: /^Hosting/ }),
+    page.locator('.library-sections').getByRole('button', { name: 'Files', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true')
+  await page
+    .locator('.library-sections')
+    .getByRole('button', { name: /^Installations/ })
+    .click()
+  await expect(
+    page.locator('.library-sections').getByRole('button', { name: /^Installations/ }),
   ).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('link', { name: 'Available', exact: true }).click()
   await page.getByRole('button', { name: 'App Store', exact: true }).click()
@@ -305,12 +321,12 @@ test('downloads show 50 Mbit/s, finish and can be hosted; reloading restores eig
   await expect(wave).toContainText('50 Mb/s')
   await expect(wave.getByRole('progressbar')).toBeVisible()
   await page.clock.runFor(35_000)
-  await expect(wave).toContainText('Ready to host')
+  await expect(wave).toContainText('Ready to install')
   await expect(wave.getByRole('progressbar')).toHaveCount(0)
   await wave.getByRole('checkbox', { name: 'Wave', exact: true }).click()
   await startDemoHosting(page)
   await expect(page.getByRole('dialog')).toBeVisible()
-  await expect(page.getByRole('dialog').getByRole('button', { name: /Copy/ })).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('button', { name: /copy/i })).toBeVisible()
   await expect(page.locator('body')).not.toContainText(/demo|демо/i)
   await expectProductionUntouched(page)
   await page.reload()
@@ -331,7 +347,7 @@ test('mock uploads add files without XHR or API requests', async ({ page }) => {
     buffer: Buffer.from('unused'),
   })
   await expect(page.locator('tbody tr').filter({ hasText: 'Travel Notes' })).toContainText(
-    'Ready to host',
+    'Ready to install',
   )
   await expect(page.locator('tbody tr')).toHaveCount(9)
   await expectProductionUntouched(page)
@@ -428,12 +444,12 @@ for (const width of [390, 1_365]) {
         await expect(page.getByRole('dialog')).toHaveCount(1)
         await expect(dialog.getByRole('alert')).toHaveText(
           russian
-            ? 'Некоторые выбранные файлы используются в раздачах. Сначала остановите эти раздачи.'
-            : 'Some selected files are being hosted. Stop those hosting sessions first.',
+            ? 'Некоторые выбранные файлы используются в активных установках. Сначала остановите их.'
+            : 'Some selected files are used in active installations. Stop those installations first.',
         )
         await expect(
           dialog.getByRole('button', {
-            name: russian ? 'Остановить раздачи и удалить' : 'Stop hosting and delete',
+            name: russian ? 'Остановить установки и удалить' : 'Stop installations and delete',
             exact: true,
           }),
         ).toBeVisible()
@@ -454,7 +470,7 @@ for (const width of [390, 1_365]) {
         await expect(page.getByRole('dialog')).toHaveCount(0)
         await expect(selected).toHaveAttribute('aria-checked', 'true')
         await expect(
-          page.getByRole('button', { name: russian ? /^Раздачи/ : /^Hosting/ }),
+          page.getByRole('button', { name: russian ? /^Установки/ : /^Installations/ }),
         ).toContainText('1')
         await expect(page.locator('.notice')).toHaveCount(0)
       }

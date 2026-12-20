@@ -11,7 +11,7 @@ export const ru = {
   librarySections: 'Раздел загрузок',
   libraryFiles: 'Файлы',
   itemCount: (count: number) => `${count} шт.`,
-  readyToHost: 'Доступно к раздаче',
+  readyToHost: 'Готово к установке',
   cancelDownload: 'Отменить загрузку',
   preparing: 'Подготовка',
   canceling: 'Отменяется',
@@ -22,7 +22,7 @@ export const ru = {
   importHint: 'Выберите файлы .ipa. До 4 ГБ на файл.',
   importDropHint: 'Можно также перетащить файлы в это окно.',
   dropIpa: 'Отпустите файлы .ipa для добавления',
-  host: 'Раздать',
+  host: 'Установить',
   details: 'Детали',
   remove: 'Удалить',
   removeAll: 'Удалить всё',
@@ -30,7 +30,7 @@ export const ru = {
   downloadsEmpty: 'Скачанные приложения появятся здесь.',
   confirmDelete: 'Удалить выбранные приложения?',
   confirmDeleteAll: 'Удалить всё в разделе "Загрузки"?',
-  stopHostingsAndDelete: 'Остановить раздачи и удалить',
+  stopHostingsAndDelete: 'Остановить установки и удалить',
   deleteText:
     'Файлы будут удалены с этого сервера. Приложения, уже установленные на iPhone/iPad, затронуты не будут.',
   waiting: 'В очереди',
@@ -56,10 +56,10 @@ export const ru = {
   retryDownload: 'Повторить загрузку',
   mixedSelectionTitle: 'Не все загрузки готовы',
   mixedHostingWarning: (ready: number, total: number) =>
-    `Из ${total} выбранных готово к раздаче ${ready} шт. Незавершённые и неудачные загрузки не попадут в раздачу.`,
+    `Из ${total} выбранных готово к установке ${ready} шт. Незавершённые и неудачные загрузки будут пропущены.`,
   mixedExportWarning: (ready: number, total: number) =>
     `Из ${total} выбранных готово к экспорту ${ready} шт. Незавершённые и неудачные загрузки не попадут в экспорт.`,
-  hostReadyOnly: 'Всё равно раздать',
+  hostReadyOnly: 'Всё равно установить',
   exportReadyOnly: 'Всё равно экспортировать',
   chooseVersion: 'Выбор версии',
   chooseVersions: 'Выбор версий',
@@ -68,7 +68,7 @@ export const ru = {
   allVersions: 'Все версии',
   olderVersionsOnly: 'Только старые',
   hostingVersionHint:
-    'Для каждого приложения можно раздать одну версию. По умолчанию выбраны самые свежие — нажмите на приложение, чтобы выбрать другую.',
+    'Для каждого приложения можно установить одну версию. По умолчанию выбраны самые свежие — нажмите на приложение, чтобы выбрать другую.',
   exportVersionHint:
     'У части выбранных приложений скачано несколько версий. Нажмите на приложение для точечного выбора.',
   deleteVersionHint:
@@ -238,7 +238,7 @@ export const en: typeof ru = {
   librarySections: 'Downloads section',
   libraryFiles: 'Files',
   itemCount: (count: number) => `${count} ${count === 1 ? 'item' : 'items'}`,
-  readyToHost: 'Ready to host',
+  readyToHost: 'Ready to install',
   cancelDownload: 'Cancel transfer',
   preparing: 'Preparing',
   canceling: 'Canceling',
@@ -249,7 +249,7 @@ export const en: typeof ru = {
   importHint: 'Choose .ipa files. Up to 4 GB per file.',
   importDropHint: 'You can also drag and drop files into this window.',
   dropIpa: 'Drop .ipa files to add them',
-  host: 'Start hosting',
+  host: 'Install',
   details: 'Details',
   remove: 'Delete',
   removeAll: 'Delete all',
@@ -257,7 +257,7 @@ export const en: typeof ru = {
   downloadsEmpty: 'Downloaded apps will appear here.',
   confirmDelete: 'Delete selected apps?',
   confirmDeleteAll: 'Delete everything in Downloads?',
-  stopHostingsAndDelete: 'Stop hosting and delete',
+  stopHostingsAndDelete: 'Stop installations and delete',
   deleteText:
     'Files will be deleted from this server. Apps already installed on your iPhone/iPad will not be affected.',
   waiting: 'Queued',
@@ -284,13 +284,13 @@ export const en: typeof ru = {
   mixedSelectionTitle: 'Some downloads are not ready',
   mixedHostingWarning: (ready: number, total: number) =>
     ready === 1
-      ? `1 of ${total} selected items is ready to host. Incomplete and failed downloads will be skipped.`
-      : `${ready} of ${total} selected items are ready to host. Incomplete and failed downloads will be skipped.`,
+      ? `1 of ${total} selected items is ready to install. Incomplete and failed downloads will be skipped.`
+      : `${ready} of ${total} selected items are ready to install. Incomplete and failed downloads will be skipped.`,
   mixedExportWarning: (ready: number, total: number) =>
     ready === 1
       ? `1 of ${total} selected items is ready to export. Incomplete and failed downloads will be skipped.`
       : `${ready} of ${total} selected items are ready to export. Incomplete and failed downloads will be skipped.`,
-  hostReadyOnly: 'Host ready only',
+  hostReadyOnly: 'Install ready only',
   exportReadyOnly: 'Export ready only',
   chooseVersion: 'Choose version',
   chooseVersions: 'Choose versions',
@@ -299,7 +299,7 @@ export const en: typeof ru = {
   allVersions: 'All versions',
   olderVersionsOnly: 'Older versions only',
   hostingVersionHint:
-    'One version per app can be hosted. Latest versions are selected by default — click an app to pick another.',
+    'One version per app can be installed. Latest versions are selected by default — click an app to pick another.',
   exportVersionHint:
     'Some selected apps have multiple downloaded versions. Click an app to pick specific versions.',
   deleteVersionHint: 'Choose which versions to delete. Click an app to select specific versions.',

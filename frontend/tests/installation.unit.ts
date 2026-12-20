@@ -10,10 +10,15 @@ import { createTestRenderer } from './sfc.ts'
 const source =
   'itms-services://?action=download-manifest&url=' +
   encodeURIComponent('https://host.test/manifests/hosting.plist')
-const at = (stage: InstallationProgress['stage'], percent = 0): InstallationProgress => ({
+const at = (
+  stage: InstallationProgress['stage'],
+  percent = 0,
+  autoStopped = false,
+): InstallationProgress => ({
   stage,
   percent,
   skipped: 0,
+  autoStopped,
 })
 
 function mount(t: TestContext) {
@@ -360,4 +365,124 @@ test('not_found during progress polling stops silently and notifies caller', asy
     await setImmediate()
     assert.equal(reads, 1)
   }
+})
+
+test('autoStopped completion stops polling, preserves progress, and notifies onAutoStopped', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let ended = 0
+  let autoStopped = 0
+  let reads = 0
+  let status = at('waiting')
+  let installation!: ReturnType<typeof useInstallation>
+  const app = createTestRenderer().createApp({
+    setup() {
+      installation = useInstallation(
+        () => 'hosting',
+        () => {
+          ended++
+        },
+        () => {
+          autoStopped++
+        },
+      )
+      return () => null
+    },
+  })
+  app.mount({})
+  t.after(() => app.unmount())
+  t.mock.method(globalThis, 'fetch', async () => {
+    reads++
+    return Response.json(status)
+  })
+  installation.observe(source, 'qr12345')
+  assert.equal(installation.observing.value, true)
+  await setImmediate()
+  status = at('complete', 100, true)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(autoStopped, 1)
+  assert.equal(ended, 0)
+  assert.equal(installation.observing.value, false)
+  assert.equal(installation.progress.value?.autoStopped, true)
+  const before = reads
+  t.mock.timers.tick(5_000)
+  await setImmediate()
+  assert.equal(reads, before)
+  installation.reset()
+  assert.equal(installation.visible.value, false)
+  assert.equal(installation.progress.value, null)
+})
+
+test('standby observation preserves error or completion until the new trace starts progressing', async (t) => {
+  let status = at('waitingIpa')
+  let broken = false
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    reads++
+    return broken
+      ? Response.json({ code: 'server_unavailable' }, { status: 503 })
+      : Response.json(status)
+  })
+  const { installation } = mount(t)
+  installation.start(source)
+  await setImmediate()
+  status = at('failed')
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.error.value, 'installation_manifest_failed')
+  assert.equal(installation.observing.value, false)
+
+  // Standby keeps the terminal error banner visible while the new trace is waiting.
+  status = at('waiting')
+  installation.observe(source, 'qr22222', true)
+  assert.equal(installation.observing.value, true)
+  assert.equal(installation.error.value, 'installation_manifest_failed')
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.error.value, 'installation_manifest_failed')
+  assert.equal(installation.stage.value, 'failed')
+
+  // Standby failures stop standby polling without clobbering the displayed error.
+  broken = true
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(1_000)
+    await setImmediate()
+  }
+  const stoppedAt = reads
+  assert.equal(installation.observing.value, false)
+  assert.equal(installation.error.value, 'installation_manifest_failed')
+  t.mock.timers.tick(5_000)
+  await setImmediate()
+  assert.equal(reads, stoppedAt)
+
+  // A new standby trace promotes cleanly once the device starts downloading.
+  broken = false
+  status = at('waiting')
+  installation.observe(source, 'qr33333', true)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.error.value, 'installation_manifest_failed')
+  status = at('transferring', 40)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.error.value, '')
+  assert.equal(installation.stage.value, 'transferring')
+  assert.equal(installation.progress.value?.percent, 40)
+  assert.equal(installation.visible.value, true)
+
+  status = at('complete', 100)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.stage.value, 'complete')
+
+  // Standby after non-auto-stopped completion preserves completion until the next scan starts.
+  status = at('waiting')
+  installation.observe(source, 'qr44444', true)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.stage.value, 'complete')
+  status = at('manifest')
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.stage.value, 'manifest')
 })

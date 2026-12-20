@@ -17,6 +17,7 @@ import { createMultiTap } from '../composables/useMultiTap.ts'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Icon from '../components/Icon.vue'
 import MessageDialog from '../components/MessageDialog.vue'
+import NotificationHost from '../components/NotificationHost.vue'
 import UpdateDialog from '../components/UpdateDialog.vue'
 import CatalogView from '../views/CatalogView.vue'
 import LibraryView from '../views/LibraryView.vue'
@@ -60,7 +61,7 @@ const sections = computed(() => {
   return [
     { name: 'login', icon: 'lock', label: t.value.signIn, shown: !session.authenticated },
     { name: 'catalog', icon: 'app', label: t.value.available, shown: libraryAvailable.value },
-    { name: 'library', icon: 'download', label: t.value.downloads, shown: libraryAvailable.value },
+    { name: 'library', icon: 'folder', label: t.value.downloads, shown: libraryAvailable.value },
     {
       name: 'profile',
       icon: 'profile',
@@ -346,6 +347,7 @@ onScopeDispose(
       v-if="rawLogOpen && rawLogAllowed && !confirmingLogout"
       @close="rawLogOpen = false"
     />
+    <NotificationHost />
   </div>
 </template>
 

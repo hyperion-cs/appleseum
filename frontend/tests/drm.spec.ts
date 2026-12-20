@@ -264,18 +264,19 @@ for (const width of [390, 1_280]) {
       .click()
     await page
       .locator('.toolbar .actions')
-      .getByRole('button', { name: /Раздать/ })
+      .getByRole('button', { name: /Установить/ })
       .click()
 
-    const dialog = page.getByRole('dialog', { name: 'Подготовка к раздаче', exact: true })
+    const dialog = page.getByRole('dialog', {
+      name: 'Приложения готовы к установке',
+      exact: true,
+    })
     await expect(dialog).toBeVisible()
+    await expect.poll(() => sentTargetDsid).toBe('')
     const trigger = dialog.getByRole('button', { name: 'Целевой аккаунт Apple', exact: true })
     await expect(trigger).toBeVisible()
     await expect(trigger).toContainText('example@example.test (0x12345678)')
     await expect(trigger).toContainText('Текущий аккаунт; без DRM-ключа')
-    await expect(
-      dialog.getByText('Выбранное приложение готово к установке.', { exact: true }),
-    ).toBeVisible()
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const dialogBox = await dialog.boundingBox()
@@ -285,12 +286,6 @@ for (const width of [390, 1_280]) {
     expect(triggerBox!.x + triggerBox!.width).toBeLessThanOrEqual(
       dialogBox!.x + dialogBox!.width + 1,
     )
-
-    await dialog.getByRole('button', { name: 'Раздать', exact: true }).click()
-    await expect.poll(() => sentTargetDsid).toBe('')
-    await expect(
-      page.getByRole('dialog', { name: 'Приложения готовы к установке', exact: true }),
-    ).toBeVisible()
   })
 
   test(`hosting prepare proposes sinf accounts and switches between two bound apps at ${width}px`, async ({
@@ -352,10 +347,10 @@ for (const width of [390, 1_280]) {
       .click()
     await page
       .locator('.toolbar .actions')
-      .getByRole('button', { name: /Раздать/ })
+      .getByRole('button', { name: /Установить/ })
       .click()
 
-    const dialog = page.getByRole('dialog', { name: 'Подготовка к раздаче', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Подготовка к установке', exact: true })
     await expect(dialog).toBeVisible()
     const trigger = dialog.getByRole('button', { name: 'Целевой аккаунт Apple', exact: true })
     await expect(trigger).toContainText('very.long.account.name.alpha@example.test (0xaaaaaaaa)')
@@ -421,22 +416,22 @@ for (const width of [390, 1_280]) {
       .click()
     await page
       .locator('.toolbar .actions')
-      .getByRole('button', { name: /Раздать/ })
+      .getByRole('button', { name: /Установить/ })
       .click()
 
-    const dialog = page.getByRole('dialog', { name: 'Подготовка к раздаче', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Подготовка к установке', exact: true })
     const trigger = dialog.getByRole('button', { name: 'Целевой аккаунт Apple', exact: true })
     await expect(trigger).toBeVisible()
     await expect(trigger).toContainText('Не выбран')
     await expect(
       dialog.getByText(
-        'Добавьте целевой аккаунт Apple, чтобы раздать выбранные приложения на iPhone.',
+        'Добавьте целевой аккаунт Apple, чтобы установить выбранные приложения на iPhone.',
         {
           exact: true,
         },
       ),
     ).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Раздать', exact: true })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Установить', exact: true })).toBeDisabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
     await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
@@ -445,7 +440,7 @@ for (const width of [390, 1_280]) {
     currentAccountUserHex = '12345678'
     await page
       .locator('.toolbar .actions')
-      .getByRole('button', { name: /Раздать/ })
+      .getByRole('button', { name: /Установить/ })
       .click()
     await expect(trigger).toContainText('example@example.test (0x12345678)')
     await expect(trigger).toContainText('Текущий аккаунт; без DRM-ключа')
@@ -454,7 +449,7 @@ for (const width of [390, 1_280]) {
         exact: true,
       }),
     ).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Раздать', exact: true })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Установить', exact: true })).toBeDisabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }

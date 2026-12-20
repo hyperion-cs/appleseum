@@ -37,11 +37,23 @@ func formatTargetAccount(label string, dsid uint64, user uint32) string {
 	return name + "; " + hexUser
 }
 
+// StartParams configures one call to Start.
+type StartParams struct {
+	LibScope      db.Scope
+	HostingScope  db.Scope
+	Owner         Owner
+	SessionId     string
+	Selection     wire.Selection
+	AutoStop      bool
+	ReplaceId     string
+	ResolveTarget func() (ipa.TargetKey, error)
+}
+
 // Start hosts the selected published files under one link, synthesizing
 // account-bound .sinf blobs for any portable files in the selection.
 // Only one version per app may be included in a hosting session.
-func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId string, input wire.Selection, resolveTarget func() (ipa.TargetKey, error)) (wire.Hosting, error) {
-	entries, err := s.SelectReadyEntries(ctx, scope, input)
+func Start(ctx context.Context, s *db.Db, p StartParams) (wire.Hosting, error) {
+	entries, err := s.SelectReadyEntries(ctx, p.LibScope, p.Selection)
 	if err != nil {
 		return wire.Hosting{}, err
 	}
@@ -49,15 +61,6 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 		return wire.Hosting{}, fault.InvalidSelection
 	}
 	seenGroups := make(map[string]bool, len(entries))
-	for _, entry := range entries {
-		if entry.Status == wire.Done && entry.GroupKey != "" {
-			if seenGroups[entry.GroupKey] {
-				return wire.Hosting{}, fault.InvalidSelection
-			}
-			seenGroups[entry.GroupKey] = true
-		}
-	}
-
 	ids := make([]string, len(entries))
 	var hostingSinfs map[string]map[string][]byte
 	var target ipa.TargetKey
@@ -70,13 +73,19 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 		if entry.Status != wire.Done {
 			return wire.Hosting{}, fault.ActionUnavailable
 		}
+		if entry.GroupKey != "" {
+			if seenGroups[entry.GroupKey] {
+				return wire.Hosting{}, fault.InvalidSelection
+			}
+			seenGroups[entry.GroupKey] = true
+		}
 		path := s.PackageFilePath(entry.Id, entry.BlobSha256)
 		if _, err := os.Stat(path); err != nil {
 			return wire.Hosting{}, fault.MissingPackage
 		}
 		ids[i] = entry.Id
 
-		synthesized, hasManifest, synthErr := ipa.ReadAndSynthesizePortableSinfs(path, &target, &targetResolved, resolveTarget)
+		synthesized, hasManifest, synthErr := ipa.ReadAndSynthesizePortableSinfs(path, &target, &targetResolved, p.ResolveTarget)
 		if synthErr != nil {
 			if errors.Is(synthErr, ipa.ErrInvalidPortableManifest) {
 				return wire.Hosting{}, fault.InvalidIpa
@@ -111,19 +120,22 @@ func Start(ctx context.Context, s *db.Db, scope db.Scope, owner Owner, sessionId
 
 	h := db.NewHosting{
 		Id:            db.NewId(),
-		SessionId:     sessionId,
-		Owner:         owner.Id,
-		Name:          owner.Name,
+		ReplaceId:     p.ReplaceId,
+		SessionId:     p.SessionId,
+		Owner:         p.Owner.Id,
+		Name:          p.Owner.Name,
 		TargetDsid:    targetDsid,
 		TargetAccount: targetAccount,
+		AutoStop:      p.AutoStop,
 		Packages:      ids,
 		Limit:         maxHostingsPerOwner,
 		Sinfs:         hostingSinfs,
 	}
-	if err := s.CreateHosting(ctx, h); err != nil {
+	id, err := s.CreateHosting(ctx, p.HostingScope, h)
+	if err != nil {
 		return wire.Hosting{}, err
 	}
-	return wire.Hosting{Id: h.Id, Count: len(ids), TargetAccount: targetAccount}, nil
+	return s.Hosting(ctx, p.HostingScope, id)
 }
 
 // ManifestApps lists the hosting session's apps with the paths of their files.

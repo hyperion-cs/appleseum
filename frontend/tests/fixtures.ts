@@ -108,6 +108,20 @@ export async function fakeApi(
     qrUrl: string
     count: number
     icon: string
+    targetDsid?: string
+    targetAccount?: string
+    autoStop?: boolean
+    items?: Array<{
+      id: string
+      name: string
+      icon: string
+      productId: string
+      bundleName: string
+      bundleIcon: string
+      version: string
+      minimumOs: string
+      releasedAt: string
+    }>
   } | null = null
   let drmKeys: DrmKeySummary[] = [
     {
@@ -679,7 +693,12 @@ export async function fakeApi(
       await route.fulfill(
         activeHosting
           ? {
-              json: { stage: 'waiting', percent: 0, skipped: 0 } satisfies InstallationProgress,
+              json: {
+                stage: 'waiting',
+                percent: 0,
+                skipped: 0,
+                autoStopped: false,
+              } satisfies InstallationProgress,
             }
           : { status: 404, json: { code: 'not_found' } },
       )
@@ -687,8 +706,34 @@ export async function fakeApi(
     }
     if (path === '/api/hostings/test-hosting' && request.method() === 'GET') {
       await route.fulfill(
-        activeHosting ? { json: activeHosting } : { status: 404, json: { code: 'not_found' } },
+        activeHosting
+          ? {
+              json: {
+                targetDsid: '',
+                targetAccount: '',
+                autoStop: true,
+                ...activeHosting,
+              },
+            }
+          : { status: 404, json: { code: 'not_found' } },
       )
+      return
+    }
+    if (path === '/api/hostings/test-hosting' && request.method() === 'PUT') {
+      if (!activeHosting) {
+        await route.fulfill({ status: 404, json: { code: 'not_found' } })
+        return
+      }
+      const patch = request.postDataJSON() as { autoStop: boolean }
+      activeHosting = { ...activeHosting, autoStop: patch.autoStop }
+      await route.fulfill({
+        json: {
+          targetDsid: '',
+          targetAccount: '',
+          autoStop: true,
+          ...activeHosting,
+        },
+      })
       return
     }
     if (path === '/api/hostings/preflight' && request.method() === 'POST') {
@@ -721,6 +766,12 @@ export async function fakeApi(
       return
     }
     if (path === '/api/hostings') {
+      const body = request.postDataJSON() as {
+        targetDsid?: string
+        autoStop?: boolean | null
+        replaceId?: string
+      }
+      const key = body?.targetDsid ? drmKeys.find((k) => k.dsid === body.targetDsid) : undefined
       activeHosting = {
         id: 'test-hosting',
         url: 'itms-services://localhost/?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
@@ -728,6 +779,9 @@ export async function fakeApi(
           'itms-services://?action=download-manifest&url=https%3A%2F%2F192.168.50.10%3A8443%2Fmanifests%2Ftest.plist',
         count: 1,
         icon: '',
+        targetDsid: body?.targetDsid ?? '',
+        targetAccount: key ? `${key.label}; 0x${key.userHex}` : '',
+        autoStop: body?.autoStop ?? activeHosting?.autoStop ?? true,
       }
       await route.fulfill({ status: 201, json: activeHosting })
       return

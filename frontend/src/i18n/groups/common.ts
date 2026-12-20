@@ -1,10 +1,9 @@
 // Shared by the shell, tables, dialogs and several screens.
 export const ru = {
   searchPlaceholder: 'Поиск',
-  activeHostings: 'Раздачи',
+  activeHostings: 'Установки',
   gotIt: 'Понятно',
   actionFailed: 'Действие не выполнено',
-  hostingAlreadyStarted: 'Раздача уже запущена',
   choiceSearch: (label: string) => `Поиск: ${label}`,
   choiceSearchPlaceholder: 'Поиск…',
   settings: 'Настройки',
@@ -67,14 +66,14 @@ export const ru = {
     'Не игнорируйте обновления — они могут влиять на работоспособность утилиты.',
   updateLater: 'Позже',
   updateGuide: 'Как обновить',
+  secondsShort: (seconds: number) => `${seconds} с`,
 }
 
 export const en: typeof ru = {
   searchPlaceholder: 'Search',
-  activeHostings: 'Hosting',
+  activeHostings: 'Installations',
   gotIt: 'Got it',
   actionFailed: 'Action could not be completed',
-  hostingAlreadyStarted: 'Hosting is already active',
   choiceSearch: (label: string) => `Search: ${label}`,
   choiceSearchPlaceholder: 'Search…',
   settings: 'Settings',
@@ -136,4 +135,5 @@ export const en: typeof ru = {
   updateRecommendation: 'Do not ignore updates — they may affect how Appleseum works.',
   updateLater: 'Later',
   updateGuide: 'How to update',
+  secondsShort: (seconds: number) => `${seconds}s`,
 }

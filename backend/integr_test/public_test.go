@@ -218,13 +218,14 @@ func TestPublicManifestUrlsAndMultipleHostings(t *testing.T) {
 	if twoSame.Id == first.Id || twoSame.Count != 1 {
 		t.Fatal("different owners must create independent hostings for the same file")
 	}
-	rawDuplicate := two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 409, nil)
-	if !bytes.Contains(rawDuplicate, []byte("hosting_duplicate")) {
-		t.Fatal("second owner's duplicate hosting was not rejected")
+	var reusedTwo, reusedOne wire.Hosting
+	two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &reusedTwo)
+	if reusedTwo.Id != twoSame.Id {
+		t.Fatalf("second owner's repeated hosting did not reuse %q: got %q", twoSame.Id, reusedTwo.Id)
 	}
-	rawDuplicate = one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 409, nil)
-	if !bytes.Contains(rawDuplicate, []byte("hosting_duplicate")) {
-		t.Fatal("creator's duplicate hosting was not rejected")
+	one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &reusedOne)
+	if reusedOne.Id != first.Id {
+		t.Fatalf("creator's repeated hosting did not reuse %q: got %q", first.Id, reusedOne.Id)
 	}
 	other := two.download("2")
 	two.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id, other.Id}}, 201, &second)
@@ -1074,7 +1075,7 @@ func TestPublicModeStopsIdleHostings(t *testing.T) {
 		t.Fatalf("expected HostingCount=0 after second hosting expiry, got %d", count)
 	}
 
-	// Local mode hosting sessions never auto-stop even with short timeouts configured.
+	// Local mode hosting sessions with autoStop=false stay alive even with short timeouts configured.
 	localDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(localDir, "packages"), 0700); err != nil {
 		t.Fatal(err)
@@ -1106,7 +1107,7 @@ func TestPublicModeStopsIdleHostings(t *testing.T) {
 	imp := importRequest(t, localTs.URL, st.Csrf, "keep.ipa", raw)
 	localId := doImport(t, localClient, imp, 201)
 
-	hostingBody, _ := json.Marshal(wire.Selection{Ids: []string{localId}})
+	hostingBody, _ := json.Marshal(wire.HostingRequest{Ids: []string{localId}, AutoStop: new(false)})
 	startReq, _ := http.NewRequest("POST", localTs.URL+"/api/hostings", bytes.NewReader(hostingBody))
 	startReq.Header.Set("X-CSRF-Token", st.Csrf)
 	startReq.Header.Set("Content-Type", "application/json")

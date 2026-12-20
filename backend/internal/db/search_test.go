@@ -323,7 +323,7 @@ func TestSearchScopesAndBulkActions(t *testing.T) {
 		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,?,?,'Needle','',1)", id, owner, i+1); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.CreateHosting(ctx, NewHosting{Id: id, SessionId: "fixture", Owner: owner, Name: owner, Packages: []string{id}, Limit: 8}); err != nil {
+		if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: id, SessionId: "fixture", Owner: owner, Name: owner, Packages: []string{id}, Limit: 8}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -358,8 +358,9 @@ func TestSearchScopesAndBulkActions(t *testing.T) {
 	if err != nil || len(ids) != 2 {
 		t.Fatal("root search misses another owner", ids, err)
 	}
-	if err = s.StopHostings(ctx, owner, wire.Selection{Filter: &wire.Filter{Query: "Needle"}}); err != nil {
-		t.Fatal(err)
+	stopped, err := s.StopHostings(ctx, owner, wire.Selection{Filter: &wire.Filter{Query: "Needle"}})
+	if err != nil || !slices.Equal(stopped, []string{first}) {
+		t.Fatalf("StopHostings(filter) = (%v, %v), want [%s]", stopped, err, first)
 	}
 	ids, err = s.SelectHostings(ctx, root, "Needle")
 	if err != nil || !slices.Equal(ids, []string{second}) {

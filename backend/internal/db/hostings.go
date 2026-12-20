@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	duplicateHostingSql = `SELECT 1 FROM hosting_packages candidate
+	duplicateHostingSql = `SELECT h.id FROM hosting_packages candidate
  JOIN hostings h ON h.id=candidate.hosting_id
  WHERE candidate.package_id=? AND h.owner_id=? AND h.target_dsid=?
  AND (SELECT count(*) FROM hosting_packages WHERE hosting_id=candidate.hosting_id)=?
@@ -57,7 +57,7 @@ func (d *Db) hostingFilter(scope Scope, query string) (string, []any) {
 func (d *Db) hostingListCte() (string, []any) {
 	dispExpr, dispArgs := d.packageDisplayNameExpr("cand")
 	cte := `WITH resolved_hosting_list AS (
-  SELECT h.id,h.owner_id,h.owner_name,h.target_account,h.created_at,
+  SELECT h.id,h.owner_id,h.owner_name,h.target_dsid,h.target_account,h.auto_stop,h.created_at,
    (SELECT count(*) FROM hosting_packages hp WHERE hp.hosting_id=h.id) AS count,
    (` + dispExpr + `) AS name,COALESCE(a.icon,'') AS icon
   FROM hostings h
@@ -70,7 +70,7 @@ func (d *Db) hostingListCte() (string, []any) {
 
 func scanHosting(row scanner) (wire.Hosting, error) {
 	item := wire.Hosting{Items: []wire.HostingItem{}}
-	return item, row.Scan(&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.TargetAccount, &item.CreatedAt)
+	return item, row.Scan(&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.TargetDsid, &item.TargetAccount, &item.AutoStop, &item.CreatedAt)
 }
 
 func (d *Db) Hostings(ctx context.Context, scope Scope, q Query) (wire.HostingPage, error) {
@@ -79,17 +79,17 @@ func (d *Db) Hostings(ctx context.Context, scope Scope, q Query) (wire.HostingPa
 	return readPage(ctx, d.conn, list{
 		cte:     cte,
 		cteArgs: cteArgs,
-		columns: "id,name,icon,count,owner_name,target_account,created_at",
+		columns: "id,name,icon,count,owner_name,target_dsid,target_account,auto_stop,created_at",
 		source:  "resolved_hosting_list", where: where, filter: filter, sorts: scope.hostingSorts(),
 	}, q, func(item *wire.Hosting) ([]any, *string) {
-		return []any{&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.TargetAccount, &item.CreatedAt}, &item.Cursor
+		return []any{&item.Id, &item.Name, &item.Icon, &item.Count, &item.Owner, &item.TargetDsid, &item.TargetAccount, &item.AutoStop, &item.CreatedAt}, &item.Cursor
 	})
 }
 
 func (d *Db) Hosting(ctx context.Context, scope Scope, id string) (wire.Hosting, error) {
 	where, args := d.hostingFilter(scope, "")
 	cte, cteArgs := d.hostingListCte()
-	item, err := scanHosting(d.conn.QueryRowContext(ctx, cte+" SELECT id,name,icon,count,owner_name,target_account,created_at FROM resolved_hosting_list "+where+" AND id=?", slices.Concat(cteArgs, args, []any{id})...))
+	item, err := scanHosting(d.conn.QueryRowContext(ctx, cte+" SELECT id,name,icon,count,owner_name,target_dsid,target_account,auto_stop,created_at FROM resolved_hosting_list "+where+" AND id=?", slices.Concat(cteArgs, args, []any{id})...))
 	return item, found(err)
 }
 
@@ -149,22 +149,37 @@ func (d *Db) HostingPackages(ctx context.Context, hostingIds []string) (map[stri
 }
 
 type NewHosting struct {
-	Id, SessionId, Owner, Name string
-	TargetDsid, TargetAccount  string
-	Packages                   []string
-	Limit                      int64
-	Sinfs                      map[string]map[string][]byte
+	Id, ReplaceId, SessionId, Owner, Name string
+	TargetDsid, TargetAccount             string
+	AutoStop                              bool
+	Packages                              []string
+	Limit                                 int64
+	Sinfs                                 map[string]map[string][]byte
 }
 
-// CreateHosting checks the duplicate and the owner's limit in the same transaction as the insert.
-func (d *Db) CreateHosting(ctx context.Context, h NewHosting) error {
-	return d.tx(ctx, func(tx *sql.Tx) error {
-		duplicate, err := exists(ctx, tx, duplicateHostingSql, h.Packages[0], h.Owner, h.TargetDsid, len(h.Packages), jsonArray[string](h.Packages))
-		if err != nil {
-			return err
+// CreateHosting reuses an existing identical hosting session or creates a new one within the owner's limit,
+// optionally replacing h.ReplaceId atomically inside the same transaction.
+func (d *Db) CreateHosting(ctx context.Context, scope Scope, h NewHosting) (string, error) {
+	var outId string
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		if h.ReplaceId != "" {
+			where, args := d.hostingFilter(scope, "")
+			n, err := changed(ctx, tx, "DELETE FROM hostings "+where+" AND id=?", append(args, h.ReplaceId)...)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return fault.NotFound
+			}
 		}
-		if duplicate {
-			return fault.HostingDuplicate
+		var existingId string
+		err := tx.QueryRowContext(ctx, duplicateHostingSql, h.Packages[0], h.Owner, h.TargetDsid, len(h.Packages), jsonArray[string](h.Packages)).Scan(&existingId)
+		if err == nil {
+			outId = existingId
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
 		count, err := value[int64](tx.QueryRowContext(ctx, "SELECT count(*) FROM hostings WHERE owner_id=?", h.Owner))
 		if err != nil {
@@ -173,7 +188,7 @@ func (d *Db) CreateHosting(ctx context.Context, h NewHosting) error {
 		if count >= h.Limit {
 			return fault.HostingLimit
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO hostings(id,created_at,creator_session_id,owner_id,owner_name,target_dsid,target_account) VALUES(?,?,?,?,?,?,?)", h.Id, now(), h.SessionId, h.Owner, h.Name, h.TargetDsid, h.TargetAccount); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO hostings(id,created_at,creator_session_id,owner_id,owner_name,target_dsid,target_account,auto_stop) VALUES(?,?,?,?,?,?,?,?)", h.Id, now(), h.SessionId, h.Owner, h.Name, h.TargetDsid, h.TargetAccount, boolInt(h.AutoStop)); err != nil {
 			return err
 		}
 		n, err := changed(ctx, tx, "INSERT INTO hosting_packages(hosting_id,package_id) SELECT ?,id FROM ready_packages WHERE id IN (SELECT value FROM json_each(?))", h.Id, jsonArray[string](h.Packages))
@@ -184,15 +199,35 @@ func (d *Db) CreateHosting(ctx context.Context, h NewHosting) error {
 			return fault.MissingPackage
 		}
 		for pkgId, byPath := range h.Sinfs {
-			if len(byPath) == 0 {
-				continue
-			}
-			if err = saveHostingSinfsTx(ctx, tx, h.Id, pkgId, byPath); err != nil {
-				return err
+			if len(byPath) > 0 {
+				if err = saveHostingSinfsTx(ctx, tx, h.Id, pkgId, byPath); err != nil {
+					return err
+				}
 			}
 		}
+		outId = h.Id
 		return nil
 	})
+	return outId, err
+}
+
+// UpdateHostingAutoStop toggles auto_stop on an existing hosting session visible to scope.
+func (d *Db) UpdateHostingAutoStop(ctx context.Context, scope Scope, id string, autoStop bool) error {
+	where, args := d.hostingFilter(scope, "")
+	n, err := changed(ctx, d.conn, "UPDATE hostings SET auto_stop=? "+where+" AND id=?", slices.Concat([]any{boolInt(autoStop)}, args, []any{id})...)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fault.NotFound
+	}
+	return nil
+}
+
+// ExpireAutoStopHosting removes id only if it exists and has auto_stop enabled.
+func (d *Db) ExpireAutoStopHosting(ctx context.Context, id string) (bool, error) {
+	n, err := changed(ctx, d.conn, "DELETE FROM hostings WHERE id=? AND auto_stop=1", id)
+	return n > 0, err
 }
 
 // ClearHostings ends every hosting session. It also drops package rows whose hosting
@@ -202,25 +237,31 @@ func (d *Db) ClearHostings(ctx context.Context) error {
 	return err
 }
 
-// ExpireHostings removes hosting sessions by id regardless of owner.
-func (d *Db) ExpireHostings(ctx context.Context, ids []string) (int64, error) {
+// ExpireHostings removes hosting sessions by id regardless of owner and returns removed IDs.
+// When autoStopOnly is true, only sessions with auto_stop=1 are removed.
+func (d *Db) ExpireHostings(ctx context.Context, ids []string, autoStopOnly bool) ([]string, error) {
 	if len(ids) == 0 {
-		return 0, nil
+		return nil, nil
 	}
-	return changed(ctx, d.conn, "DELETE FROM hostings WHERE id IN (SELECT value FROM json_each(?))", jsonArray[string](ids))
+	query := "DELETE FROM hostings WHERE id IN (SELECT value FROM json_each(?))"
+	if autoStopOnly {
+		query += " AND auto_stop=1"
+	}
+	return collect(ctx, d.conn, value[string], query+" RETURNING id", jsonArray[string](ids))
 }
 
-// StopHostings ends the selected hosting sessions. Stopping one that already ended is not
-// an error; naming another owner's hosting session is, as if it did not exist.
-func (d *Db) StopHostings(ctx context.Context, scope Scope, input wire.Selection) error {
+// StopHostings ends the selected hosting sessions and returns their removed IDs.
+// Stopping one that already ended is not an error; naming another owner's hosting session is,
+// as if it did not exist.
+func (d *Db) StopHostings(ctx context.Context, scope Scope, input wire.Selection) ([]string, error) {
 	if f := input.Filter; f != nil {
 		where, args := d.hostingFilter(scope, f.Query)
-		_, err := d.conn.ExecContext(ctx, "DELETE FROM hostings "+where, args...)
-		return err
+		return collect(ctx, d.conn, value[string], "DELETE FROM hostings "+where+" RETURNING id", args...)
 	}
 	where, args := d.hostingFilter(scope, "")
 	ids := jsonArray[string](input.Ids)
-	return d.tx(ctx, func(tx *sql.Tx) error {
+	var stopped []string
+	err := d.tx(ctx, func(tx *sql.Tx) error {
 		if scope.Public && !scope.Service {
 			foreign, err := exists(ctx, tx, "SELECT 1 FROM hostings WHERE owner_id!=? AND id IN (SELECT value FROM json_each(?))", scope.Owner, ids)
 			if err != nil {
@@ -230,9 +271,11 @@ func (d *Db) StopHostings(ctx context.Context, scope Scope, input wire.Selection
 				return fault.NotFound
 			}
 		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM hostings "+where+" AND id IN (SELECT value FROM json_each(?))", append(args, ids)...)
+		var err error
+		stopped, err = collect(ctx, tx, value[string], "DELETE FROM hostings "+where+" AND id IN (SELECT value FROM json_each(?)) RETURNING id", append(args, ids)...)
 		return err
 	})
+	return stopped, err
 }
 
 type HostedFile struct {

@@ -125,8 +125,22 @@ test('virtual hostings, profile, account and device operations stay inside the m
   const hosting = await hosted.json()
   assert.match(hosting.url, /^about:blank#/)
   assert.equal((await request('/state').json()).hostingCount, 1)
-  assert.equal(request('/hostings', 'POST', { ids: [file.id] }).status, 409)
-  request('/hostings/stop', 'POST', { ids: [hosting.id] })
+  const repeated = request('/hostings', 'POST', { ids: [file.id] })
+  assert.equal(repeated.status, 201)
+  assert.equal((await repeated.json()).id, hosting.id)
+  const toggled = await request(`/hostings/${hosting.id}`, 'PUT', {
+    autoStop: false,
+  }).json()
+  assert.equal(toggled.autoStop, false)
+  const replaced = await request('/hostings', 'POST', {
+    ids: [file.id],
+    autoStop: false,
+    replaceId: hosting.id,
+  }).json()
+  assert.notEqual(replaced.id, hosting.id)
+  assert.equal(replaced.autoStop, false)
+  assert.equal(request(`/hostings/${hosting.id}`).status, 404)
+  request('/hostings/stop', 'POST', { ids: [replaced.id] })
   assert.equal((await request('/state').json()).hostingCount, 0)
   const second = await request('/hostings', 'POST', { ids: [file.id] }).json()
   const refused = request('/library/delete', 'POST', { ids: [file.id] })

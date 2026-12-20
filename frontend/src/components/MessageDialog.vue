@@ -12,10 +12,7 @@ defineEmits<{ close: [] }>()
 </script>
 
 <template>
-  <Modal
-    :title="code === 'hosting_duplicate' ? t.hostingAlreadyStarted : t.actionFailed"
-    @close="$emit('close')"
-  >
+  <Modal :title="t.actionFailed" @close="$emit('close')">
     <MessageContent :code="code" :message="message" :details="details" @close="$emit('close')" />
   </Modal>
 </template>

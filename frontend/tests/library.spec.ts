@@ -69,7 +69,7 @@ test('selection actions stay gray and disabled until apps are selected', async (
   await expect(download).toBeEnabled()
   await page.getByRole('link', { name: 'Загрузки', exact: true }).click()
   const remove = page.getByRole('button', { name: 'Удалить', exact: true }),
-    host = page.getByRole('button', { name: /^Раздать/ })
+    host = page.getByRole('button', { name: /^Установить/ })
   await expect(remove).toBeDisabled()
   await expect(host).toBeDisabled()
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
@@ -136,7 +136,7 @@ test('hosting waits for selected unfinished apps, including other pages', async 
   })
   await page.goto('/')
   await page.getByRole('link', { name: 'Загрузки', exact: true }).click()
-  const host = page.getByRole('button', { name: /^Раздать/ })
+  const host = page.getByRole('button', { name: /^Установить/ })
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
   await expect(host).toBeEnabled()
   await page.getByRole('button', { name: 'Ещё', exact: true }).click()
@@ -185,7 +185,7 @@ test('hosting becomes available when the selected transfer finishes', async ({ p
   await page.goto('/')
   await page.getByRole('link', { name: 'Загрузки', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
-  const host = page.getByRole('button', { name: /^Раздать/ })
+  const host = page.getByRole('button', { name: /^Установить/ })
   await expect(host).toBeDisabled()
   ready = true
   await expect(host).toBeEnabled()
@@ -485,7 +485,7 @@ for (const width of [375, 1_280]) {
     await expect(manualRow.locator('.transfer-speed')).toBeVisible()
     await expect(manualRow.getByText('Загружается', { exact: true })).toBeVisible()
     await manualRow.getByRole('checkbox').click()
-    await expect(page.getByRole('button', { name: 'Раздать', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Установить', exact: true })).toBeDisabled()
     // The server starts receiving later, with smaller counters. Polling must not
     // duplicate the upload row or replace the browser's transfer measurements.
     const polled = page.waitForResponse((response) => response.url().includes('/api/library?'))
@@ -506,9 +506,9 @@ for (const width of [375, 1_280]) {
     const done = page
       .getByRole('row')
       .filter({ has: page.getByText('Imported App', { exact: true }) })
-    await expect(done.getByText('Доступно к раздаче', { exact: true })).toBeVisible()
+    await expect(done.getByText('Готово к установке', { exact: true })).toBeVisible()
     await expect(done.getByRole('progressbar')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Раздать', exact: true })).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'Установить', exact: true })).toBeEnabled()
     await page.getByRole('button', { name: 'Ещё', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Импорт .ipa', exact: true })).toBeEnabled()
   })
@@ -572,7 +572,7 @@ for (const width of [375, 1_280]) {
     await expect(page.getByText('Imported App', { exact: true })).toBeVisible()
     await expect(page.getByText('existing.ipa', { exact: true })).toHaveCount(0)
     await page.getByRole('checkbox', { name: 'Imported App', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Раздать', exact: true })).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'Установить', exact: true })).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Назад', exact: true })).toBeDisabled()
   })
 }
@@ -817,7 +817,7 @@ for (const width of [375, 1_280]) {
       await page.goto(
         resource === 'catalog' ? '/available' : resource === 'debug' ? '/debug' : '/downloads',
       )
-      if (resource === 'hosting') await page.getByRole('button', { name: /^Раздачи/ }).click()
+      if (resource === 'hosting') await page.getByRole('button', { name: /^Установки/ }).click()
       const table =
         resource === 'catalog'
           ? page.locator('.data-table').first()
@@ -835,7 +835,7 @@ for (const width of [375, 1_280]) {
               .first()
       const searchLabel =
         resource === 'hosting'
-          ? 'Поиск раздач'
+          ? 'Поиск установок'
           : resource === 'debug'
             ? 'Поиск событий'
             : 'Поиск приложений'
@@ -880,7 +880,9 @@ for (const width of [375, 1_280]) {
           ? table.getByRole('button', { name: /^Скачать HAR/ })
           : resource === 'hosting'
             ? table.getByRole('button', { name: 'Остановить', exact: true })
-            : table.getByRole('button', { name: resource === 'catalog' ? /^Скачать/ : /^Раздать/ })
+            : table.getByRole('button', {
+                name: resource === 'catalog' ? /^Скачать/ : /^Установить/,
+              })
       await expect(action).toBeEnabled()
       if (resource !== 'hosting') await expect(action).toContainText(`(${eligible.length} шт.)`)
       // All records fit many pages, but selection reads only IDs and no distant page.
@@ -993,7 +995,7 @@ for (const width of [390, 1_280]) {
       const labels = await page
         .locator('.toolbar .actions > button')
         .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
-      expect(labels).toEqual(['Раздать', 'Детали', 'Удалить'])
+      expect(labels).toEqual(['Установить', 'Детали', 'Удалить'])
 
       const detailsButton = page.locator('.toolbar .actions').getByRole('button', {
         name: 'Детали',
@@ -1007,7 +1009,7 @@ for (const width of [390, 1_280]) {
 
       await secondCheckbox.click()
       await expect(
-        page.locator('.toolbar .actions').getByRole('button', { name: /Раздать/ }),
+        page.locator('.toolbar .actions').getByRole('button', { name: /Установить/ }),
       ).toBeEnabled()
       await expect(detailsButton).toBeDisabled()
 
@@ -1279,7 +1281,7 @@ test('grouped library rows show count and release date, details switches version
   await row.getByRole('checkbox', { name: 'Multi App', exact: true }).click()
   await page
     .locator('.toolbar .actions')
-    .getByRole('button', { name: /^Раздать/ })
+    .getByRole('button', { name: /^Установить/ })
     .click()
   const hostingPicker = page.getByRole('dialog', { name: 'Выбор версии', exact: true })
   await expect(hostingPicker).toContainText('Новейшая из скачанных')

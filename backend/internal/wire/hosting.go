@@ -15,7 +15,9 @@ type HostingItem struct {
 type Hosting struct {
 	Cursor        string        `json:"cursor"`
 	Owner         string        `json:"owner"`
+	TargetDsid    string        `json:"targetDsid"`
 	TargetAccount string        `json:"targetAccount"`
+	AutoStop      bool          `json:"autoStop"`
 	CreatedAt     string        `json:"createdAt"`
 	Name          string        `json:"name"`
 	Icon          string        `json:"icon"`
@@ -37,6 +39,12 @@ type HostingRequest struct {
 	Ids        []string `json:"ids"`
 	Filter     *Filter  `json:"filter"`
 	TargetDsid string   `json:"targetDsid"`
+	AutoStop   *bool    `json:"autoStop,omitempty"`
+	ReplaceId  string   `json:"replaceId,omitempty"`
+}
+
+type HostingUpdateRequest struct {
+	AutoStop bool `json:"autoStop"`
 }
 
 func (r HostingRequest) Selection() Selection {
@@ -77,5 +85,6 @@ type InstallationProgress struct {
 	Percent int               `json:"percent"`
 	// Skipped counts the hosting session's apps the device never requested once delivery
 	// is complete; iOS does not download an app that is already installed.
-	Skipped int `json:"skipped"`
+	Skipped     int  `json:"skipped"`
+	AutoStopped bool `json:"autoStopped,omitempty"`
 }
