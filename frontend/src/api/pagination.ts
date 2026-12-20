@@ -14,11 +14,18 @@ const descFirstSortKeys = new Set([
   'versions',
 ])
 
+const fixedAscSortKeys = new Set(['popularity', 'relevance'])
+
+export function isFixedSort(key: string) {
+  return fixedAscSortKeys.has(key)
+}
+
 export function nextSortDirection(
   currentSort: string,
   currentDirection: 'asc' | 'desc',
   nextSort: string,
 ): 'asc' | 'desc' {
+  if (isFixedSort(nextSort)) return 'asc'
   if (currentSort === nextSort) return currentDirection === 'asc' ? 'desc' : 'asc'
   return descFirstSortKeys.has(nextSort) ? 'desc' : 'asc'
 }

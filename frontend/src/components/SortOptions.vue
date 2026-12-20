@@ -1,27 +1,40 @@
 <script setup lang="ts">
-import MenuButton from './MenuButton.vue'
+import { computed } from 'vue'
+import { isFixedSort } from '../api/pagination.ts'
 import { t } from '../i18n/index.ts'
-import type { TableColumn } from './table.ts'
+import MenuButton from './MenuButton.vue'
+import type { SortOption, TableColumn } from './table.ts'
 
-defineProps<{
-  columns: readonly TableColumn[]
-  sort: string
-  direction: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    columns: readonly TableColumn[]
+    extraSorts?: readonly SortOption[]
+    sort: string
+    direction: string
+  }>(),
+  { extraSorts: () => [] },
+)
 defineEmits<{ change: [key: string] }>()
+
+const options = computed(() => [
+  ...props.extraSorts.map((option) => ({ ...option, mobileOnly: false })),
+  ...props.columns
+    .filter((column) => column.sortable !== false)
+    .map((column) => ({ key: column.key, label: column.label, mobileOnly: true })),
+])
 </script>
 
 <template>
   <fieldset class="sort-options">
     <legend>{{ t.sort }}</legend>
     <MenuButton
-      v-for="column in columns.filter((column) => column.sortable !== false)"
-      :key="column.key"
-      :class="{ chosen: sort === column.key }"
-      @click="$emit('change', column.key)"
+      v-for="option in options"
+      :key="option.key"
+      :class="{ 'mobile-only': option.mobileOnly, chosen: sort === option.key }"
+      @click="$emit('change', option.key)"
     >
-      <span>{{ column.label }}</span>
-      <span v-if="sort === column.key" class="sort-direction">
+      <span>{{ option.label }}</span>
+      <span v-if="!isFixedSort(option.key) && sort === option.key" class="sort-direction">
         {{ direction === 'asc' ? t.ascending : t.descending }}
       </span>
     </MenuButton>
@@ -33,7 +46,7 @@ defineEmits<{ change: [key: string] }>()
   border: 0;
   padding: 0;
   margin: 0;
-  display: none;
+  display: flex;
   flex-direction: column;
   gap: var(--s2);
 }
@@ -48,10 +61,5 @@ defineEmits<{ change: [key: string] }>()
 .sort-direction {
   color: var(--muted);
   font-size: var(--xs);
-}
-@media (max-width: 600px) {
-  .sort-options {
-    display: flex;
-  }
 }
 </style>

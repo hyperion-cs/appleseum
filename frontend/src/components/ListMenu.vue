@@ -3,11 +3,12 @@ import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { t } from '../i18n/index.ts'
 import MenuButton from './MenuButton.vue'
 import SortOptions from './SortOptions.vue'
-import type { TableColumn } from './table.ts'
+import type { SortOption, TableColumn } from './table.ts'
 
 const props = withDefaults(
   defineProps<{
     columns: readonly TableColumn[]
+    extraSorts?: readonly SortOption[]
     sort: string
     direction: string
     error: string
@@ -17,11 +18,12 @@ const props = withDefaults(
     selected: number
     selectable?: boolean
   }>(),
-  { selectable: true },
+  { extraSorts: () => [], selectable: true },
 )
 defineEmits<{ sort: [key: string]; selectAll: []; clear: [] }>()
 
 const hasSortableColumns = computed(() => props.columns.some((column) => column.sortable !== false))
+const hasExtraSorts = computed(() => props.extraSorts.length > 0)
 
 const message = useTemplateRef<HTMLElement>('message')
 watch(
@@ -48,9 +50,14 @@ watch(
         {{ t.clear }}
       </MenuButton>
     </div>
-    <div v-if="hasSortableColumns" class="menu-section menu-section-sort">
+    <div
+      v-if="hasSortableColumns || hasExtraSorts"
+      class="menu-section menu-section-sort"
+      :class="{ 'has-extra-sorts': hasExtraSorts }"
+    >
       <SortOptions
         :columns="columns"
+        :extra-sorts="extraSorts"
         :sort="sort"
         :direction="direction"
         @change="$emit('sort', $event)"
@@ -69,7 +76,18 @@ watch(
 .menu-section-sort {
   display: none;
 }
+.menu-section-sort.has-extra-sorts {
+  display: flex;
+}
+.menu-section-actions:not(:has(> :not(.mobile-only))) {
+  display: none;
+}
+.menu-section-actions:has(> :not(.mobile-only)) ~ .menu-section-sort.has-extra-sorts {
+  border-top: 1px solid var(--subtle-line);
+  padding-top: var(--s3);
+}
 @media (max-width: 600px) {
+  .menu-section-actions,
   .menu-section-selection,
   .menu-section-sort {
     display: flex;

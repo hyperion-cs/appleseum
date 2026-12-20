@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, reactive, ref, toRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api/http.ts'
+import { isFixedSort } from '../api/pagination.ts'
 import type {
   State,
   StoreCatalogItem,
@@ -25,7 +26,7 @@ import Modal, { waitModalClose } from '../components/Modal.vue'
 import StoreCatalogRow from '../components/StoreCatalogRow.vue'
 import StoreFilterChips from '../components/StoreFilterChips.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
-import type { TableColumn } from '../components/table.ts'
+import type { SortOption, TableColumn } from '../components/table.ts'
 import AppTable from './AppTable.vue'
 import StoreFiltersDialog from './StoreFiltersDialog.vue'
 import { loadStoreAppDetailsDialog, loadStoreDownloadDialog, warm } from './lazy.ts'
@@ -70,6 +71,16 @@ const columns = computed<TableColumn[]>(() => [
     ? [{ key: 'publishedAt', label: t.value.storePublished, sortable: list.canSort('publishedAt') }]
     : []),
 ])
+
+const extraSorts = computed<SortOption[]>(() => [
+  ...(list.query.trim() ? [{ key: 'relevance', label: t.value.storeSortRelevance }] : []),
+  { key: 'popularity', label: t.value.storeSortPopularity },
+])
+
+function selectMenuSort(key: string) {
+  list.changeSort(key)
+  if (isFixedSort(key)) closeDialog()
+}
 
 const dialogTitle = computed(() => {
   if (dialog.value === 'source') return t.value.storeSourceMenu
@@ -326,6 +337,7 @@ const bannerError = computed(() => {
       <ListMenu
         v-else
         :columns="columns"
+        :extra-sorts="extraSorts"
         :sort="list.sort"
         :direction="list.direction"
         :error="error"
@@ -333,7 +345,7 @@ const bannerError = computed(() => {
         :searching="Boolean(list.query || list.activeFilterCount)"
         :rows="list.rows.length"
         :selected="list.marked.size"
-        @sort="list.changeSort"
+        @sort="selectMenuSort"
         @select-all="selectAll"
         @clear="clearSelection"
       >

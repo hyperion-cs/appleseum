@@ -8,6 +8,11 @@ export interface TableColumn {
   title?: string
 }
 
+export interface SortOption {
+  key: string
+  label: string
+}
+
 export interface TableSelection {
   checked: boolean
   partial: boolean

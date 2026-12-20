@@ -748,3 +748,102 @@ test('remembers the selected available source across reloads', async ({ page }) 
   await page.reload()
   await expect(storeButton).toHaveAttribute('aria-pressed', 'true')
 })
+
+for (const width of [375, 1_280]) {
+  test(`store menu exposes popularity and relevance sorting at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/available?demo')
+    await page.getByRole('button', { name: 'Русский', exact: true }).click()
+    await expect(page.locator('tbody tr').first()).toBeVisible()
+
+    // Without search: only Popularity is exposed as an extra sort option.
+    await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+    let menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+    const sortOptions = menu.locator('.sort-options')
+    await expect(sortOptions).toBeVisible()
+    const popularity = sortOptions.getByRole('button', { name: 'Популярность', exact: true })
+    await expect(popularity).toHaveClass(/chosen/)
+    await expect(popularity).not.toContainText('По возрастанию')
+    await expect(
+      sortOptions.getByRole('button', { name: 'Релевантность', exact: true }),
+    ).toHaveCount(0)
+    if (width > 600) {
+      await expect(sortOptions.getByRole('button', { name: /^Размер/ })).toHaveCount(0)
+    } else {
+      await expect(sortOptions.getByRole('button', { name: /^Размер/ })).toBeVisible()
+    }
+    // Clicking an already active fixed-direction sort closes the menu immediately.
+    await popularity.click()
+    await expect(menu).toHaveCount(0)
+
+    // Switch away to a column sort, then back to Popularity via the More menu.
+    if (width > 600) {
+      await page.getByRole('columnheader', { name: 'Размер' }).getByRole('button').click()
+      await expect(page.getByRole('columnheader', { name: 'Размер' })).toHaveAttribute(
+        'aria-sort',
+        'ascending',
+      )
+    } else {
+      await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+      menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+      await menu.locator('.sort-options').getByRole('button', { name: 'Размер' }).click()
+      await expect(menu).toBeVisible()
+      await expect(
+        menu.locator('.sort-options').getByRole('button', { name: /^Размер/ }),
+      ).toHaveClass(/chosen/)
+      await menu.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    }
+    await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+    menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+    await menu
+      .locator('.sort-options')
+      .getByRole('button', { name: 'Популярность', exact: true })
+      .click()
+    await expect(menu).toHaveCount(0)
+    await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+    menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+    await expect(
+      menu.locator('.sort-options').getByRole('button', { name: 'Популярность', exact: true }),
+    ).toHaveClass(/chosen/)
+    await expect(
+      menu.locator('.sort-options').getByRole('button', { name: 'Популярность', exact: true }),
+    ).not.toContainText('По возрастанию')
+    await menu.getByRole('button', { name: 'Закрыть', exact: true }).click()
+
+    // With search: both Relevance and Popularity are shown and switchable.
+    await page.getByRole('searchbox', { name: 'Поиск приложений' }).fill('Atlas')
+    await expect(page.locator('tbody tr')).toHaveCount(1)
+    if (width > 600) {
+      await page.getByRole('columnheader', { name: 'Размер' }).getByRole('button').click()
+      await expect(page.getByRole('columnheader', { name: 'Размер' })).toHaveAttribute(
+        'aria-sort',
+        'ascending',
+      )
+    } else {
+      await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+      menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+      await menu.locator('.sort-options').getByRole('button', { name: 'Размер' }).click()
+      await expect(menu).toBeVisible()
+      await menu.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    }
+    await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+    menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+    const relevance = menu
+      .locator('.sort-options')
+      .getByRole('button', { name: 'Релевантность', exact: true })
+    await expect(relevance).toBeVisible()
+    await expect(
+      menu.locator('.sort-options').getByRole('button', { name: 'Популярность', exact: true }),
+    ).toBeVisible()
+    await relevance.click()
+    await expect(menu).toHaveCount(0)
+    await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+    menu = page.getByRole('dialog', { name: 'Ещё', exact: true })
+    await expect(
+      menu.locator('.sort-options').getByRole('button', { name: 'Релевантность', exact: true }),
+    ).toHaveClass(/chosen/)
+    await expect(
+      menu.locator('.sort-options').getByRole('button', { name: 'Релевантность', exact: true }),
+    ).not.toContainText('По возрастанию')
+  })
+}

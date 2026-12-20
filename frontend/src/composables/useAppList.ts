@@ -265,11 +265,15 @@ export function useAppList<P extends Page>(
 
   function changeSort(key: string) {
     if (!canSort(key)) return
-    direction.value = nextSortDirection(sort.value, direction.value, key)
+    const nextDirection = nextSortDirection(sort.value, direction.value, key)
+    if (key === sort.value && nextDirection === direction.value) return
+    direction.value = nextDirection
     sort.value = key
-    manualSort = { sort: sort.value, direction: direction.value }
     pager.cursor.value = ''
-    saveSettings()
+    if (key !== hooks.searchDefaultSort) {
+      manualSort = { sort: sort.value, direction: direction.value }
+      saveSettings()
+    }
     void load()
   }
 

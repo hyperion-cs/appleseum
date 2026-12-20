@@ -522,6 +522,43 @@ test('store catalog defaults to relevance sort during search, allows manual over
   assert.ok(clearedReq.path.includes('sort=size'))
   assert.ok(!clearedReq.path.includes('q='))
   clearedReq.finish(catalogPage('app.one'))
+  await setImmediate()
+
+  // Explicit popularity sort restores popularity (always asc) and ignores duplicate clicks.
+  store.changeSort('popularity')
+  const popReq = nextPending(requests, '/api/store/catalog')
+  assert.ok(popReq.path.includes('sort=popularity'))
+  assert.ok(popReq.path.includes('direction=asc'))
+  popReq.finish(catalogPage('app.one'))
+  await setImmediate()
+  store.changeSort('popularity')
+  assert.equal(store.sort.value, 'popularity')
+  assert.equal(store.direction.value, 'asc')
+  assert.equal(requests.length, 0)
+
+  // Explicit relevance sort while searching stays asc, ignores duplicates, and does not overwrite manualSort.
+  store.query.value = 'vk'
+  t.mock.timers.tick(300)
+  nextPending(requests, '/api/store/catalog').finish(catalogPage('app.vk'))
+  await setImmediate()
+  store.changeSort('size')
+  nextPending(requests, '/api/store/catalog').finish(catalogPage('app.vk'))
+  await setImmediate()
+  store.changeSort('relevance')
+  const relReq = nextPending(requests, '/api/store/catalog')
+  assert.ok(relReq.path.includes('sort=relevance'))
+  assert.ok(relReq.path.includes('direction=asc'))
+  relReq.finish(catalogPage('app.vk'))
+  await setImmediate()
+  store.changeSort('relevance')
+  assert.equal(store.sort.value, 'relevance')
+  assert.equal(store.direction.value, 'asc')
+  assert.equal(requests.length, 0)
+  store.query.value = ''
+  t.mock.timers.tick(300)
+  const afterRelClear = nextPending(requests, '/api/store/catalog')
+  assert.ok(afterRelClear.path.includes('sort=size'))
+  afterRelClear.finish(catalogPage('app.one'))
 })
 
 test('store catalog persists showPublished in localStorage and resets publishedAt sort when disabled', async (t) => {
