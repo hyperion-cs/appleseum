@@ -316,5 +316,6 @@ func (s Service) authenticateWithClient(ctx context.Context, username string, cl
 	if err != nil {
 		return SessionData{}, err
 	}
+	result.Auth = completed.Status.Auth
 	return result, nil
 }
