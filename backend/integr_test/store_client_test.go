@@ -224,6 +224,13 @@ func TestStoreRoutesLocalUnauthenticatedAndPublicService(t *testing.T) {
 	if details.CustomName != "" {
 		t.Fatalf("expected cleared CustomName='', got %+v", details)
 	}
+	standaloneIpa, _ := buildStoreFixtureIpa(t, "com.example.storeapp", "Store App", "2.0", "20")
+	standaloneImpId := doImport(t, localClient, importRequest(t, localSrv.URL, localState.Csrf, "storeapp-2.0.ipa", standaloneIpa), http.StatusCreated)
+	var impStandaloneDetails wire.PackageDetails
+	apiJson(t, localClient, localSrv.URL, localState.Csrf, http.MethodGet, "/api/library/details/"+standaloneImpId, nil, http.StatusOK, &impStandaloneDetails)
+	if impStandaloneDetails.Source != wire.PackageSourceImport || impStandaloneDetails.ProductId != "" || !impStandaloneDetails.CanRename {
+		t.Fatalf("expected standalone imported bundle to keep ProductId='' and CanRename=true, got %+v", impStandaloneDetails)
+	}
 
 	// 2. Public mode: anonymous request rejected; service account allowed.
 	pubDir := t.TempDir()
@@ -793,5 +800,56 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 		multiDoc.Items[0].Metadata.Title != "No Icon App" ||
 		multiDoc.Items[1].Metadata.Title != "ВТБ-Инвестиции (отображается как: Kafario)" {
 		t.Fatalf("unexpected multi manifest order/titles: %+v", multiDoc.Items)
+	}
+
+	// Manually imported mimicry IPA (source=import) is recognized as the store product,
+	// blocked from renaming, and hosted with product title + product icon.
+	importedMimicIpa, _ := buildStoreFixtureIpa(t, "com.example.mimic", "Kafario", "2.0", "20")
+	importedMimicId := doImport(t, client, importRequest(t, httpSrv.URL, state.Csrf, "kafario-2.0.ipa", importedMimicIpa), http.StatusCreated)
+	var impDetails wire.PackageDetails
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodGet, "/api/library/details/"+importedMimicId, nil, http.StatusOK, &impDetails)
+	if impDetails.Source != wire.PackageSourceImport || impDetails.ProductId != prodId || impDetails.ProductName != "ВТБ-Инвестиции" || impDetails.CanRename {
+		t.Fatalf("expected imported mimic recognized as store product %q, got %+v", prodId, impDetails)
+	}
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPut, "/api/library/details/"+importedMimicId+"/name", wire.RenamePackageRequest{Name: "Blocked"}, http.StatusConflict, nil)
+
+	var impLibPage wire.LibraryPage
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodGet, "/api/library?q=ВТБ", nil, http.StatusOK, &impLibPage)
+	if len(impLibPage.Items) != 1 || impLibPage.Items[0].ProductId != prodId || impLibPage.Items[0].VersionCount != 2 {
+		t.Fatalf("expected imported mimic grouped with store product (2 versions), got %+v", impLibPage.Items)
+	}
+
+	var impHosting wire.Hosting
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/hostings", wire.Selection{Ids: []string{importedMimicId}}, http.StatusCreated, &impHosting)
+	impManifestResp, err := distClient.Get(distSrv.URL + "/manifests/" + impHosting.Id + ".plist?lang=ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	impManifestRaw, err := io.ReadAll(impManifestResp.Body)
+	impManifestResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if impManifestResp.StatusCode != http.StatusOK {
+		t.Fatalf("imported mimic manifest status=%d", impManifestResp.StatusCode)
+	}
+	var impManifestDoc parsedManifest
+	if _, err := plist.Unmarshal(impManifestRaw, &impManifestDoc); err != nil {
+		t.Fatal(err)
+	}
+	if len(impManifestDoc.Items) != 1 || impManifestDoc.Items[0].Metadata.Title != "ВТБ-Инвестиции (отображается как: Kafario)" {
+		t.Fatalf("unexpected imported mimic manifest: %+v", impManifestDoc)
+	}
+	impIconResp, err := plainClient.Get(httpSrv.URL + "/packages/" + impHosting.Id + "/" + importedMimicId + ".png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	impIconBody, err := io.ReadAll(impIconResp.Body)
+	impIconResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if impIconResp.StatusCode != http.StatusOK || !bytes.Equal(impIconBody, prodIconBytes) {
+		t.Fatalf("imported mimic icon status=%d len=%d want len=%d", impIconResp.StatusCode, len(impIconBody), len(prodIconBytes))
 	}
 }

@@ -421,7 +421,7 @@ func (d *Db) ExportRecords(ctx context.Context, scope Scope, ids []string) ([]Ex
 	customExpr, customArgs := d.bundleCustomNameExpr("ready_packages", scopeBundleMeta(scope))
 	query := "SELECT id,app_id,name,shown_version,source,source_store,bundle,blob_sha256," +
 		"COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=ready_packages.account_id AND a.app_id=ready_packages.app_id),'')," +
-		"CASE WHEN source='store' AND bundle!='' THEN COALESCE(" + sub + ",'') ELSE '' END," +
+		"CASE WHEN bundle!='' THEN COALESCE(" + sub + ",'') ELSE '' END," +
 		customExpr + " " +
 		"FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
 	return collect(ctx, d.conn, func(row scanner) (ExportRecord, error) {
@@ -596,8 +596,8 @@ func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (P
 	where, args := scope.libraryFilter(false)
 	where += " AND id=?"
 	args = append(args, id)
-	prodExpr, prodArgs := d.storeProductIdFor("l.source", "COALESCE(r.source_store,'')", "r.bundle")
-	customExpr, customArgs := d.bundleCustomNameFor("l.source", "COALESCE(r.source_store,'')", "r.bundle", scopeBundleMeta(scope))
+	prodExpr, prodArgs := d.storeProductIdFor("COALESCE(r.source_store,'')", "r.bundle")
+	customExpr, customArgs := d.bundleCustomNameFor("COALESCE(r.source_store,'')", "r.bundle", scopeBundleMeta(scope))
 	var row PackageDetailRow
 	err := d.conn.QueryRowContext(ctx,
 		`SELECT l.id,l.account_id,l.app_id,l.source,

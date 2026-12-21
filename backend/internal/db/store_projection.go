@@ -94,15 +94,15 @@ func storeBundleSubquery(alias, tableAlias, selectExpr, def string) (string, []a
 	return storeBundleSubqueryCols(p+"source_store", p+"bundle", tableAlias, selectExpr, def)
 }
 
-func (d *Db) storeProductIdFor(sourceExpr, sourceStoreExpr, bundleExpr string) (string, []any) {
+func (d *Db) storeProductIdFor(sourceStoreExpr, bundleExpr string) (string, []any) {
 	sub, args := storeBundleSubqueryCols(sourceStoreExpr, bundleExpr, "sb", "sb.product_id", d.fallbackStore())
-	expr := "CASE WHEN " + sourceExpr + "='store' AND COALESCE(" + bundleExpr + ",'')!='' THEN COALESCE(" + sub + ",'') ELSE '' END"
+	expr := "CASE WHEN COALESCE(" + bundleExpr + ",'')!='' THEN COALESCE(" + sub + ",'') ELSE '' END"
 	return expr, args
 }
 
 func (d *Db) storeProductIdExpr(alias string) (string, []any) {
 	p := prefixAlias(alias)
-	return d.storeProductIdFor(p+"source", p+"source_store", p+"bundle")
+	return d.storeProductIdFor(p+"source_store", p+"bundle")
 }
 
 // packageDisplayNameExpr resolves the display name for a package: store product name
@@ -111,7 +111,7 @@ func (d *Db) packageDisplayNameExpr(alias string, ref bundleMetaRef) (string, []
 	p := prefixAlias(alias)
 	sub, args := storeBundleSubquery(alias, "sb", "CASE WHEN sb.product_id!='' THEN COALESCE(NULLIF(sb.display_name,''),COALESCE("+p+"name,'')) END", d.fallbackStore())
 	custom, customArgs := bundleCustomNameSubquery(p+"bundle", ref)
-	expr := "CASE WHEN " + p + "bundle='' THEN " + p + "name ELSE COALESCE(CASE WHEN " + p + "source='store' THEN " + sub + " END,NULLIF(" + custom + ",'')," + p + "name) END"
+	expr := "CASE WHEN " + p + "bundle='' THEN " + p + "name ELSE COALESCE(" + sub + ",NULLIF(" + custom + ",'')," + p + "name) END"
 	return expr, slices.Concat(args, customArgs)
 }
 
@@ -160,9 +160,9 @@ func storeBundleMatchPredicate(alias string, q searchnorm.Query, defStore string
 	}
 	p := prefixAlias(alias)
 	sub, subArgs := storeBundleSubquery(alias, "sb2", "sb2.store_id", defStore)
-	pred := "(" + p + "source='store' AND " + p + "bundle!='' AND EXISTS(" +
+	pred := "(" + p + "bundle!='' AND EXISTS(" +
 		"SELECT 1 FROM store_index_bundles sb" +
-		" WHERE sb.bundle_id=" + p + "bundle AND sb.store_id=COALESCE(" + sub + ",'') AND (" + strings.Join(conds, " OR ") + ")" +
+		" WHERE sb.bundle_id=" + p + "bundle AND sb.store_id=COALESCE(" + sub + ",'') AND (" + p + "source='store' OR sb.product_id!='') AND (" + strings.Join(conds, " OR ") + ")" +
 		"))"
 	return pred, slices.Concat(subArgs, args)
 }

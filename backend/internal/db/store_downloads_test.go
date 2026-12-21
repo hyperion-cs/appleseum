@@ -154,7 +154,8 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 	mimicId := publishStorePkg("org/repo", "ru.rshb.mimic", "Учет финансов", "2.0", "2026-01-01T00:00:00Z", 102)
 	draftId := publishStorePkg("local/draft", "com.draft.shared", "Draft Mimic", "1.0", "2026-02-01T00:00:00Z", 103)
 
-	// App Store package with overlapping bundle ID must remain completely isolated from store_index_bundles.
+	// App Store and imported packages matching a store product join its product group and search terms;
+	// standalone store bundles (product_id == '') stay isolated from non-store packages.
 	appStoreId := NewId()
 	partialAs := filepath.Join(s.Directory(), "packages", appStoreId+".partial")
 	if err := os.WriteFile(partialAs, []byte("as-ipa"), 0o600); err != nil {
@@ -176,10 +177,53 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Project two RSHB bundles into one product + one fallback bundle in org/repo (not local/draft).
+	importMimicId := NewId()
+	partialImportMimic := filepath.Join(s.Directory(), "packages", importMimicId+".partial")
+	if err := os.WriteFile(partialImportMimic, []byte("imp-mimic-ipa"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginImport(ctx, Import{Id: importMimicId, SessionId: "local", Name: "Imported Mimic", AppId: -201}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishImport(ctx, importMimicId, "", -201, partialImportMimic, ipa.Metadata{
+		Bundle:         "ru.rshb.mimic",
+		Name:           "Imported Mimic",
+		DisplayVersion: "1.5",
+		Version:        "1.5",
+		MinimumOs:      "15.0",
+	}, 13, "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	standaloneImportId := NewId()
+	partialStandalone := filepath.Join(s.Directory(), "packages", standaloneImportId+".partial")
+	if err := os.WriteFile(partialStandalone, []byte("imp-standalone-ipa"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginImport(ctx, Import{Id: standaloneImportId, SessionId: "local", Name: "Standalone App", AppId: -202}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishImport(ctx, standaloneImportId, "", -202, partialStandalone, ipa.Metadata{
+		Bundle:         "com.example.standalone",
+		Name:           "Standalone App",
+		DisplayVersion: "1.0",
+		Version:        "1.0",
+		MinimumOs:      "15.0",
+	}, 18, "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Set a manual custom name for a mimicry bundle; store product must override it while active
+	// and restore it if the store projection is pruned.
+	if err := s.SetBundleCustomName(ctx, scope, "ru.rshb.dbo", "Manual RSHB"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Project two RSHB bundles into one product + one fallback bundle + one standalone bundle in org/repo.
 	s.SetDefaultStore("org/repo")
 	docRshb := searchnorm.PrepareDoc("Россельхозбанк", "РСХБ", "RSHB")
 	docShared := searchnorm.PrepareDoc("Общий Продукт", "супер алиас")
+	docStandalone := searchnorm.PrepareDoc("Standalone App", "storeonlytag")
 	normRshb, compactRshb := docRshb.IndexNorm(), docRshb.IndexCompact()
 	normShared, compactShared := docShared.IndexNorm(), docShared.IndexCompact()
 	if err := s.ReplaceStoreProjection(ctx, "org/repo", []StoreBundleProjection{
@@ -204,53 +248,101 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 			SearchNorm:    normShared,
 			SearchCompact: compactShared,
 		},
+		{
+			BundleId:      "com.example.standalone",
+			ProductId:     "",
+			DisplayName:   "Standalone App",
+			SearchNorm:    docStandalone.IndexNorm(),
+			SearchCompact: docStandalone.IndexCompact(),
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Library groups the two store packages under sp:prod-rshb; AppStore package stays separate; draft falls back to org/repo.
+	// Library groups store, App Store, and imported packages under sp:prod-rshb; standalone import stays isolated.
 	libPage, err := s.Library(ctx, scope, Query{Sort: "name", Page: paging.Page{Limit: 10}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if libPage.Total != 3 {
-		t.Fatalf("expected 3 library groups (1 store product + 1 fallback store product + 1 appstore), got %d: %+v", libPage.Total, libPage.Items)
+		t.Fatalf("expected 3 library groups (1 rshb product + 1 fallback store product + 1 standalone import), got %d: %+v", libPage.Total, libPage.Items)
 	}
 	byId := map[string]wire.LibraryItem{}
 	for _, it := range libPage.Items {
 		byId[it.Id] = it
 	}
-	if rshb, ok := byId[mimicId]; !ok || rshb.ProductId != "prod-rshb" || rshb.Name != "Россельхозбанк" || rshb.VersionCount != 2 {
-		t.Fatalf("expected grouped store product head on mimicId=%s, got %+v", mimicId, libPage.Items)
+	if rshb, ok := byId[mimicId]; !ok || rshb.ProductId != "prod-rshb" || rshb.Name != "Россельхозбанк" || rshb.VersionCount != 4 {
+		t.Fatalf("expected grouped product head on mimicId=%s with 4 versions, got %+v", mimicId, libPage.Items)
 	}
-	if asItem, ok := byId[appStoreId]; !ok || asItem.ProductId != "" || asItem.Name != "AppStore RSHB" || asItem.VersionCount != 1 {
-		t.Fatalf("expected appstore item unaffected by store projection, got %+v", byId[appStoreId])
+	if stItem, ok := byId[standaloneImportId]; !ok || stItem.ProductId != "" || stItem.Name != "Standalone App" || stItem.VersionCount != 1 {
+		t.Fatalf("expected standalone import unaffected by store projection, got %+v", byId[standaloneImportId])
 	}
 	if draftItem, ok := byId[draftId]; !ok || draftItem.ProductId != "prod-shared" || draftItem.Name != "Общий Продукт" {
 		t.Fatalf("expected draft store item to fall back to default store projection, got %+v", byId[draftId])
 	}
 
-	// PackageVersions and LibraryVersionGroups return both versions regardless of which member ID is passed.
-	vers, err := s.PackageVersions(ctx, scope, false, origId)
-	if err != nil || len(vers) != 2 {
-		t.Fatalf("PackageVersions(%s): %+v err=%v", origId, vers, err)
+	// PackageDetailRecord recognizes product on App Store/import packages (disabling rename) and keeps standalone renamable.
+	for _, pid := range []string{appStoreId, importMimicId} {
+		det, err := s.PackageDetailRecord(ctx, scope, pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if det.ProductId != "prod-rshb" || det.CanRename || det.CustomName != "" {
+			t.Fatalf("expected recognized product detail for %s, got %+v", pid, det)
+		}
+	}
+	standaloneDet, err := s.PackageDetailRecord(ctx, scope, standaloneImportId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if standaloneDet.ProductId != "" || !standaloneDet.CanRename {
+		t.Fatalf("expected standalone import renamable with empty ProductId, got %+v", standaloneDet)
+	}
+
+	// ExportRecords uses ProductName for recognized App Store/imported product packages and hides manual CustomName.
+	exports, err := s.ExportRecords(ctx, scope, []string{appStoreId, importMimicId, standaloneImportId})
+	if err != nil || len(exports) != 3 {
+		t.Fatalf("ExportRecords: %+v err=%v", exports, err)
+	}
+	expById := map[string]ExportRecord{}
+	for _, rec := range exports {
+		expById[rec.Id] = rec
+	}
+	for _, pid := range []string{appStoreId, importMimicId} {
+		if expById[pid].ProductName != "Россельхозбанк" || expById[pid].CustomName != "" {
+			t.Fatalf("unexpected export record for recognized package %s: %+v", pid, expById[pid])
+		}
+	}
+	if expById[standaloneImportId].ProductName != "" {
+		t.Fatalf("unexpected ProductName for standalone import: %+v", expById[standaloneImportId])
+	}
+
+	// PackageVersions and LibraryVersionGroups return all 4 versions regardless of which member ID is passed.
+	vers, err := s.PackageVersions(ctx, scope, false, appStoreId)
+	if err != nil || len(vers) != 4 {
+		t.Fatalf("PackageVersions(%s): %+v err=%v", appStoreId, vers, err)
 	}
 	groups, err := s.LibraryVersionGroups(ctx, scope, false, []string{origId})
-	if err != nil || len(groups) != 1 || groups[0].Id != origId || groups[0].ProductId != "prod-rshb" || len(groups[0].Versions) != 2 {
+	if err != nil || len(groups) != 1 || groups[0].Id != origId || groups[0].ProductId != "prod-rshb" || len(groups[0].Versions) != 4 {
 		t.Fatalf("LibraryVersionGroups: %+v err=%v", groups, err)
 	}
 
-	// Grouped selection and raw selection support product/alias search; AppStore item does not match "россельхоз".
+	// Grouped selection and raw selection support product/alias search across store, App Store, and import;
+	// standalone non-store import must NOT match store-only search terms.
 	groupedSel, err := s.LibraryGroupedSelection(ctx, scope, wire.Selection{Filter: &wire.Filter{Query: "рсхб"}}, false)
-	if err != nil || len(groupedSel) != 1 || groupedSel[0].VersionCount != 2 {
+	if err != nil || len(groupedSel) != 1 || groupedSel[0].VersionCount != 4 {
 		t.Fatalf("LibraryGroupedSelection by product alias failed: %+v err=%v", groupedSel, err)
 	}
 	sel, err := s.LibrarySelection(ctx, scope, wire.Selection{Filter: &wire.Filter{Query: "россельхоз"}}, false)
-	if err != nil || len(sel) != 2 {
-		t.Fatalf("expected 2 store packages matching product name (excluding appstore), got %d: %+v err=%v", len(sel), sel, err)
+	if err != nil || len(sel) != 4 {
+		t.Fatalf("expected 4 packages matching product name (store + appstore + import), got %d: %+v err=%v", len(sel), sel, err)
+	}
+	standaloneSearch, err := s.LibrarySelection(ctx, scope, wire.Selection{Filter: &wire.Filter{Query: "storeonlytag"}}, false)
+	if err != nil || len(standaloneSearch) != 0 {
+		t.Fatalf("expected standalone non-store import not to match store-only tag, got %+v err=%v", standaloneSearch, err)
 	}
 	translitSel, err := s.LibraryGroupedSelection(ctx, scope, wire.Selection{Filter: &wire.Filter{Query: "rosselhozbank"}}, false)
-	if err != nil || len(translitSel) != 1 || translitSel[0].VersionCount != 2 {
+	if err != nil || len(translitSel) != 1 || translitSel[0].VersionCount != 4 {
 		t.Fatalf("LibraryGroupedSelection by transliterated product name failed: %+v err=%v", translitSel, err)
 	}
 	ruFromLatinAlias, err := s.LibraryGroupedSelection(ctx, scope, wire.Selection{Filter: &wire.Filter{Query: "super"}}, false)
@@ -279,18 +371,22 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 		t.Fatalf("Hostings search by product alias failed: %+v err=%v", hostingsPage, err)
 	}
 
-	// Pruning inactive stores removes their projection rows and disbands product groups.
+	// Pruning inactive stores removes their projection rows, disbands product groups, and reveals manual bundle_meta name.
 	if err := s.PruneStoreProjections(ctx, []string{"other/repo"}); err != nil {
 		t.Fatal(err)
 	}
 	afterPrune, err := s.Library(ctx, scope, Query{Sort: "name", Page: paging.Page{Limit: 10}})
-	if err != nil || afterPrune.Total != 3 {
-		t.Fatalf("expected 3 rows after pruning org/repo projection (mimic split from dbo, dbo rows share bundle key), got total=%d err=%v", afterPrune.Total, err)
+	if err != nil || afterPrune.Total != 4 {
+		t.Fatalf("expected 4 rows after pruning org/repo projection (mimic/dbo/draft/standalone), got total=%d err=%v", afterPrune.Total, err)
 	}
 	for _, it := range afterPrune.Items {
 		if it.ProductId != "" {
 			t.Fatalf("expected empty ProductId after pruning projection, got %+v", it)
 		}
+	}
+	restoredDet, err := s.PackageDetailRecord(ctx, scope, appStoreId)
+	if err != nil || !restoredDet.CanRename || restoredDet.CustomName != "Manual RSHB" {
+		t.Fatalf("expected manual bundle_meta name restored after pruning projection, got %+v err=%v", restoredDet, err)
 	}
 }
 

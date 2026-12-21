@@ -93,15 +93,15 @@ func bundleCustomNameSubquery(bundleExpr string, ref bundleMetaRef) (string, []a
 	return "COALESCE(NULLIF(" + own + ",'')," + root + ",'')", args
 }
 
-func (d *Db) bundleCustomNameFor(sourceExpr, sourceStoreExpr, bundleExpr string, ref bundleMetaRef) (string, []any) {
-	prodExpr, prodArgs := d.storeProductIdFor(sourceExpr, sourceStoreExpr, bundleExpr)
+func (d *Db) bundleCustomNameFor(sourceStoreExpr, bundleExpr string, ref bundleMetaRef) (string, []any) {
+	prodExpr, prodArgs := d.storeProductIdFor(sourceStoreExpr, bundleExpr)
 	sub, args := bundleCustomNameSubquery(bundleExpr, ref)
 	return "CASE WHEN COALESCE(" + bundleExpr + ",'')!='' AND (" + prodExpr + ")='' THEN " + sub + " ELSE '' END", slices.Concat(prodArgs, args)
 }
 
 func (d *Db) bundleCustomNameExpr(alias string, ref bundleMetaRef) (string, []any) {
 	p := prefixAlias(alias)
-	return d.bundleCustomNameFor(p+"source", p+"source_store", p+"bundle", ref)
+	return d.bundleCustomNameFor(p+"source_store", p+"bundle", ref)
 }
 
 func (d *Db) bundleMetaMatchPredicate(alias string, q searchnorm.Query, ref bundleMetaRef) (string, []any) {

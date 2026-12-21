@@ -82,12 +82,18 @@ func (a *Server) ensureStoreProjections(ctx context.Context) {
 }
 
 func (a *Server) resolveStoreBundle(ctx context.Context, source wire.PackageSource, sourceStore, bundle string) (storeclient.BundleMetadata, bool) {
-	if a.store == nil || source != wire.PackageSourceStore || bundle == "" {
+	if a.store == nil || bundle == "" {
 		return storeclient.BundleMetadata{}, false
+	}
+	if source != wire.PackageSourceStore {
+		sourceStore = ""
 	}
 	meta, ok := a.store.ResolveBundle(ctx, sourceStore, bundle)
 	if !ok {
 		return meta, false
+	}
+	if source != wire.PackageSourceStore && meta.ProductId == "" {
+		return storeclient.BundleMetadata{}, false
 	}
 	meta.ProductIcon = a.prefixed(meta.ProductIcon)
 	meta.BundleIcon = a.prefixed(meta.BundleIcon)
