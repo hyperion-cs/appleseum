@@ -182,7 +182,7 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	// Only a traced GET belongs to an installation attempt; HEAD probes do not.
 	finish, delivered := func(bool) bool { return false }, false
 	if err == nil && trace != "" && r.Method == http.MethodGet {
-		finish = a.progress.Manifest(id, trace, packages)
+		finish = a.progress.Manifest(id, trace, packages, r.Header.Get("User-Agent"))
 	}
 	defer func() {
 		if finish(delivered) {
@@ -259,7 +259,7 @@ func (a *Server) hostedFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// A traced GET counts even when the file fails halfway: the device asked for it.
 	if trace != "" && r.Method == http.MethodGet {
-		observed := &deliveryProgress{ResponseWriter: w, transfer: a.progress.File(hostingId, trace, file, size)}
+		observed := &deliveryProgress{ResponseWriter: w, transfer: a.progress.File(hostingId, trace, file, size, r.Header.Get("User-Agent"))}
 		defer func() {
 			if observed.finish(r) {
 				a.markHostingAutoStopPending(hostingId, trace)

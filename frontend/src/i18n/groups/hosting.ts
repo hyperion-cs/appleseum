@@ -1,12 +1,12 @@
 // Hosting: active hosting sessions and installation.
 export const ru = {
-  searchHostings: 'Поиск установок',
+  searchHostings: 'Поиск раздач',
   hostingOwner: 'Владелец',
-  hostingStarted: 'Начало установки',
-  noHostings: 'Активных установок нет',
-  viewHosting: 'Открыть установку',
-  confirmStopHosting: 'Остановить установку?',
-  confirmStopHostings: 'Остановить выбранные установки?',
+  hostingStarted: 'Начало раздачи',
+  noHostings: 'Активных раздач нет',
+  viewHosting: 'Открыть раздачу',
+  confirmStopHosting: 'Остановить раздачу?',
+  confirmStopHostings: 'Остановить выбранные раздачи?',
   hostingMimicryListTitle: 'Выбранные приложения',
   hostingTitle: 'Приложения готовы к установке',
   hostingSafariRequired: (publicMode: boolean) =>
@@ -33,24 +33,25 @@ export const ru = {
   installManifest: 'Загрузка манифеста…',
   installWaitingIpa: 'Манифест передан. Ожидаем начала скачивания.',
   installTransferring: (percent: number) => `Загрузка IPA-файлов (${percent}%)…`,
-  installComplete: 'Все файлы переданы. Установку можно остановить, если она больше не нужна.',
+  installComplete: 'Все файлы переданы. Раздача остаётся активной.',
   installCompleteAutoStopped: 'Все файлы переданы на устройство.',
+  installDevice: (device: string) => `Устройство: ${device}`,
   hostingStoppedTitle: 'Файлы переданы',
-  hostingOneTime: 'Одноразовая установка',
+  hostingOneTime: 'Одноразовая раздача',
   hostingOneTimeHint: 'Завершится автоматически после передачи всех приложений.',
   installSkipped: (count: number) =>
-    `Все запрошенные файлы переданы. Ещё ${count} шт. устройство не запросило — вероятно, они уже установлены. Установку можно остановить, если она больше не нужна.`,
+    `Все запрошенные файлы переданы. Ещё ${count} шт. устройство не запросило — вероятно, они уже установлены.`,
   installNothingRequested:
-    'Устройство не стало скачивать приложения — вероятно, они уже установлены. Установку можно остановить, если она больше не нужна.',
+    'Устройство не стало скачивать приложения — вероятно, они уже установлены.',
   installHomeScreen: (onIos: boolean): string =>
     onIos
       ? 'Завершение установки проверьте на экране "Домой". Браузер можно свернуть.'
       : 'Завершение установки проверьте на экране "Домой" на устройстве.',
-  hostingFallbackBefore: 'Если установка не началась, можно ',
+  hostingFallbackBefore: 'Если установка не началась, можно попробовать ',
   hostingFallbackAfter: ' и вставить её в адресную строку Safari.',
   copied: 'Скопировано',
   stop: 'Остановить',
-  stopHostingText: 'Ссылка установки станет недоступна. Приложения останутся в разделе "Загрузки".',
+  stopHostingText: 'Передача приложений на устройства прекратится.',
   hostingPrepareTitle: 'Подготовка к установке',
   hostingTargetKey: 'Целевой аккаунт Apple',
   hostingTargetOtherAccount: 'Другой аккаунт',
@@ -116,13 +117,13 @@ export const ru = {
 }
 
 export const en: typeof ru = {
-  searchHostings: 'Search installations',
+  searchHostings: 'Search hosting',
   hostingOwner: 'Owner',
   hostingStarted: 'Started',
-  noHostings: 'No active installations',
-  viewHosting: 'View installation',
-  confirmStopHosting: 'Stop installation?',
-  confirmStopHostings: 'Stop selected installations?',
+  noHostings: 'No active hosting',
+  viewHosting: 'View hosting',
+  confirmStopHosting: 'Stop hosting?',
+  confirmStopHostings: 'Stop selected hosting sessions?',
   hostingMimicryListTitle: 'Selected apps',
   hostingTitle: 'Your apps are ready to install',
   hostingSafariRequired: (publicMode: boolean) =>
@@ -149,25 +150,25 @@ export const en: typeof ru = {
   installManifest: 'Downloading the manifest…',
   installWaitingIpa: 'Manifest sent. Waiting for the download to start.',
   installTransferring: (percent: number) => `Downloading IPA files (${percent}%)…`,
-  installComplete:
-    'All files have been sent. You can stop the installation if you no longer need it.',
+  installComplete: 'All files have been sent. Hosting remains active.',
   installCompleteAutoStopped: 'All files have been sent to your device.',
+  installDevice: (device: string) => `Device: ${device}`,
   hostingStoppedTitle: 'Files sent',
-  hostingOneTime: 'One-time installation',
+  hostingOneTime: 'One-time hosting',
   hostingOneTimeHint: 'Ends automatically after all apps are sent.',
   installSkipped: (count: number) =>
-    `All requested files have been sent. The device did not request ${count} more ${count === 1 ? 'app' : 'apps'}, probably because ${count === 1 ? 'it is' : 'they are'} already installed. You can stop the installation if you no longer need it.`,
+    `All requested files have been sent. The device did not request ${count} more ${count === 1 ? 'app' : 'apps'}, probably because ${count === 1 ? 'it is' : 'they are'} already installed.`,
   installNothingRequested:
-    'The device did not download the apps, probably because they are already installed. You can stop the installation if you no longer need it.',
+    'The device did not download the apps, probably because they are already installed.',
   installHomeScreen: (onIos: boolean) =>
     onIos
       ? 'Check that installation has finished on your Home Screen. You can leave the browser in the background.'
       : 'Check that installation has finished on your device Home Screen.',
-  hostingFallbackBefore: 'If installation did not start, you can ',
+  hostingFallbackBefore: 'If installation did not start, you can try to ',
   hostingFallbackAfter: ' and paste it into the Safari address bar.',
   copied: 'Copied',
   stop: 'Stop',
-  stopHostingText: 'The install link will stop working. Your apps will stay in Downloads.',
+  stopHostingText: 'App delivery to devices will stop.',
   hostingPrepareTitle: 'Prepare for installation',
   hostingTargetKey: 'Target Apple account',
   hostingTargetOtherAccount: 'Another account',

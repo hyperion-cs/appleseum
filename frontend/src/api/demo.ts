@@ -1653,6 +1653,9 @@ export function createDemo(now: () => number = Date.now) {
           percent: 0,
           skipped: 0,
           autoStopped: false,
+          device: null,
+          trace: '',
+          ambiguous: false,
         } satisfies InstallationProgress)
       return hosting ? json(hosting) : failure('not_found', 404)
     }

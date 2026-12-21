@@ -817,7 +817,7 @@ for (const width of [375, 1_280]) {
       await page.goto(
         resource === 'catalog' ? '/available' : resource === 'debug' ? '/debug' : '/downloads',
       )
-      if (resource === 'hosting') await page.getByRole('button', { name: /^Установки/ }).click()
+      if (resource === 'hosting') await page.getByRole('button', { name: /^Раздачи/ }).click()
       const table =
         resource === 'catalog'
           ? page.locator('.data-table').first()
@@ -835,7 +835,7 @@ for (const width of [375, 1_280]) {
               .first()
       const searchLabel =
         resource === 'hosting'
-          ? 'Поиск установок'
+          ? 'Поиск раздач'
           : resource === 'debug'
             ? 'Поиск событий'
             : 'Поиск приложений'

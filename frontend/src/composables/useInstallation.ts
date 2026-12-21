@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
-import type { InstallationProgress } from '../api/types.ts'
+import type { InstallationProgress, InstallationStage } from '../api/types.ts'
 import { installationLink, installationTrace } from '../platform/installation.ts'
 import { useAlive } from './lifetime.ts'
 
@@ -31,7 +31,30 @@ export function useInstallation(
   let passive = false
   let standby = false
   let standbyFailures = 0
+  let initialObservePoll = false
+  let ignoredTerminalTrace = ''
   let controller: AbortController | undefined
+  const isTerminal = (value: InstallationStage) => value === 'complete' || value === 'failed'
+  const isIgnoredTerminal = (next: InstallationProgress) =>
+    Boolean(next.trace && next.trace === ignoredTerminalTrace && isTerminal(next.stage))
+  function clearObserveState() {
+    initialObservePoll = false
+    ignoredTerminalTrace = ''
+  }
+  function handleAmbiguous() {
+    initialObservePoll = true
+    ignoredTerminalTrace = ''
+    failures.value = 0
+    activated.value = false
+    progress.value = null
+    delayed.value = expired.value = false
+    warningTimer.stop()
+  }
+  function restartWarningTimer(nextStage: InstallationStage) {
+    delayed.value = false
+    warningTimer.stop()
+    if (!isTerminal(nextStage)) warningTimer.start()
+  }
   const warningTimer = useTimeoutFn(() => (delayed.value = true), warningDelayMs, {
     immediate: false,
   })
@@ -64,27 +87,47 @@ export function useInstallation(
     const pending = new AbortController()
     controller = pending
     try {
+      const suffix = passive || standby ? '?observe=1' : ''
       const next = await api.get<InstallationProgress>(
-        `/hostings/${id}/progress/${attempt}`,
+        `/hostings/${id}/progress/${attempt}${suffix}`,
         pending.signal,
       )
       if (!alive() || trace !== attempt || hostingId() !== id) return
       if (standby) {
         standbyFailures = 0
-        if (next.stage === 'waiting') return
+        if (next.stage === 'waiting' || isIgnoredTerminal(next)) return
         standby = false
         passive = true
+        clearObserveState()
         requested.value = false
         activated.value = true
         delayed.value = expired.value = false
         failures.value = 0
         progress.value = next
-        if (next.stage !== 'complete' && next.stage !== 'failed') warningTimer.start()
+        if (!isTerminal(next.stage)) warningTimer.start()
+      } else if (passive && next.ambiguous) {
+        handleAmbiguous()
+        return
       } else {
         failures.value = 0
+        if (passive && initialObservePoll) {
+          initialObservePoll = false
+          if (!next.autoStopped && isTerminal(next.stage) && next.trace && next.trace !== attempt) {
+            ignoredTerminalTrace = next.trace
+            return
+          }
+        }
+        if (passive && !activated.value && isIgnoredTerminal(next)) return
+        if (passive && next.trace && next.trace === ignoredTerminalTrace && !isTerminal(next.stage))
+          ignoredTerminalTrace = ''
+        const traceChanged =
+          passive &&
+          Boolean(next.trace && progress.value?.trace && next.trace !== progress.value.trace)
         if (passive && !activated.value && next.stage !== 'waiting') {
           activated.value = true
-          if (next.stage !== 'complete' && next.stage !== 'failed') warningTimer.start()
+          restartWarningTimer(next.stage)
+        } else if (traceChanged) {
+          restartWarningTimer(next.stage)
         }
         // The server forgets an idle attempt; that must not erase what was seen here.
         if (next.stage === 'waiting' && progress.value && progress.value.stage !== 'waiting')
@@ -131,6 +174,7 @@ export function useInstallation(
     passive = false
     standby = false
     standbyFailures = 0
+    clearObserveState()
     activated.value = false
     progress.value = null
     requested.value = true
@@ -154,12 +198,17 @@ export function useInstallation(
     if (preserve) {
       standby = true
       standbyFailures = 0
+      initialObservePoll = false
+      ignoredTerminalTrace =
+        progress.value && isTerminal(progress.value.stage) ? (progress.value.trace ?? '') : ''
       poll.start()
       return link
     }
     passive = true
     standby = false
     standbyFailures = 0
+    clearObserveState()
+    initialObservePoll = true
     activated.value = false
     requested.value = false
     progress.value = null
@@ -174,6 +223,7 @@ export function useInstallation(
     observing.value = false
     standby = false
     standbyFailures = 0
+    clearObserveState()
     controller?.abort()
     poll.stop()
     warningTimer.stop()

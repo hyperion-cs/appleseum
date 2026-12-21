@@ -185,6 +185,13 @@ const installationTone = computed(() => {
   return 'info'
 })
 
+const installDeviceLabel = computed(() => {
+  const device = installation.progress?.device
+  if (!device) return ''
+  const os = [device.osName, device.osVersion].filter(Boolean).join(' ')
+  return [device.name, os].filter(Boolean).join('; ')
+})
+
 function fail(code: string) {
   if (!code || failure.value) return
   failure.value = code
@@ -309,7 +316,13 @@ watch(
 )
 
 watch(
-  () => [installation.error, installation.stage === 'complete', autoStopped.value] as const,
+  () =>
+    [
+      installation.error,
+      installation.stage === 'complete',
+      autoStopped.value,
+      installation.observing,
+    ] as const,
   ([err, done, stopped]) => {
     const url = dialog.activeHosting?.url
     if (
@@ -380,9 +393,21 @@ const showTargetSelect = computed(() => {
     <MessageContent v-if="failure" :code="failure" @close="emit('close')" />
     <div v-else class="hosting-dialog">
       <div v-if="autoStopped" class="install-feedback">
-        <p class="installation-status installation-status-success" role="status" aria-atomic="true">
-          {{ t.installCompleteAutoStopped }}
-        </p>
+        <div
+          class="installation-status installation-status-success"
+          role="status"
+          aria-atomic="true"
+        >
+          <p
+            v-if="installDeviceLabel"
+            class="installation-device"
+            :aria-label="t.installDevice(installDeviceLabel)"
+          >
+            <Icon name="smartphone" :size="16" />
+            <span>{{ installDeviceLabel }}</span>
+          </p>
+          <p>{{ t.installCompleteAutoStopped }}</p>
+        </div>
         <p class="muted">{{ t.installHomeScreen(isIos) }}</p>
       </div>
       <template v-else>
@@ -502,14 +527,22 @@ const showTargetSelect = computed(() => {
               <ErrorText :code="prepareError" />
             </p>
             <div v-if="installation.visible" class="install-feedback">
-              <p
+              <div
                 class="installation-status"
                 :class="`installation-status-${installationTone}`"
                 :role="installation.error || installation.warning ? 'alert' : 'status'"
                 aria-atomic="true"
               >
-                {{ installationMessage }}
-              </p>
+                <p
+                  v-if="installDeviceLabel"
+                  class="installation-device"
+                  :aria-label="t.installDevice(installDeviceLabel)"
+                >
+                  <Icon name="smartphone" :size="16" />
+                  <span>{{ installDeviceLabel }}</span>
+                </p>
+                <p>{{ installationMessage }}</p>
+              </div>
               <p v-if="showHomeScreenHint" class="muted">{{ t.installHomeScreen(isIos) }}</p>
             </div>
             <template v-if="!hideDelivery">
@@ -751,9 +784,26 @@ const showTargetSelect = computed(() => {
   border-radius: var(--r2);
   padding: var(--s3) var(--s4);
   margin-bottom: var(--s2);
+  font-size: var(--sm);
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.install-feedback p:last-child {
+.installation-status p {
+  margin: 0;
+  color: inherit;
+}
+.installation-status > p + p {
+  margin-top: var(--s1);
+}
+.installation-device {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.installation-device :deep(svg) {
+  flex: none;
+}
+.install-feedback > :last-child {
   margin-bottom: 0;
 }
 .installation-status-info {

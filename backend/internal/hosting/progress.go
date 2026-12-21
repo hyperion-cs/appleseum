@@ -30,17 +30,20 @@ type Package struct {
 // minute after its last request ends; reading it does not prolong it.
 type Progress struct {
 	mu       sync.Mutex
+	seq      uint64
 	attempts map[attemptKey]*attempt
 }
 
 type attemptKey struct{ hosting, trace string }
 
 type attempt struct {
+	seq                               uint64
 	files                             map[string]*fileProgress
 	manifests                         int // manifest responses in flight
 	manifestRequested, manifestFailed bool
 	completedOnce, autoStopped        bool
 	owner                             string
+	device                            *wire.InstallDevice
 	last                              time.Time
 }
 
@@ -108,7 +111,8 @@ func (p *Progress) open(key attemptKey, now time.Time) *attempt {
 	if p.attempts == nil {
 		p.attempts = make(map[attemptKey]*attempt)
 	}
-	a := &attempt{files: make(map[string]*fileProgress), last: now}
+	p.seq++
+	a := &attempt{seq: p.seq, files: make(map[string]*fileProgress), last: now}
 	p.attempts[key] = a
 	return a
 }
@@ -122,9 +126,29 @@ func (a *attempt) file(id string, size int64) *fileProgress {
 	return f
 }
 
+func (a *attempt) recordDevice(userAgent string) {
+	parsed := ParseInstallDevice(userAgent)
+	if parsed == nil {
+		return
+	}
+	if a.device == nil {
+		a.device = parsed
+		return
+	}
+	merged := *a.device
+	if merged.Name == "" && parsed.Name != "" {
+		merged.Name = parsed.Name
+	}
+	if merged.OsVersion == "" && parsed.OsVersion != "" {
+		merged.OsName = parsed.OsName
+		merged.OsVersion = parsed.OsVersion
+	}
+	a.device = &merged
+}
+
 // Manifest observes one manifest GET and returns the function that ends it.
 // Every package of the hosting session joins the attempt before any of it is requested.
-func (p *Progress) Manifest(hosting, trace string, files []Package) func(success bool) bool {
+func (p *Progress) Manifest(hosting, trace string, files []Package, userAgent string) func(success bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
@@ -132,6 +156,7 @@ func (p *Progress) Manifest(hosting, trace string, files []Package) func(success
 	if a == nil {
 		return func(bool) bool { return false }
 	}
+	a.recordDevice(userAgent)
 	for _, file := range files {
 		a.file(file.Id, file.Size)
 	}
@@ -156,7 +181,7 @@ type Transfer struct {
 }
 
 // File starts observing one IPA GET of a package of size bytes.
-func (p *Progress) File(hosting, trace, id string, size int64) *Transfer {
+func (p *Progress) File(hosting, trace, id string, size int64, userAgent string) *Transfer {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
@@ -164,6 +189,7 @@ func (p *Progress) File(hosting, trace, id string, size int64) *Transfer {
 	if a == nil {
 		return &Transfer{}
 	}
+	a.recordDevice(userAgent)
 	f := a.file(id, size)
 	if f.active == 0 {
 		f.complete = false
@@ -281,6 +307,93 @@ func (p *Progress) AutoStoppedSnapshot(hostingId, trace string) (wire.Installati
 	return a.snapshot(now), a.owner, true
 }
 
+// AutoStoppedHostingSnapshot returns the retained completion snapshot for an auto-stopped
+// hosting session, preferring preferTrace and falling back to the newest auto-stopped trace.
+func (p *Progress) AutoStoppedHostingSnapshot(hostingId, preferTrace string) (wire.InstallationProgress, string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if a := p.find(attemptKey{hostingId, preferTrace}, now); a != nil && a.autoStopped {
+		snap := a.snapshot(now)
+		snap.Trace = preferTrace
+		return snap, a.owner, true
+	}
+	var bestKey attemptKey
+	var best *attempt
+	for key, a := range p.attempts {
+		if a.expired(now) {
+			delete(p.attempts, key)
+			continue
+		}
+		if key.hosting != hostingId || !a.autoStopped {
+			continue
+		}
+		if best == nil || a.seq > best.seq {
+			bestKey, best = key, a
+		}
+	}
+	if best == nil {
+		return wire.InstallationProgress{}, "", false
+	}
+	snap := best.snapshot(now)
+	snap.Trace = bestKey.trace
+	return snap, best.owner, true
+}
+
+// ObserveSnapshot reports progress for passive viewers without requiring a matching trace.
+// It prefers preferTrace, otherwise follows a single active attempt or flags ambiguity.
+func (p *Progress) ObserveSnapshot(hosting, preferTrace string) wire.InstallationProgress {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if a := p.find(attemptKey{hosting, preferTrace}, now); a != nil {
+		snap := a.snapshot(now)
+		if snap.Stage != wire.InstallWaiting {
+			snap.Trace = preferTrace
+			return snap
+		}
+	}
+	var activeKey, latestTerminalKey attemptKey
+	var latestTerminal *attempt
+	var activeSnap, latestTerminalSnap wire.InstallationProgress
+	activeCount := 0
+	for key, a := range p.attempts {
+		if a.expired(now) {
+			delete(p.attempts, key)
+			continue
+		}
+		if key.hosting != hosting {
+			continue
+		}
+		snap := a.snapshot(now)
+		switch snap.Stage {
+		case wire.InstallWaiting:
+			continue
+		case wire.InstallComplete, wire.InstallFailed:
+			if latestTerminal == nil || a.seq > latestTerminal.seq {
+				latestTerminalKey, latestTerminal, latestTerminalSnap = key, a, snap
+			}
+		default:
+			activeCount++
+			if activeCount == 1 {
+				activeKey, activeSnap = key, snap
+			}
+		}
+	}
+	if activeCount > 1 {
+		return wire.InstallationProgress{Stage: wire.InstallWaiting, Ambiguous: true}
+	}
+	if activeCount == 1 {
+		activeSnap.Trace = activeKey.trace
+		return activeSnap
+	}
+	if latestTerminal != nil {
+		latestTerminalSnap.Trace = latestTerminalKey.trace
+		return latestTerminalSnap
+	}
+	return wire.InstallationProgress{Stage: wire.InstallWaiting}
+}
+
 // Snapshot reports the attempt's stage and the fraction of all its bytes delivered.
 func (p *Progress) Snapshot(hosting, trace string) wire.InstallationProgress {
 	p.mu.Lock()
@@ -315,7 +428,7 @@ func (a *attempt) snapshot(now time.Time) wire.InstallationProgress {
 			sent += span.end - span.start
 		}
 	}
-	result := wire.InstallationProgress{Stage: wire.InstallWaiting, AutoStopped: a.autoStopped}
+	result := wire.InstallationProgress{Stage: wire.InstallWaiting, AutoStopped: a.autoStopped, Device: a.device}
 	// Every package counts with its full size, including those not yet requested;
 	// 100% waits until every response has finished.
 	if sizesKnown && total > 0 {

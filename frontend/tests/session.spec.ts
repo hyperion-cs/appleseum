@@ -420,7 +420,7 @@ test('local sign-out opens the library and keeps an active hosting session', asy
   await expect(page).toHaveURL('/downloads')
   await expect(page.getByRole('region', { name: 'Загрузки', exact: true })).toBeVisible()
   await expect(page.locator('.downloads-table')).toBeVisible()
-  await page.getByRole('button', { name: /^Установки/ }).click()
+  await page.getByRole('button', { name: /^Раздачи/ }).click()
   await expect(page.locator('.hostings-section')).toBeVisible()
 })
 
@@ -484,7 +484,7 @@ for (const action of ['logout', 'catalog', 'stop']) {
       await page.getByRole('button', { name: 'Установить', exact: true }).click()
       await page.getByRole('dialog').getByRole('button', { name: 'Закрыть', exact: true }).click()
       await page.waitForFunction(() => !history.state?.modal)
-      await page.getByRole('button', { name: /^Установки/ }).click()
+      await page.getByRole('button', { name: /^Раздачи/ }).click()
       await page.getByRole('button', { name: /^Остановить —/ }).click()
       button = 'Остановить'
     }

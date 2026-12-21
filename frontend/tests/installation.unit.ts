@@ -486,3 +486,177 @@ test('standby observation preserves error or completion until the new trace star
   await setImmediate()
   assert.equal(installation.stage.value, 'manifest')
 })
+
+test('observe adds ?observe=1 while explicit start never does', async (t) => {
+  const urls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    urls.push(String(input))
+    return Response.json(at('waiting'))
+  })
+  const { installation } = mount(t)
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  assert.match(urls[0]!, /\/hostings\/hosting\/progress\/qr12345\?observe=1$/)
+  installation.start(source)
+  await setImmediate()
+  assert.match(urls[1]!, /\/hostings\/hosting\/progress\/[a-z0-9]{7}$/)
+})
+
+test('passive observe ignores a stale terminal foreign trace on open and activates on a new one', async (t) => {
+  let status: InstallationProgress = { ...at('complete', 100), trace: 'old1111' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(status))
+  const { installation } = mount(t)
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+  assert.equal(installation.observing.value, true)
+
+  // Polling keeps ignoring the same stale completed foreign trace.
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+
+  // A new foreign attempt activates cleanly.
+  status = { ...at('transferring', 25), trace: 'new2222' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, true)
+  assert.equal(installation.stage.value, 'transferring')
+  assert.equal(installation.progress.value?.percent, 25)
+})
+
+test('passive observe hides the badge silently when ambiguous and resumes when one attempt remains', async (t) => {
+  let status: InstallationProgress = { ...at('transferring', 30), trace: 'ph11111' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(status))
+  const { installation } = mount(t)
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  assert.equal(installation.visible.value, true)
+  assert.equal(installation.progress.value?.percent, 30)
+
+  status = { ...at('waiting'), ambiguous: true }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+  assert.equal(installation.error.value, '')
+  assert.equal(installation.warning.value, '')
+  assert.equal(installation.observing.value, true)
+
+  status = { ...at('transferring', 70), trace: 'ph22222' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, true)
+  assert.equal(installation.progress.value?.percent, 70)
+  assert.equal(installation.error.value, '')
+})
+
+test('standby observe ignores the previously completed foreign trace and promotes on a new one', async (t) => {
+  let status: InstallationProgress = { ...at('complete', 100), trace: 'ph11111' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(status))
+  const { installation } = mount(t)
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+
+  // Activate on a real foreign attempt and let it complete.
+  status = { ...at('transferring', 50), trace: 'ph11111' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, true)
+  status = { ...at('complete', 100), trace: 'ph11111' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.stage.value, 'complete')
+
+  // Standby ignores ph11111 while it stays complete, then promotes on ph22222.
+  installation.observe(source, 'qr22222', true)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.stage.value, 'complete')
+  assert.equal(installation.progress.value?.trace, 'ph11111')
+  assert.equal(installation.observing.value, true)
+
+  status = { ...at('manifest'), trace: 'ph22222' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.stage.value, 'manifest')
+  assert.equal(installation.progress.value?.trace, 'ph22222')
+})
+
+test('standby after unavailable error during transferring promotes when that same trace completes', async (t) => {
+  let status: InstallationProgress = { ...at('transferring', 40), trace: 'ph11111' }
+  let broken = false
+  t.mock.method(globalThis, 'fetch', async () =>
+    broken ? Response.json({ code: 'server_unavailable' }, { status: 503 }) : Response.json(status),
+  )
+  const { installation } = mount(t)
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  assert.equal(installation.stage.value, 'transferring')
+
+  broken = true
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(1_000)
+    await setImmediate()
+  }
+  assert.equal(installation.error.value, 'installation_status_unavailable')
+
+  broken = false
+  status = { ...at('complete', 100), trace: 'ph11111' }
+  installation.observe(source, 'qr22222', true)
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.error.value, '')
+  assert.equal(installation.stage.value, 'complete')
+  assert.equal(installation.progress.value?.trace, 'ph11111')
+})
+
+test('switching foreign trace in passive observe resets the 10s delay timer', async (t) => {
+  let status: InstallationProgress = { ...at('manifest'), trace: 'ph11111' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(status))
+  const { installation } = mount(t)
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  t.mock.timers.tick(10_000)
+  await setImmediate()
+  assert.equal(installation.warning.value, 'installation_no_ipa')
+
+  status = { ...at('manifest'), trace: 'ph22222' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.warning.value, '')
+  t.mock.timers.tick(9_999)
+  await setImmediate()
+  assert.equal(installation.warning.value, '')
+  t.mock.timers.tick(1)
+  assert.equal(installation.warning.value, 'installation_no_ipa')
+})
+
+test('after ambiguous passive observe, a terminal foreign trace stays hidden until a new active attempt arrives', async (t) => {
+  let status: InstallationProgress = { ...at('transferring', 50), trace: 'ph11111' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(status))
+  const { installation } = mount(t)
+  installation.observe(source, 'qr12345')
+  await setImmediate()
+  assert.equal(installation.visible.value, true)
+
+  status = { ...at('waiting'), ambiguous: true }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+
+  // Both devices finished before the next poll: do not pop up one of them out of nowhere.
+  status = { ...at('complete', 100), trace: 'ph22222' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, false)
+  assert.equal(installation.observing.value, true)
+
+  // A new active attempt still activates normally.
+  status = { ...at('manifest'), trace: 'ph33333' }
+  t.mock.timers.tick(1_000)
+  await setImmediate()
+  assert.equal(installation.visible.value, true)
+  assert.equal(installation.stage.value, 'manifest')
+  assert.equal(installation.progress.value?.trace, 'ph33333')
+})

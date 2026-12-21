@@ -1,7 +1,7 @@
 // Shared by the shell, tables, dialogs and several screens.
 export const ru = {
   searchPlaceholder: 'Поиск',
-  activeHostings: 'Установки',
+  activeHostings: 'Раздачи',
   gotIt: 'Понятно',
   actionFailed: 'Действие не выполнено',
   choiceSearch: (label: string) => `Поиск: ${label}`,
@@ -71,7 +71,7 @@ export const ru = {
 
 export const en: typeof ru = {
   searchPlaceholder: 'Search',
-  activeHostings: 'Installations',
+  activeHostings: 'Hosting',
   gotIt: 'Got it',
   actionFailed: 'Action could not be completed',
   choiceSearch: (label: string) => `Search: ${label}`,

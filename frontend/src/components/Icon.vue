@@ -42,6 +42,7 @@ const paths: Record<string, string> = {
   checkCircle: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-3.5-9 2.3 2.3 4.7-4.8',
   xCircle: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM9 9l6 6m0-6-6 6',
   key: 'M3.5 16a4 4 0 1 0 8 0 4 4 0 1 0-8 0Zm7-2.8L19 5m-3 3 2.5 2.5m-1-4 2 2',
+  smartphone: 'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3.5 15h3',
   laptop: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10H4V6ZM2 19h20',
   copy: 'M9 9h12v12H9V9ZM15 9V3H3v12h6',
   store:

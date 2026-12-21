@@ -564,11 +564,19 @@ export interface Hosting {
   count: number
   items: HostingItem[]
 }
+export interface InstallDevice {
+  name: string
+  osName: string
+  osVersion: string
+}
 export interface InstallationProgress {
   stage: InstallationStage
   percent: number
   skipped: number
   autoStopped: boolean
+  device: InstallDevice | null
+  trace: string
+  ambiguous: boolean
 }
 export interface HostingPrepared {
   url: string

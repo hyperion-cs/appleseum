@@ -78,6 +78,13 @@ type HostingPreflight struct {
 	CurrentAccountUserHex string                 `json:"currentAccountUserHex"`
 }
 
+// InstallDevice identifies the device reported in the installer request User-Agent.
+type InstallDevice struct {
+	Name      string `json:"name,omitempty"`
+	OsName    string `json:"osName,omitempty"`
+	OsVersion string `json:"osVersion,omitempty"`
+}
+
 // InstallationProgress reports delivery observed by the server, not iOS installation.
 // Percent weighs every package of the hosting session by its size.
 type InstallationProgress struct {
@@ -85,6 +92,9 @@ type InstallationProgress struct {
 	Percent int               `json:"percent"`
 	// Skipped counts the hosting session's apps the device never requested once delivery
 	// is complete; iOS does not download an app that is already installed.
-	Skipped     int  `json:"skipped"`
-	AutoStopped bool `json:"autoStopped,omitempty"`
+	Skipped     int            `json:"skipped"`
+	AutoStopped bool           `json:"autoStopped,omitempty"`
+	Device      *InstallDevice `json:"device,omitempty"`
+	Trace       string         `json:"trace,omitempty"`
+	Ambiguous   bool           `json:"ambiguous,omitempty"`
 }

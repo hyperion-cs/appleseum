@@ -128,6 +128,46 @@ func TestInstallationProgressFlow(t *testing.T) {
 	h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/abc1234", nil, 404, nil)
 }
 
+func TestInstallationProgressReportsDeviceFromUserAgent(t *testing.T) {
+	h := launch(t, t.TempDir(), nil)
+	defer h.close()
+	data := importFixture(t, "test.progress.device", "DeviceApp")
+	id := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "file.ipa", data), 201)
+
+	var hosting wire.Hosting
+	h.request(t, "POST", "/api/hostings", wire.HostingRequest{Ids: []string{id}, AutoStop: new(false)}, 201, &hosting)
+
+	fetchManifest := func(trace, ua string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.dist.URL+"/manifests/"+hosting.Id+".plist?trace_id="+trace, nil)
+		req.Header.Set("User-Agent", ua)
+		resp, err := h.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("manifest status %d", resp.StatusCode)
+		}
+	}
+
+	fetchManifest("dev0001", "com.apple.appstored/1.0 iOS/27.2.1 model/iPhone12,3 hwp/t8030 build/24B156 (6; dt:205) AMS/1")
+	var withDevice wire.InstallationProgress
+	h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/dev0001", nil, 200, &withDevice)
+	want := wire.InstallDevice{Name: "iPhone 11 Pro", OsName: "iOS", OsVersion: "27.2.1"}
+	if withDevice.Device == nil || *withDevice.Device != want {
+		t.Fatalf("device = %+v, want %+v", withDevice.Device, want)
+	}
+
+	fetchManifest("dev0002", "appstored/1 CFNetwork/3826.500.131 Darwin/26.2.0")
+	var shortUa wire.InstallationProgress
+	h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/dev0002", nil, 200, &shortUa)
+	if shortUa.Device != nil {
+		t.Fatalf("expected nil device for short CFNetwork UA, got %+v", shortUa.Device)
+	}
+}
+
 func TestInstallationProgressRespectsHostingScope(t *testing.T) {
 	_, ts, _ := publicAppWithSharedApps(t, true)
 	one, two := newBrowser(t, ts), newBrowser(t, ts)
@@ -243,4 +283,84 @@ func TestHostingUpdateAndLocalIdleSweeper(t *testing.T) {
 	if page.Total != 1 || page.Items[0].Id != persistent.Id || page.Items[0].AutoStop {
 		t.Fatalf("expected only persistent hosting to survive local idle sweep: %+v", page)
 	}
+}
+
+func TestInstallationProgressObserveFallback(t *testing.T) {
+	t.Run("local single foreign, ambiguous, and auto-stop", func(t *testing.T) {
+		h := launch(t, t.TempDir(), nil)
+		defer h.close()
+		data := importFixture(t, "test.progress.observe", "ObserveApp")
+		id := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "file.ipa", data), 201)
+
+		var hosting wire.Hosting
+		h.request(t, "POST", "/api/hostings", wire.HostingRequest{Ids: []string{id}, AutoStop: new(true)}, 201, &hosting)
+
+		getManifest := func(trace, ua string) {
+			t.Helper()
+			req, _ := http.NewRequest("GET", h.dist.URL+"/manifests/"+hosting.Id+".plist?trace_id="+trace, nil)
+			if ua != "" {
+				req.Header.Set("User-Agent", ua)
+			}
+			resp, err := h.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			_, _ = io.Copy(io.Discard, resp.Body)
+			if resp.StatusCode != 200 {
+				t.Fatalf("manifest status %d", resp.StatusCode)
+			}
+		}
+
+		ua := "com.apple.appstored/1.0 iOS/27.2.1 model/iPhone12,3 hwp/t8030 build/24B156 (6; dt:205) AMS/1"
+		getManifest("ph11111", ua)
+
+		var strict wire.InstallationProgress
+		h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/qr11111", nil, 200, &strict)
+		if strict.Stage != wire.InstallWaiting || strict.Device != nil {
+			t.Fatalf("strict trace should not see foreign attempt: %+v", strict)
+		}
+
+		var observed wire.InstallationProgress
+		h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/qr11111?observe=1", nil, 200, &observed)
+		wantDevice := wire.InstallDevice{Name: "iPhone 11 Pro", OsName: "iOS", OsVersion: "27.2.1"}
+		if observed.Stage != wire.InstallWaitingIpa || observed.Trace != "ph11111" || observed.Ambiguous || observed.Device == nil || *observed.Device != wantDevice {
+			t.Fatalf("observe single foreign attempt: %+v", observed)
+		}
+
+		getManifest("ph22222", ua)
+		var ambiguous wire.InstallationProgress
+		h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/qr11111?observe=1", nil, 200, &ambiguous)
+		if ambiguous.Stage != wire.InstallWaiting || !ambiguous.Ambiguous {
+			t.Fatalf("expected ambiguous for two concurrent foreign attempts: %+v", ambiguous)
+		}
+
+		resp, err := h.client.Get(h.http.URL + "/packages/" + hosting.Id + "/" + id + ".ipa?trace_id=ph11111")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("package status %d", resp.StatusCode)
+		}
+
+		var autoStopped wire.InstallationProgress
+		h.request(t, "GET", "/api/hostings/"+hosting.Id+"/progress/qr11111?observe=1", nil, 200, &autoStopped)
+		if autoStopped.Stage != wire.InstallComplete || !autoStopped.AutoStopped || autoStopped.Trace != "ph11111" || autoStopped.Device == nil || *autoStopped.Device != wantDevice {
+			t.Fatalf("expected auto-stopped foreign snapshot via observe=1: %+v", autoStopped)
+		}
+	})
+
+	t.Run("public scope prevents foreign observer", func(t *testing.T) {
+		_, ts, _ := publicAppWithSharedApps(t, true)
+		one, two := newBrowser(t, ts), newBrowser(t, ts)
+		one.login("one@example.test", "fixture")
+		two.login("two@example.test", "fixture")
+		item := one.download("1")
+		var hosting wire.Hosting
+		one.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
+		one.request("GET", "/api/hostings/"+hosting.Id+"/progress/qr11111?observe=1", nil, 200, nil)
+		two.request("GET", "/api/hostings/"+hosting.Id+"/progress/qr11111?observe=1", nil, 404, nil)
+	})
 }

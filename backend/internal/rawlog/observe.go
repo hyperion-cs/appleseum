@@ -1,5 +1,5 @@
 // Package rawlog provides opt-in process and network diagnostics.
-// Request diagnostics omit bodies, headers and query strings.
+// Request diagnostics omit bodies, query strings, and headers except bounded User-Agent/Range on hosting delivery routes.
 package rawlog
 
 import (
@@ -22,8 +22,14 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hyperion-cs/appleseum/applekit"
+)
+
+const (
+	maxRawUserAgentBytes = 256
+	maxRawRangeBytes     = 64
 )
 
 var logUrlPrefix atomic.Pointer[string]
@@ -421,11 +427,56 @@ func resolvedRoute(r *http.Request) string {
 			path = cut
 		}
 		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/manifests/") || strings.HasPrefix(path, "/packages/") {
+			if path == "/packages/{hosting}/{file}" {
+				reqPath := stripUrlPrefix(r.URL.Path)
+				switch {
+				case strings.HasSuffix(reqPath, ".png"):
+					return "/packages/{hosting}/{file}.png"
+				case strings.HasSuffix(reqPath, ".ipa"):
+					return "/packages/{hosting}/{file}.ipa"
+				}
+			}
 			return path
 		}
 		return "<frontend-or-file>"
 	}
 	return route(r)
+}
+
+func isHostingRoute(resolved string, r *http.Request) bool {
+	if strings.HasPrefix(resolved, "/manifests/") || strings.HasPrefix(resolved, "/packages/") {
+		return true
+	}
+	path := stripUrlPrefix(r.URL.Path)
+	return strings.HasPrefix(path, "/manifests/") || strings.HasPrefix(path, "/packages/")
+}
+
+func boundedHeaderValue(value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= limit {
+		return value
+	}
+	cut := limit
+	for cut > 0 && limit-cut < utf8.UTFMax && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	if cut < limit {
+		if r, size := utf8.DecodeRuneInString(value[cut:]); r == utf8.RuneError || cut+size <= limit {
+			cut = limit
+		}
+	}
+	return value[:cut] + "..."
+}
+
+func hostingRequestMeta(resolved string, r *http.Request) string {
+	if !isHostingRoute(resolved, r) {
+		return ""
+	}
+	ua := boundedHeaderValue(r.Header.Get("User-Agent"), maxRawUserAgentBytes)
+	if rng := boundedHeaderValue(r.Header.Get("Range"), maxRawRangeBytes); rng != "" {
+		return fmt.Sprintf(" ua=%q range=%q", ua, rng)
+	}
+	return fmt.Sprintf(" ua=%q", ua)
 }
 
 func Handler(next http.Handler) http.Handler {
@@ -446,7 +497,8 @@ func Handler(next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			rec.log("end #%d HTTP %s %s status=%d duration=%s", id, r.Method, resolvedRoute(r), status, time.Since(op.start))
+			resolved := resolvedRoute(r)
+			rec.log("end #%d HTTP %s %s status=%d duration=%s%s", id, r.Method, resolved, status, time.Since(op.start), hostingRequestMeta(resolved, r))
 		}()
 		next.ServeHTTP(rw, r)
 	})

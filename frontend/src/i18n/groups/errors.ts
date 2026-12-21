@@ -68,11 +68,11 @@ export const ru = {
       'Не найден сохранённый DRM-ключ для этого аккаунта. Получите или импортируйте ключ в Настройках.',
     server_unavailable: 'Сервер останавливается или перегружен. Попробуйте чуть позже.',
     busy: 'Дождитесь завершения текущего действия.',
-    hosting_limit: 'Можно запустить не больше 8 установок. Остановите одну из активных.',
+    hosting_limit: 'Можно запустить не больше 8 раздач. Остановите одну из активных.',
     delivery_verification_failed:
       'Локальная установка на этом устройстве недоступна. Используйте режим "два устройства".',
     hosted_files:
-      'Некоторые выбранные файлы используются в активных установках. Сначала остановите их.',
+      'Некоторые выбранные файлы используются в активных раздачах. Сначала остановите их.',
     rate_limited: 'Слишком много попыток. Повторите немного позже.',
     version_unavailable: 'Версия недоступна',
     versions_changed: 'Список версий обновился. Загрузите его заново.',
@@ -182,11 +182,10 @@ export const en: typeof ru = {
     drm_key_missing: 'No saved DRM key found for this account. Fetch or import a key in Settings.',
     server_unavailable: 'The server is shutting down or busy. Try again shortly.',
     busy: 'Wait for the current action to finish.',
-    hosting_limit: 'You can have up to 8 active installations. Stop an existing one first.',
+    hosting_limit: 'You can have up to 8 active hosting sessions. Stop an existing one first.',
     delivery_verification_failed:
       'Installation on this device is unavailable. Use "two devices" mode.',
-    hosted_files:
-      'Some selected files are used in active installations. Stop those installations first.',
+    hosted_files: 'Some selected files are used in active hosting sessions. Stop them first.',
     rate_limited: 'Too many attempts. Try again shortly.',
     version_unavailable: 'Version unavailable',
     versions_changed: 'The version list has changed. Load it again.',
@@ -197,7 +196,7 @@ export const en: typeof ru = {
     missing_package: 'The app file is missing. Download it again.',
     invalid_selection: 'Selected apps are no longer available. Refresh the list.',
     selection_too_large: `Select up to ${maxSelectionSize} items. Narrow the filters or select fewer items.`,
-    files_in_use: 'Apps are being installed. Try deleting them later.',
+    files_in_use: 'Files are currently being transferred. Try deleting them later.',
     not_found: 'This item is no longer available.',
     store_unavailable: 'Could not load the store catalog. Please try again.',
     store_unsupported_version:

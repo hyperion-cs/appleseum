@@ -51,7 +51,7 @@ for (const width of [375, 1_280]) {
     const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
     await expect(dialog).toBeVisible()
     await expect(selected).toHaveAttribute('aria-checked', 'false')
-    const oneTime = dialog.getByRole('switch', { name: 'Одноразовая установка', exact: true })
+    const oneTime = dialog.getByRole('switch', { name: 'Одноразовая раздача', exact: true })
     await expect(oneTime).toHaveAttribute('aria-checked', 'true')
     await oneTime.click()
     await expect(oneTime).toHaveAttribute('aria-checked', 'false')
@@ -63,7 +63,7 @@ for (const width of [375, 1_280]) {
       'aria-pressed',
       'true',
     )
-    await expect(segments.getByRole('button', { name: /^Установки/ })).toContainText('1')
+    await expect(segments.getByRole('button', { name: /^Раздачи/ })).toContainText('1')
     await expect(start).toBeDisabled()
 
     await selected.click()
@@ -350,9 +350,9 @@ for (const device of ['iPhone 13', 'iPad Mini']) {
         await expect(dialog).toHaveCount(0)
         await page
           .getByRole('group', { name: 'Раздел загрузок', exact: true })
-          .getByRole('button', { name: /^Установки/ })
+          .getByRole('button', { name: /^Раздачи/ })
           .tap()
-        await page.getByRole('button', { name: 'Открыть установку — Test app', exact: true }).tap()
+        await page.getByRole('button', { name: 'Открыть раздачу — Test app', exact: true }).tap()
         await expect(dialog).toBeVisible()
         await expect(dialog.locator('.install-feedback')).toHaveCount(0)
         await expect(page.locator('html')).toHaveAttribute('data-install-activations', '1')
@@ -381,7 +381,7 @@ test('hidden hosting sessions do not poll and opening the section fetches curren
   )
   await page.clock.runFor(7_800)
   expect(reads).toBe(0)
-  await picker.getByRole('button', { name: /^Установки/ }).click()
+  await picker.getByRole('button', { name: /^Раздачи/ }).click()
   await expect(page.locator('.hostings-table').getByText('Test app', { exact: true })).toBeVisible()
   expect(reads).toBeGreaterThan(0)
   await picker.getByRole('button', { name: 'Файлы', exact: true }).click()
@@ -464,9 +464,9 @@ for (const width of [375, 1_440]) {
       return hosting ? route.fulfill({ json: hosting }) : route.fallback()
     })
     await page.goto('/downloads')
-    await page.getByRole('button', { name: /^Установки/ }).click()
-    const region = page.getByRole('region', { name: 'Установки', exact: true })
-    const table = region.getByRole('table', { name: 'Установки', exact: true })
+    await page.getByRole('button', { name: /^Раздачи/ }).click()
+    const region = page.getByRole('region', { name: 'Раздачи', exact: true })
+    const table = region.getByRole('table', { name: 'Раздачи', exact: true })
     await expect(table.locator('tbody tr')).toHaveCount(pageSize)
     await expect(page.locator('.downloads-table')).toBeHidden()
     await expect(page.locator('.table-wrap:visible')).toHaveCount(1)
@@ -475,7 +475,7 @@ for (const width of [375, 1_440]) {
         await table.locator('thead').evaluate((el) => el.getBoundingClientRect().height),
       ).toBeLessThanOrEqual(44)
     }
-    await expect(table.locator('thead')).toContainText('Начало установки')
+    await expect(table.locator('thead')).toContainText('Начало раздачи')
     await expect(table.locator('thead')).not.toContainText('Файлов')
     await expect(region.getByRole('button', { name: 'Ещё', exact: true })).toHaveCount(
       width > 600 ? 0 : 1,
@@ -495,7 +495,7 @@ for (const width of [375, 1_440]) {
     await firstCheck.click()
     await expect(firstCheck).toHaveAttribute('aria-checked', 'true')
     if (width > 600) {
-      await region.getByRole('button', { name: 'Открыть установку', exact: true }).click()
+      await region.getByRole('button', { name: 'Открыть раздачу', exact: true }).click()
     } else {
       await region.getByRole('button', { name: 'Ещё', exact: true }).click()
       await page
@@ -522,7 +522,7 @@ for (const width of [375, 1_440]) {
       .click()
     await region.getByRole('button', { name: 'Остановить', exact: true }).click()
     const confirm = page.getByRole('dialog', {
-      name: 'Остановить выбранные установки?',
+      name: 'Остановить выбранные раздачи?',
       exact: true,
     })
     await confirm.getByRole('button', { name: 'Остановить', exact: true }).click()
@@ -531,7 +531,7 @@ for (const width of [375, 1_440]) {
     expect(
       requests.some((query) => new URLSearchParams(query).get('cursor') === `hosting-${pageSize}`),
     ).toBe(true)
-    const search = region.getByRole('searchbox', { name: 'Поиск установок', exact: true })
+    const search = region.getByRole('searchbox', { name: 'Поиск раздач', exact: true })
     await search.fill('Hosted app 13')
     await expect(table.locator('tbody tr')).toHaveCount(1)
     await expect(table.getByText('Hosted app 13', { exact: true })).toBeVisible()
@@ -597,24 +597,22 @@ for (const width of [375, 1_440]) {
       return hosting ? route.fulfill({ json: hosting }) : route.fallback()
     })
     await page.goto('/downloads')
-    await page.getByRole('button', { name: /^Установки/ }).click()
-    const region = page.getByRole('region', { name: 'Установки', exact: true })
+    await page.getByRole('button', { name: /^Раздачи/ }).click()
+    const region = page.getByRole('region', { name: 'Раздачи', exact: true })
     const table = region.getByRole('table')
     await expect(table.getByText(first.name, { exact: true })).toBeVisible()
     await expect(region.locator('.toolbar, thead, .pagination, [role=checkbox]')).toHaveCount(0)
     await expect(table.getByText('и ещё 1 шт.', { exact: true })).toBeVisible()
     await table.getByText(first.name, { exact: true }).click()
     await expect(table.locator('tr.selected')).toHaveCount(0)
-    await region
-      .getByRole('button', { name: 'Открыть установку — Hosted app', exact: true })
-      .click()
+    await region.getByRole('button', { name: 'Открыть раздачу — Hosted app', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Закрыть', exact: true }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
     hostings = [first, second]
     control.setState({ hostingCount: hostings.length })
     await page.clock.runFor(2_600)
-    const search = region.getByRole('searchbox', { name: 'Поиск установок', exact: true })
+    const search = region.getByRole('searchbox', { name: 'Поиск раздач', exact: true })
     await expect(search).toBeVisible()
     await expect(table.locator('tbody tr')).toHaveCount(2)
     await search.fill('Other')
@@ -630,7 +628,7 @@ for (const width of [375, 1_440]) {
 
     const stop = region.getByRole('button', { name: 'Остановить — Hosted app', exact: true })
     await stop.click()
-    const confirm = page.getByRole('dialog', { name: 'Остановить установку?', exact: true })
+    const confirm = page.getByRole('dialog', { name: 'Остановить раздачу?', exact: true })
     await expect(confirm).toBeVisible()
     await confirm.getByRole('button', { name: 'Отмена', exact: true }).click()
     expect(stopped).toEqual([])
@@ -660,7 +658,7 @@ test('local guests keep Hosting open when the hosting count changes and state is
   await page.getByRole('checkbox', { name: 'Example App', exact: true }).click()
   await page.getByRole('button', { name: 'Установить', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Закрыть', exact: true }).click()
-  const hosting = page.locator('.library-sections').getByRole('button', { name: /^Установки/ })
+  const hosting = page.locator('.library-sections').getByRole('button', { name: /^Раздачи/ })
   await hosting.click()
   await expect(hosting).toHaveAttribute('aria-pressed', 'true')
   await page.clock.runFor(5_200)
@@ -1114,7 +1112,7 @@ test('desktop QR hides on active one-time transfer, rotates on failure, and stay
   const dialog = page.getByRole('dialog', { name: 'Приложения готовы к установке' })
   const qr = dialog.getByRole('img', { name: 'QR-код для установки приложений', exact: true })
   const copy = dialog.getByRole('button', { name: 'скопировать ссылку', exact: true })
-  const toggle = dialog.getByRole('switch', { name: 'Одноразовая установка', exact: true })
+  const toggle = dialog.getByRole('switch', { name: 'Одноразовая раздача', exact: true })
   await expect(qr).toBeVisible()
   await expect(copy).toBeVisible()
   const firstTrace = seenTraces[0]!
@@ -1205,7 +1203,7 @@ test('desktop QR hides on active one-time transfer, rotates on failure, and stay
   })
   const multiCopy = multiDialog.getByRole('button', { name: 'скопировать ссылку', exact: true })
   const multiToggle = multiDialog.getByRole('switch', {
-    name: 'Одноразовая установка',
+    name: 'Одноразовая раздача',
     exact: true,
   })
   await expect(multiQr).toBeVisible()

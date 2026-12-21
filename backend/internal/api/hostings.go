@@ -312,13 +312,27 @@ func (a *Server) installationProgress(r *http.Request, v visit) (wire.Installati
 	if !wire.Uuid(id) || !hosting.ValidTrace(trace) {
 		return wire.InstallationProgress{}, fault.NotFound
 	}
+	observe := r.URL.Query().Get("observe") == "1"
 	if _, err := a.db.Hosting(r.Context(), v.actor.HostingScope(), id); err != nil {
 		if fault.Is(err, fault.NotFound) {
-			if snap, owner, ok := a.progress.AutoStoppedSnapshot(id, trace); ok && v.actor.HostingScope().Owns(owner) {
+			var (
+				snap  wire.InstallationProgress
+				owner string
+				ok    bool
+			)
+			if observe {
+				snap, owner, ok = a.progress.AutoStoppedHostingSnapshot(id, trace)
+			} else {
+				snap, owner, ok = a.progress.AutoStoppedSnapshot(id, trace)
+			}
+			if ok && v.actor.HostingScope().Owns(owner) {
 				return snap, nil
 			}
 		}
 		return wire.InstallationProgress{}, err
+	}
+	if observe {
+		return a.progress.ObserveSnapshot(id, trace), nil
 	}
 	return a.progress.Snapshot(id, trace), nil
 }

@@ -148,7 +148,7 @@ func TestHandlerLogsRoutePatternAndStatusWithoutValues(t *testing.T) {
 	for _, want := range []string{
 		"HTTP POST /api/library/unbind/{id} status=409",
 		"HTTP DELETE /api/drm-keys/{dsid} status=204",
-		"HTTP GET /packages/{hosting}/{file} status=200",
+		"HTTP GET /packages/{hosting}/{file}.ipa status=200",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %s", want, text)
@@ -176,5 +176,114 @@ func TestRouteStripsUrlPrefixWithoutLeakingPrefix(t *testing.T) {
 	}
 	if got := route(httptest.NewRequest(http.MethodGet, "/QNCCxnoSGmzp", nil)); got != "<frontend-or-file>" {
 		t.Fatalf("exact urlPrefix route = %q, want <frontend-or-file>", got)
+	}
+}
+
+func TestHandlerLogsHostingUserAgentAndRangeOnlyOnDeliveryRoutes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug.log")
+	closeLog, err := Start(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLog()
+	SetUrlPrefix("/prefix")
+	defer SetUrlPrefix("")
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /manifests/{manifest}", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /packages/{hosting}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusPartialContent)
+	})
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := Handler(mux)
+	longUa := "appstored/1\r\n" + strings.Repeat("X", 280) + "\r\ninjected=1"
+
+	for _, tc := range []struct {
+		target string
+		ua     string
+		rng    string
+	}{
+		{"/manifests/secret-manifest-id.plist", "itunesstored/1.0 iOS/27.2.1 model/iPhone12,3 build/24B156", ""},
+		{"/packages/01900000-0000-7000-8000-000000000001/01900000-0000-7000-8000-000000000002.ipa", "appstored/1 CFNetwork/3826.500.131 Darwin/26.2.0", "bytes=0-65535"},
+		{"/packages/01900000-0000-7000-8000-000000000001/01900000-0000-7000-8000-000000000002.png", longUa, ""},
+		{"/api/health", "SecretCustomBrowser/1.0", "bytes=0-10"},
+		{"/prefix/manifests/secret-id.plist", "appstored/1 CFNetwork/3826.500.131 Darwin/26.2.0", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		if tc.ua != "" {
+			req.Header.Set("User-Agent", tc.ua)
+		}
+		if tc.rng != "" {
+			req.Header.Set("Range", tc.rng)
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	if err := closeLog(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+
+	for _, want := range []string{
+		`HTTP GET /manifests/{manifest} status=200`,
+		`ua="itunesstored/1.0 iOS/27.2.1 model/iPhone12,3 build/24B156"`,
+		`HTTP GET /packages/{hosting}/{file}.ipa status=206`,
+		`ua="appstored/1 CFNetwork/3826.500.131 Darwin/26.2.0" range="bytes=0-65535"`,
+		`HTTP GET /packages/{hosting}/{file}.png status=206`,
+		`..."`,
+		`HTTP GET <frontend-or-file> status=404`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, `HTTP GET /manifests/{manifest} status=200`) && strings.Contains(line, "range=") {
+			t.Fatalf("unexpected range= on manifest without Range header: %s", line)
+		}
+		if strings.Contains(line, "injected=1") && !strings.Contains(line, "...") {
+			t.Fatalf("long UA was not truncated: %s", line)
+		}
+		if strings.Contains(line, `HTTP GET /packages/{hosting}/{file}.png status=206`) && strings.Contains(line, "range=") {
+			t.Fatalf("unexpected range= on png without Range header: %s", line)
+		}
+		if strings.Contains(line, "HTTP GET /api/health") && strings.Contains(line, "range=") {
+			t.Fatalf("unexpected range= on non-hosting route: %s", line)
+		}
+		if strings.Contains(line, "HTTP GET <frontend-or-file> status=404") && !strings.Contains(line, `ua="appstored/1 CFNetwork/3826.500.131 Darwin/26.2.0"`) {
+			t.Fatalf("missing ua= on prefixed 404 manifest route: %s", line)
+		}
+	}
+	for _, leak := range []string{"secret-manifest-id", "secret-id", "/prefix", "SecretCustomBrowser", "\ninjected=1", "\r"} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("raw HTTP log leaked %q: %s", leak, text)
+		}
+	}
+}
+
+func TestBoundedHeaderValuePreservesValidContentAndSplitsUtf8Cleanly(t *testing.T) {
+	// Invalid leading byte must not rewind the truncation point to the beginning.
+	invalidPrefix := "\xff" + strings.Repeat("a", maxRawUserAgentBytes+20)
+	got := boundedHeaderValue(invalidPrefix, maxRawUserAgentBytes)
+	if len(got) != maxRawUserAgentBytes+3 || !strings.HasSuffix(got, "...") || !strings.Contains(got, "aaaa") {
+		t.Fatalf("invalid leading byte over-truncated value: len=%d got=%q", len(got), got)
+	}
+
+	// Splitting a multi-byte UTF-8 rune on the boundary drops only the trailing partial rune.
+	// 'я' is 2 bytes; place it across bytes [maxRawUserAgentBytes-1, maxRawUserAgentBytes+1).
+	split := strings.Repeat("a", maxRawUserAgentBytes-1) + "яz"
+	gotSplit := boundedHeaderValue(split, maxRawUserAgentBytes)
+	wantSplit := strings.Repeat("a", maxRawUserAgentBytes-1) + "..."
+	if gotSplit != wantSplit {
+		t.Fatalf("utf8 boundary split: got len=%d %q, want len=%d %q", len(gotSplit), gotSplit, len(wantSplit), wantSplit)
 	}
 }
