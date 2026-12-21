@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/httpclient"
 	"appleseum/backend/internal/rawlog"
 )
 
 const (
 	defGithubApiBaseUrl    = "https://api.github.com"
 	githubApiVersion       = "2022-11-28"
-	githubUserAgent        = "Appleseum-StoreAdmin"
 	githubPerPage          = 100
 	githubMaxPages         = 20
 	githubMaxRedirects     = 10
@@ -87,12 +87,8 @@ func newGithubClient(apiBaseUrl string, base *http.Client) *githubClient {
 	}
 	apiBaseUrl = strings.TrimRight(apiBaseUrl, "/")
 
-	var transport http.RoundTripper
-	if base != nil && base.Transport != nil {
-		transport = base.Transport
-	}
-	client := &http.Client{
-		Transport: transport,
+	client := httpclient.New(httpclient.Options{
+		Base: base,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= githubMaxRedirects {
 				return errors.New("too many redirects")
@@ -110,7 +106,7 @@ func newGithubClient(apiBaseUrl string, base *http.Client) *githubClient {
 			}
 			return nil
 		},
-	}
+	})
 	return &githubClient{apiBaseUrl: apiBaseUrl, http: client}
 }
 
@@ -183,7 +179,6 @@ func (c *githubClient) downloadAsset(ctx context.Context, token string, asset gi
 		rawlog.Log("github op=download-asset host=%s status=0 bytes=0 error=%s", "", rawlog.Error(err))
 		return nil, err
 	}
-	req.Header.Set("User-Agent", githubUserAgent)
 	req.Header.Set("Accept", accept)
 	if token != "" && asset.Url != "" && sameOrigin(target, c.apiBaseUrl) {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -287,7 +282,6 @@ func (c *githubClient) uploadAssetWithProgress(ctx context.Context, token, uploa
 		return githubAsset{}, err
 	}
 	req.ContentLength = size
-	req.Header.Set("User-Agent", githubUserAgent)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", githubApiVersion)
 	req.Header.Set("Content-Type", contentType)
@@ -363,7 +357,6 @@ func (c *githubClient) doJson(ctx context.Context, token, op, method, target str
 		rawlog.Log("github op=%s method=%s host=%s status=0 bytes=0 error=%s", op, method, "", rawlog.Error(err))
 		return 0, err
 	}
-	req.Header.Set("User-Agent", githubUserAgent)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", githubApiVersion)
 	if inBody != nil {

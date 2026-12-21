@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"appleseum/backend/internal/httpclient"
 	"appleseum/backend/internal/product"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
@@ -79,18 +80,19 @@ func New(cfg Config) *Service {
 	if currentVer == "" {
 		currentVer = product.Version
 	}
-	httpClient := cfg.HttpClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: requestTimeout}
-	}
-	now := cfg.Now
-	if now == nil {
-		now = time.Now
-	}
 	parsed, valid := parseSemver(currentVer)
 	currentRaw := currentVer
 	if valid {
 		currentRaw = parsed.normalized
+	}
+	httpClient := httpclient.New(httpclient.Options{
+		Base:      cfg.HttpClient,
+		Timeout:   requestTimeout,
+		UserAgent: product.UserAgentFor(currentRaw),
+	})
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
 	}
 	return &Service{
 		releaseUrl:   releaseUrl,
@@ -204,7 +206,6 @@ func (s *Service) fetchLatest(ctx context.Context, etag string) (ok bool, latest
 		return false, "", semver{}, "", ""
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", product.Name+"/"+s.currentRaw)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}

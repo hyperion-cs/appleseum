@@ -43,7 +43,7 @@ func (s *Service) Details(ctx context.Context, scope db.Scope, mine bool, id str
 	s.files.RLock()
 	defer s.files.RUnlock()
 
-	details, err := s.inspectPackageDetails(row, auth)
+	details, err := s.inspectPackageDetails(ctx, row, auth)
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
@@ -95,17 +95,18 @@ func (s *Service) attachPackageVersions(ctx context.Context, scope db.Scope, min
 	return details, nil
 }
 
-func (s *Service) inspectPackageDetails(row db.PackageDetailRow, auth DetailsAuth) (wire.PackageDetails, error) {
+func (s *Service) inspectPackageDetails(ctx context.Context, row db.PackageDetailRow, auth DetailsAuth) (wire.PackageDetails, error) {
 	path := s.db.PackageFilePath(row.Id, row.BlobSha256)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return wire.PackageDetails{}, fault.MissingPackage
 	}
 
-	inspected, err := ipa.InspectDetails(path)
+	bi, err := s.InspectPackage(ctx, row.Id, row.BlobSha256, path)
 	if err != nil {
 		return wire.PackageDetails{}, fault.InvalidIpa
 	}
+	inspected := bi.Details
 
 	sinfState := wire.SinfAbsent
 	if len(inspected.Sinfs) > 0 {
@@ -132,7 +133,13 @@ func (s *Service) inspectPackageDetails(row db.PackageDetailRow, auth DetailsAut
 
 	var portableVerify wire.FairPlayVerifyStatus
 	if inspected.PortableManifest == ipa.PortableValid {
-		portableVerify = wire.FairPlayVerifyStatus(inspected.VerifyPortableRecipes(path))
+		if bi.VerifyFull {
+			portableVerify = wire.FairPlayVerifyStatus(bi.Verify)
+		} else {
+			computed := inspected.VerifyPortableRecipes(path)
+			portableVerify = wire.FairPlayVerifyStatus(computed)
+			s.SaveInspection(ctx, row.Id, path, inspected, computed, true)
+		}
 	}
 
 	platforms := inspected.Platforms

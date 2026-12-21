@@ -56,6 +56,18 @@ function check(dir) {
         `Apple protocols and formats belong in applekit: ${name}`,
       );
     if (
+      runtime &&
+      name.startsWith("backend/") &&
+      entry.name.endsWith(".go") &&
+      !name.startsWith("backend/internal/httpclient/") &&
+      /http\.Default(?:Client|Transport)|\bhttp\.(?:Get|Post|Head|PostForm)\(|(?<!\*)\bhttp\.Client\s*\{|\bnew\(\s*http\.Client\s*\)/.test(
+        source,
+      )
+    )
+      throw new Error(
+        `Non-Apple HTTP requests must use backend/internal/httpclient: ${name}`,
+      );
+    if (
       !entry.name.endsWith(".go") ||
       entry.name.endsWith("_test.go") ||
       !(

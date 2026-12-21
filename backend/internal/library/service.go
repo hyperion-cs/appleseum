@@ -4,6 +4,7 @@ package library
 
 import (
 	"context"
+	"os"
 	"sync"
 
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
@@ -20,20 +21,95 @@ type Service struct {
 	InspectPortable PortableInspector
 
 	// Exports read files while deletion waits; publication only adds new files.
-	files sync.RWMutex
+	files        sync.RWMutex
+	inspectCache inspectCacheStore
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 	public  bool
+	ish     bool
 	slots   transferSlots
 	storage storageGuard
 }
 
-func (s *Service) InspectTrustedPortable(path string) (ipa.Details, bool, error) {
-	if s.InspectPortable != nil {
-		return s.InspectPortable(path)
+// SetIsh configures iSH-specific optimizations (skipping full-file SHA-256 hashing).
+func (s *Service) SetIsh(ish bool) { s.ish = ish }
+
+func (s *Service) repackPackage(ctx context.Context, srcPath, dstPath string, opts ipa.RepackOptions) (ipa.RepackResult, error) {
+	if s.ish {
+		changed, err := ipa.RepackIpa(ctx, srcPath, dstPath, opts)
+		if err != nil {
+			return ipa.RepackResult{}, err
+		}
+		info, statErr := os.Stat(dstPath)
+		if statErr != nil {
+			return ipa.RepackResult{}, statErr
+		}
+		return ipa.RepackResult{Changed: changed, Size: info.Size()}, nil
 	}
-	return InspectTrustedPortable(path)
+	return ipa.RepackIpaWithHash(ctx, srcPath, dstPath, opts)
+}
+
+func (s *Service) resolveFileHashAndSize(path, knownSha string, knownSize int64) (string, int64, error) {
+	if s.ish {
+		if knownSize > 0 {
+			return "", knownSize, nil
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", 0, err
+		}
+		return "", info.Size(), nil
+	}
+	if knownSha != "" {
+		return knownSha, knownSize, nil
+	}
+	return HashFile(path)
+}
+
+// DownloadInspection holds the result of inspecting a newly downloaded IPA.
+type DownloadInspection struct {
+	Metadata     ipa.Metadata
+	CdHash       string
+	CacheTrusted bool
+	Details      *ipa.Details
+	VerifyStatus ipa.FairPlayVerifyStatus
+	VerifyFull   bool
+}
+
+// InspectDownloadPortable inspects a downloaded IPA once, verifying either only the main executable's
+// FairPlay recipe (for trusted App Store / Appleseum Store downloads) or every recipe.
+func (s *Service) InspectDownloadPortable(path string, mainOnly bool) (ipa.Details, ipa.FairPlayVerifyStatus, bool, error) {
+	if s.InspectPortable != nil {
+		inspected, trusted, err := s.InspectPortable(path)
+		verify := ipa.FairPlayVerifyNone
+		if err == nil && trusted && inspected.CodeSign.CryptId != 0 && inspected.PortableManifest == ipa.PortableValid {
+			verify = ipa.FairPlayVerifyVerified
+		}
+		return inspected, verify, trusted, err
+	}
+	return inspectTrustedPortable(path, mainOnly)
+}
+
+// InspectDownloadedFile inspects a downloaded IPA with fallback to basic metadata extraction
+// when full Mach-O inspection is unavailable.
+func (s *Service) InspectDownloadedFile(path string, mainOnly bool) (DownloadInspection, error) {
+	inspected, verifyStatus, trusted, inspErr := s.InspectDownloadPortable(path, mainOnly)
+	if inspErr != nil {
+		meta, metaErr := ipa.Inspect(path)
+		if metaErr != nil {
+			return DownloadInspection{}, metaErr
+		}
+		return DownloadInspection{Metadata: meta}, nil
+	}
+	return DownloadInspection{
+		Metadata:     inspected.Metadata,
+		CdHash:       inspected.CodeSign.CdHash,
+		CacheTrusted: trusted,
+		Details:      &inspected,
+		VerifyStatus: verifyStatus,
+		VerifyFull:   !mainOnly,
+	}, nil
 }
 
 func New(s *db.Db, fetchArtwork func(context.Context, string) ([]byte, error), report func(string, error), public bool) *Service {
@@ -104,7 +180,7 @@ func (s *Service) Delete(ctx context.Context, scope, hostingScope db.Scope, inpu
 	if err != nil {
 		return err
 	}
-	var ready, transfers []string
+	var ready, transfers, deletedPaths []string
 	for _, entry := range entries {
 		switch {
 		case !scope.Owns(entry.Owner) && all:
@@ -112,6 +188,7 @@ func (s *Service) Delete(ctx context.Context, scope, hostingScope db.Scope, inpu
 			return fault.ReadOnly
 		case entry.Status == wire.Done:
 			ready = append(ready, entry.Id)
+			deletedPaths = append(deletedPaths, s.db.PackageFilePath(entry.Id, entry.BlobSha256))
 		default:
 			transfers = append(transfers, entry.Id)
 		}
@@ -130,6 +207,7 @@ func (s *Service) Delete(ctx context.Context, scope, hostingScope db.Scope, inpu
 	if err = s.db.DeletePackages(ctx, hostingScope, ready, stopHostings); err != nil {
 		return err
 	}
+	s.evictInspectCache(deletedPaths...)
 	for _, id := range transfers {
 		if err = s.Cancel(ctx, scope, id); err != nil && !fault.Is(err, fault.ActionUnavailable) {
 			return err

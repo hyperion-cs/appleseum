@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"appleseum/backend/internal/httpclient"
 	"appleseum/backend/internal/netcompat"
 )
 
@@ -81,10 +82,10 @@ func (c Config) withDefaults() (Config, error) {
 		c.ProbeInterval = defProbeInterval
 	}
 	if c.ProbeClient == nil {
-		c.ProbeClient = &http.Client{
+		c.ProbeClient = httpclient.New(httpclient.Options{
 			Timeout:   defProbeTimeout,
 			Transport: &http.Transport{DisableKeepAlives: true},
-		}
+		})
 	}
 	return c, nil
 }

@@ -1,5 +1,7 @@
 package product
 
+import "strings"
+
 const (
 	Name            = "appleseum"
 	DisplayName     = "Appleseum"
@@ -22,4 +24,21 @@ func ReleaseVersion() string {
 		return "v" + Version
 	}
 	return "v" + Version + " (" + Commit + ")"
+}
+
+// UserAgent returns the HTTP User-Agent string for non-Apple requests ("Appleseum v<Version>").
+func UserAgent() string {
+	return UserAgentFor(Version)
+}
+
+// UserAgentFor formats an Appleseum HTTP User-Agent string for a specific version.
+func UserAgentFor(version string) string {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		v = Version
+	}
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	return DisplayName + " " + v
 }

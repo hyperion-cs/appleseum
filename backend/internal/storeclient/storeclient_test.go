@@ -24,6 +24,7 @@ import (
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/paging"
+	"appleseum/backend/internal/product"
 	"appleseum/backend/internal/storeindex"
 	"appleseum/backend/internal/wire"
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
@@ -1803,5 +1804,260 @@ func TestStorePublishedAtAggregationSortingAndCursorPaging(t *testing.T) {
 	pBack, err := svc.Catalog(ctx, scope, "", db.Query{Sort: "publishedAt", Desc: true, Page: paging.Page{Limit: 2, After: &cBack, Back: true}})
 	if err != nil || len(pBack.Items) != 2 || pBack.Items[0].Id != "product:"+prodId || pBack.Items[1].Id != "com.tie.beta" {
 		t.Fatalf("publishedAt desc back page failed: %+v err=%v", pBack, err)
+	}
+}
+
+func makeSignedStoreIpa(t *testing.T, bundle, name, version, build, minOs string) ([]byte, string) {
+	const sigOff = uint32(48)
+	t.Helper()
+	// Build a minimal 64-bit ARM64 Mach-O with an LC_CODE_SIGNATURE ad-hoc CodeDirectory.
+	ident := []byte(bundle + "\x00")
+	hashOff := uint32(44 + len(ident))
+	cd := make([]byte, int(hashOff))
+	binary.BigEndian.PutUint32(cd[0:4], 0xfade0c02)
+	binary.BigEndian.PutUint32(cd[4:8], uint32(len(cd)))
+	binary.BigEndian.PutUint32(cd[8:12], 0x20100)
+	binary.BigEndian.PutUint32(cd[16:20], hashOff)
+	binary.BigEndian.PutUint32(cd[20:24], 44)
+	cd[36] = 32 // SHA-256 hash size
+	cd[37] = 2  // SHA-256 hash type
+	copy(cd[44:], ident)
+	cdHashSum := sha256.Sum256(cd)
+	cdHash := hex.EncodeToString(cdHashSum[:20])
+
+	sb := make([]byte, 20+len(cd))
+	binary.BigEndian.PutUint32(sb[0:4], 0xfade0cc0)
+	binary.BigEndian.PutUint32(sb[4:8], uint32(len(sb)))
+	binary.BigEndian.PutUint32(sb[8:12], 1)
+	binary.BigEndian.PutUint32(sb[12:16], 0)
+	binary.BigEndian.PutUint32(sb[16:20], 20)
+	copy(sb[20:], cd)
+
+	macho := make([]byte, int(sigOff)+len(sb))
+	binary.LittleEndian.PutUint32(macho[0:4], 0xfeedfacf)
+	binary.LittleEndian.PutUint32(macho[4:8], 0x0100000c)
+	binary.LittleEndian.PutUint32(macho[12:16], 2)
+	binary.LittleEndian.PutUint32(macho[16:20], 1)  // ncmds
+	binary.LittleEndian.PutUint32(macho[20:24], 16) // sizeofcmds
+	binary.LittleEndian.PutUint32(macho[32:36], 0x1d)
+	binary.LittleEndian.PutUint32(macho[36:40], 16)
+	binary.LittleEndian.PutUint32(macho[40:44], sigOff)
+	binary.LittleEndian.PutUint32(macho[44:48], uint32(len(sb)))
+	copy(macho[sigOff:], sb)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	plist := `<plist><dict>
+	<key>CFBundleIdentifier</key><string>` + bundle + `</string>
+	<key>CFBundleDisplayName</key><string>` + name + `</string>
+	<key>CFBundleVersion</key><string>` + build + `</string>
+	<key>CFBundleShortVersionString</key><string>` + version + `</string>
+	<key>MinimumOSVersion</key><string>` + minOs + `</string>
+	<key>CFBundleExecutable</key><string>App</string>
+</dict></plist>`
+	w, err := zw.Create("Payload/Test.app/Info.plist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(plist)); err != nil {
+		t.Fatal(err)
+	}
+	execW, err := zw.Create("Payload/Test.app/App")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execW.Write(macho); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes(), cdHash
+}
+
+func TestStoreClientIshDownloadAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := db.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	if err := s.EnsureLocalSession(ctx, "csrf"); err != nil {
+		t.Fatal(err)
+	}
+	lib := library.New(s, nil, func(string, error) {}, false)
+	lib.SetIsh(true)
+
+	ipaBytes, cdHash := makeSignedStoreIpa(t, "com.example.ishstore", "iSH Store App", "1.0.0", "10", "15.0")
+	unsignedBytes, _ := makeStoreIpa(t, "com.example.unsigned", "Unsigned App", "1.0.0", "10", "15.0")
+	var gotUa atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUa.Store(r.Header.Get("User-Agent"))
+		switch r.URL.Path {
+		case "/ok.ipa", "/bad-cdhash.ipa":
+			_, _ = w.Write(ipaBytes)
+		case "/bad-size.ipa":
+			_, _ = w.Write(ipaBytes)
+		case "/unsigned.ipa":
+			_, _ = w.Write(unsignedBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc, err := New(ctx, Config{
+		DataDir:      dir,
+		Ish:          true,
+		HttpClient:   nil,
+		SyncInterval: -1,
+	}, s, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	scope := db.Scope{}
+	// 1. Valid iSH download succeeds, sends unified User-Agent, stores at packages/<id>.ipa with empty blob_sha256.
+	okId := db.NewId()
+	if _, err := s.EnqueueStoreDownloads(ctx, scope, "local", []db.StoreDownloadInput{{
+		Id:      okId,
+		StoreId: storeindex.DefStoreId,
+		Name:    "iSH Store App",
+		Bundle:  "com.example.ishstore",
+		Version: "1.0.0",
+		Build:   "10",
+		MinOs:   "15.0",
+		CdHash:  cdHash,
+		Url:     srv.URL + "/ok.ipa",
+		Sha256:  strings.Repeat("0", 64), // Skipped on iSH.
+		Size:    int64(len(ipaBytes)),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wake()
+
+	waitStatus := func(id string) wire.DownloadStatus {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			row, err := s.PackageDetailRecord(ctx, scope, id)
+			if err == nil && (row.Status == wire.Done || row.Status == wire.Failed || row.Status == wire.Canceled) {
+				return row.Status
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for download %s", id)
+		return ""
+	}
+	if st := waitStatus(okId); st != wire.Done {
+		t.Fatalf("ok download status = %q, want done", st)
+	}
+	if ua, _ := gotUa.Load().(string); ua != product.UserAgent() {
+		t.Fatalf("store User-Agent = %q, want %q", ua, product.UserAgent())
+	}
+	okRow, err := s.PackageDetailRecord(ctx, scope, okId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if okRow.BlobSha256 != "" {
+		t.Fatalf("expected empty BlobSha256 on iSH, got %q", okRow.BlobSha256)
+	}
+	if _, err := os.Stat(s.PackagePath(okId)); err != nil {
+		t.Fatalf("expected package file at %s: %v", s.PackagePath(okId), err)
+	}
+
+	// 2. Size mismatch fails on iSH.
+	badSizeId := db.NewId()
+	if _, err := s.EnqueueStoreDownloads(ctx, scope, "local", []db.StoreDownloadInput{{
+		Id:      badSizeId,
+		StoreId: storeindex.DefStoreId,
+		Name:    "Bad Size",
+		Bundle:  "com.example.badsize",
+		Version: "1.0.0",
+		Build:   "10",
+		MinOs:   "15.0",
+		CdHash:  cdHash,
+		Url:     srv.URL + "/bad-size.ipa",
+		Size:    int64(len(ipaBytes)) + 100,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wake()
+	if st := waitStatus(badSizeId); st != wire.Failed {
+		t.Fatalf("bad-size status = %q, want failed", st)
+	}
+
+	// 3. CdHash mismatch fails with invalid_package on iSH.
+	badCdId := db.NewId()
+	if _, err := s.EnqueueStoreDownloads(ctx, scope, "local", []db.StoreDownloadInput{{
+		Id:      badCdId,
+		StoreId: storeindex.DefStoreId,
+		Name:    "Bad CdHash",
+		Bundle:  "com.example.badcdhash",
+		Version: "1.0.0",
+		Build:   "10",
+		MinOs:   "15.0",
+		CdHash:  strings.Repeat("f", 40),
+		Url:     srv.URL + "/bad-cdhash.ipa",
+		Size:    int64(len(ipaBytes)),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wake()
+	if st := waitStatus(badCdId); st != wire.Failed {
+		t.Fatalf("bad-cdhash status = %q, want failed", st)
+	}
+	libPage, err := s.Library(ctx, scope, db.Query{Sort: "createdAt", Desc: true, Page: paging.Page{Limit: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errCode fault.Code
+	for _, item := range libPage.Items {
+		if item.Id == badCdId {
+			errCode = item.Error
+		}
+	}
+	if errCode != fault.InvalidPackage {
+		t.Fatalf("bad-cdhash error = %q, want %q", errCode, fault.InvalidPackage)
+	}
+
+	// 4. Unsigned IPA (empty detected CdHash) must fail when job.CdHash is expected on iSH.
+	unsignedId := db.NewId()
+	if _, err := s.EnqueueStoreDownloads(ctx, scope, "local", []db.StoreDownloadInput{{
+		Id:      unsignedId,
+		StoreId: storeindex.DefStoreId,
+		Name:    "Unsigned App",
+		Bundle:  "com.example.unsigned",
+		Version: "1.0.0",
+		Build:   "10",
+		MinOs:   "15.0",
+		CdHash:  cdHash,
+		Url:     srv.URL + "/unsigned.ipa",
+		Size:    int64(len(unsignedBytes)),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wake()
+	if st := waitStatus(unsignedId); st != wire.Failed {
+		t.Fatalf("unsigned status = %q, want failed", st)
+	}
+	libPage, err = s.Library(ctx, scope, db.Query{Sort: "createdAt", Desc: true, Page: paging.Page{Limit: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errCode = ""
+	for _, item := range libPage.Items {
+		if item.Id == unsignedId {
+			errCode = item.Error
+		}
+	}
+	if errCode != fault.InvalidPackage {
+		t.Fatalf("unsigned error = %q, want %q", errCode, fault.InvalidPackage)
 	}
 }

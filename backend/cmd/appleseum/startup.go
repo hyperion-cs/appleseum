@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"appleseum/backend/internal/httpclient"
 )
 
 const (
@@ -68,7 +70,7 @@ func waitForStartup(ctx context.Context, configured string, bound net.Addr, urlP
 	}
 	result := make(chan error, 1)
 	go func() {
-		response, err := (&http.Client{Transport: transport}).Do(request)
+		response, err := httpclient.New(httpclient.Options{Transport: transport}).Do(request)
 		if err == nil {
 			_, err = io.Copy(io.Discard, response.Body)
 			response.Body.Close()

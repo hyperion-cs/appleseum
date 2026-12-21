@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"appleseum/backend/internal/httpclient"
 	"appleseum/backend/internal/product"
 	"github.com/hyperion-cs/appleseum/applekit"
 )
@@ -668,7 +669,7 @@ func (r *recorder) startProbes() {
 		go func() {
 			transport := &http.Transport{DisableKeepAlives: true, Proxy: nil}
 			defer transport.CloseIdleConnections()
-			client := &http.Client{Transport: transport, Timeout: 4 * time.Second}
+			client := httpclient.New(httpclient.Options{Transport: transport, Timeout: 4 * time.Second})
 			for {
 				select {
 				case <-r.ctx.Done():

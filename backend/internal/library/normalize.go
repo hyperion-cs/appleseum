@@ -45,11 +45,15 @@ func (s *Service) ensureNormalizedIds(ctx context.Context, ids []string) error {
 	s.files.RLock()
 	for _, ref := range refs {
 		path := s.db.PackageFilePath(ref.Id, ref.BlobSha256)
-		if seen[path] {
+		key := path
+		if s.ish {
+			key = ref.Id
+		}
+		if seen[key] {
 			continue
 		}
-		seen[path] = true
-		needs, err := ipa.NeedsZipNormalization(path)
+		seen[key] = true
+		needs, err := s.PackageNeedsNormalization(ctx, ref.Id, ref.BlobSha256, path)
 		if err == nil && needs {
 			dirty = append(dirty, ref)
 		}
@@ -69,7 +73,7 @@ func (s *Service) ensureNormalizedIds(ctx context.Context, ids []string) error {
 			return err
 		}
 		path := s.db.PackageFilePath(ref.Id, ref.BlobSha256)
-		needs, err := ipa.NeedsZipNormalization(path)
+		needs, err := s.PackageNeedsNormalization(ctx, ref.Id, ref.BlobSha256, path)
 		if err != nil || !needs {
 			continue
 		}
@@ -94,17 +98,17 @@ func (s *Service) normalizeOneBlob(ctx context.Context, ref db.PackageBlobRef, p
 		}
 	}()
 
-	changed, err := ipa.RepackIpa(ctx, path, tmpPath, ipa.RepackOptions{NormalizeZip: true})
+	repacked, err := s.repackPackage(ctx, path, tmpPath, ipa.RepackOptions{NormalizeZip: true})
 	if err != nil {
 		if ctx.Err() == nil {
 			s.StorageFailure(err)
 		}
 		return err
 	}
-	if !changed && ref.BlobSha256 != "" {
+	if !repacked.Changed && (ref.BlobSha256 != "" || s.ish) {
 		return nil
 	}
-	newSha256, newSize, err := HashFile(tmpPath)
+	newSha256, newSize, err := s.resolveFileHashAndSize(tmpPath, repacked.Sha256, repacked.Size)
 	if err != nil {
 		s.StorageFailure(err)
 		return err
@@ -113,6 +117,7 @@ func (s *Service) normalizeOneBlob(ctx context.Context, ref db.PackageBlobRef, p
 		s.StorageFailure(err)
 		return err
 	}
+	s.evictInspectCache(path, s.db.PackageFilePath(ref.Id, newSha256))
 	tmpPath = ""
 	return nil
 }

@@ -188,6 +188,7 @@ func New(cfg Config) (app *App, err error) {
 		artwork = appleartwork.NewClient(nil).Fetch
 	}
 	lib := library.New(a.db, artwork, a.debug.SystemError, cfg.Public)
+	lib.SetIsh(cfg.Ish)
 	lib.InspectPortable = cfg.LibraryInspectPortable
 	a.lib = lib
 	limiter := new(api.Limiter)
@@ -240,6 +241,7 @@ func New(cfg Config) (app *App, err error) {
 		DataDir:       cfg.DataDir,
 		Public:        cfg.Public,
 		SharedLibrary: cfg.SharedLibrary,
+		Ish:           cfg.Ish,
 		Stores:        storeSources,
 		HttpClient:    cfg.StoreHttpClient,
 		SyncInterval:  cfg.StoreSyncInterval,

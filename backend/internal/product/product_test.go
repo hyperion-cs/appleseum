@@ -28,3 +28,23 @@ func TestReleaseVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestUserAgent(t *testing.T) {
+	if got, want := UserAgent(), "Appleseum v"+Version; got != want {
+		t.Fatalf("UserAgent() = %q, want %q", got, want)
+	}
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"1.3.0", "Appleseum v1.3.0"},
+		{"v1.3.0", "Appleseum v1.3.0"},
+		{"", "Appleseum v" + Version},
+		{"  ", "Appleseum v" + Version},
+	}
+	for _, tc := range cases {
+		if got := UserAgentFor(tc.in); got != tc.want {
+			t.Errorf("UserAgentFor(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

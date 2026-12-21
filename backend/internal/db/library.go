@@ -94,8 +94,8 @@ func (d *Db) Library(ctx context.Context, scope Scope, q Query) (wire.LibraryPag
 		return []any{&item.Id, &item.AppId, &item.Name, &item.BundleName, &item.Version, &item.MinimumOs, &item.ReleasedAt, &item.VersionCount,
 			&item.Size, &item.CreatedAt, &item.Status, &item.Received, &item.Total, &item.Speed, &item.Error, &item.Icon, &item.CanManage, &item.Source, &item.SourceStore, &item.Bundle, &item.ProductId}, &item.Cursor
 	})
+	d.progressMu.Lock()
 	d.terminalMu.Lock()
-	defer d.terminalMu.Unlock()
 	for i := range page.Items {
 		item := &page.Items[i]
 		if end, ok := d.terminal[item.Id]; ok {
@@ -103,8 +103,22 @@ func (d *Db) Library(ctx context.Context, scope Scope, q Query) (wire.LibraryPag
 			if item.Status == wire.Canceling || item.Status == wire.Canceled {
 				item.Status, item.Error = wire.Canceled, ""
 			}
+			continue
+		}
+		if item.Status == wire.Queued || item.Status == wire.Downloading || item.Status == wire.Preparing {
+			if live, ok := d.progress[item.Id]; ok {
+				item.Status = live.Status
+				item.Received = live.Received
+				if live.Total > 0 {
+					item.Total = live.Total
+					item.Size = live.Total
+				}
+				item.Speed = live.Speed
+			}
 		}
 	}
+	d.terminalMu.Unlock()
+	d.progressMu.Unlock()
 	return page, err
 }
 
@@ -697,9 +711,9 @@ func (d *Db) stageOrphanBlobTx(ctx context.Context, tx *sql.Tx, oldBlobSha256, n
 	return nil
 }
 
-func (d *Db) replaceBlob(ctx context.Context, tempPath, newSha256 string, newSize int64, applyTx func(tx *sql.Tx, newSha256 string) (oldBlobSha256, legacyId string, err error)) error {
+func (d *Db) replaceBlob(ctx context.Context, tempPath, targetId, newSha256 string, newSize int64, applyTx func(tx *sql.Tx, newSha256 string) (oldBlobSha256, legacyId string, err error)) error {
 	newSha256 = strings.ToLower(strings.TrimSpace(newSha256))
-	newPath := d.BlobPath(newSha256)
+	newPath := d.PackageFilePath(targetId, newSha256)
 	nonce := NewId()
 	var moved []stagedFile
 	created, reused := false, false
@@ -707,6 +721,23 @@ func (d *Db) replaceBlob(ctx context.Context, tempPath, newSha256 string, newSiz
 		oldBlobSha256, legacyId, err := applyTx(tx, newSha256)
 		if err != nil {
 			return err
+		}
+		if newSha256 == "" {
+			if oldBlobSha256 == "" {
+				if err := stageDeleteFile(newPath, nonce, &moved); err != nil {
+					return err
+				}
+				if err := os.Rename(tempPath, newPath); err != nil {
+					return err
+				}
+				created = true
+				return nil
+			}
+			if err := os.Rename(tempPath, newPath); err != nil {
+				return err
+			}
+			created = true
+			return d.stageOrphanBlobTx(ctx, tx, oldBlobSha256, "", legacyId, nonce, &moved)
 		}
 		created, reused, err = placeBlobFile(tempPath, newPath, newSize)
 		if err != nil {
@@ -729,7 +760,7 @@ func (d *Db) replaceBlob(ctx context.Context, tempPath, newSha256 string, newSiz
 // ReplacePackageBlob switches package id to tempPath/newSha256 atomically using copy-on-write,
 // optionally snapshotting origSinfs for active hosting sessions in the same transaction and staging the old file for removal when unreferenced.
 func (d *Db) ReplacePackageBlob(ctx context.Context, id, tempPath, newSha256 string, newSize int64, cdHash string, cacheTrusted *bool, origSinfs map[string][]byte) error {
-	return d.replaceBlob(ctx, tempPath, newSha256, newSize, func(tx *sql.Tx, newSha256 string) (string, string, error) {
+	return d.replaceBlob(ctx, tempPath, id, newSha256, newSize, func(tx *sql.Tx, newSha256 string) (string, string, error) {
 		var oldBlobSha256 string
 		if err := tx.QueryRowContext(ctx, "SELECT blob_sha256 FROM packages WHERE id=? AND size IS NOT NULL", id).Scan(&oldBlobSha256); err != nil {
 			return "", "", found(err)
@@ -751,6 +782,9 @@ func (d *Db) ReplacePackageBlob(ctx context.Context, id, tempPath, newSha256 str
 		if setTrusted {
 			trustedVal = boolInt(*cacheTrusted)
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM package_inspections WHERE package_id=?", id); err != nil {
+			return "", "", err
+		}
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE packages SET blob_sha256=?,size=?,cd_hash=CASE WHEN ?!='' THEN ? ELSE cd_hash END,cache_trusted=CASE WHEN ? THEN ? ELSE cache_trusted END WHERE id=? AND size IS NOT NULL",
 			newSha256, newSize, cdHash, cdHash, setTrusted, trustedVal, id); err != nil {
@@ -763,12 +797,18 @@ func (d *Db) ReplacePackageBlob(ctx context.Context, id, tempPath, newSha256 str
 // ReplaceNormalizedBlob switches either every package referencing oldBlobSha256 or a legacy package id
 // to the normalized blob at tempPath/newSha256 atomically using copy-on-write.
 func (d *Db) ReplaceNormalizedBlob(ctx context.Context, oldBlobSha256, legacyId, tempPath, newSha256 string, newSize int64) error {
-	return d.replaceBlob(ctx, tempPath, newSha256, newSize, func(tx *sql.Tx, newSha256 string) (string, string, error) {
-		if oldBlobSha256 != "" {
+	return d.replaceBlob(ctx, tempPath, legacyId, newSha256, newSize, func(tx *sql.Tx, newSha256 string) (string, string, error) {
+		if oldBlobSha256 != "" && newSha256 != "" {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM package_inspections WHERE package_id IN (SELECT id FROM packages WHERE blob_sha256=? AND blob_sha256!='' AND size IS NOT NULL)", oldBlobSha256); err != nil {
+				return "", "", err
+			}
 			if _, err := tx.ExecContext(ctx, "UPDATE packages SET blob_sha256=?,size=? WHERE blob_sha256=? AND blob_sha256!='' AND size IS NOT NULL", newSha256, newSize, oldBlobSha256); err != nil {
 				return "", "", err
 			}
 			return oldBlobSha256, "", nil
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM package_inspections WHERE package_id=?", legacyId); err != nil {
+			return "", "", err
 		}
 		n, err := changed(ctx, tx, "UPDATE packages SET blob_sha256=?,size=? WHERE id=? AND size IS NOT NULL", newSha256, newSize, legacyId)
 		if err != nil {
@@ -777,7 +817,7 @@ func (d *Db) ReplaceNormalizedBlob(ctx context.Context, oldBlobSha256, legacyId,
 		if n != 1 {
 			return "", "", fault.NotFound
 		}
-		return "", legacyId, nil
+		return oldBlobSha256, legacyId, nil
 	})
 }
 

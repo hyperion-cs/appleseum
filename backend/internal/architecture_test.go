@@ -22,10 +22,11 @@ const (
 var dependencies = map[string][]string{
 	"fault":        nil,
 	"product":      nil,
-	"rawlog":       {"product"},
+	"httpclient":   {"product"},
+	"rawlog":       {"product", "httpclient"},
 	"artwork":      nil,
 	"netcompat":    {"rawlog"},
-	"ishlauncher":  {"netcompat"},
+	"ishlauncher":  {"netcompat", "httpclient"},
 	"distribution": nil,
 	"fsutil":       nil,
 	"searchnorm":   nil,
@@ -39,9 +40,9 @@ var dependencies = map[string][]string{
 	"hosting":      {"fault", "wire", "db"},
 	"catalog":      {"fault", "wire", "paging", "db", "account", "library"},
 	"session":      {"fault", "wire", "db", "account", "library", "catalog", "hosting", "rawlog"},
-	"storeadmin":   {"fault", "wire", "db", "account", "storeindex", "rawlog", "fsutil"},
-	"storeclient":  {"fault", "wire", "paging", "db", "library", "searchnorm", "storeindex", "rawlog", "fsutil"},
-	"updatecheck":  {"wire", "product", "rawlog"},
+	"storeadmin":   {"fault", "wire", "db", "account", "storeindex", "rawlog", "fsutil", "httpclient"},
+	"storeclient":  {"fault", "wire", "paging", "db", "library", "searchnorm", "storeindex", "rawlog", "fsutil", "httpclient"},
+	"updatecheck":  {"wire", "product", "rawlog", "httpclient"},
 	"api":          {"fault", "wire", "paging", "db", "account", "library", "hosting", "session", "debuglog", "artwork", "rawlog", "storeadmin", "storeclient", "updatecheck"},
 	"app":          {"api", "session", "library", "db", "account", "debuglog", "product", "rawlog", "storeadmin", "storeclient", "updatecheck"},
 }
@@ -49,7 +50,7 @@ var dependencies = map[string][]string{
 // Only these packages may use the database or serve HTTP.
 var (
 	sqlUsers  = []string{"db"}
-	httpUsers = []string{"api", "app", "debuglog", "rawlog", "session", "account", "storeadmin", "storeclient", "updatecheck", "ishlauncher"}
+	httpUsers = []string{"api", "app", "debuglog", "rawlog", "session", "account", "storeadmin", "storeclient", "updatecheck", "ishlauncher", "httpclient"}
 )
 
 var sqlStatement = regexp.MustCompile(`(?i)^\s*(SELECT|INSERT|UPDATE|CREATE|DROP|PRAGMA)\s|^\s*DELETE\s+FROM\s`)
@@ -81,6 +82,9 @@ func TestLayerBoundaries(t *testing.T) {
 				t.Errorf("%s: %s must not depend on HTTP", path, pkg)
 			}
 		}
+		if pkg != "httpclient" {
+			checkHttpClientUsage(t, path, file)
+		}
 		if pkg != "db" {
 			ast.Inspect(file, func(node ast.Node) bool {
 				if literal, ok := node.(*ast.BasicLit); ok && literal.Kind == token.STRING {
@@ -96,4 +100,34 @@ func TestLayerBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func checkHttpClientUsage(t *testing.T, path string, file *ast.File) {
+	t.Helper()
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch expr := node.(type) {
+		case *ast.CompositeLit:
+			if sel, ok := expr.Type.(*ast.SelectorExpr); ok {
+				if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "http" && sel.Sel.Name == "Client" {
+					t.Errorf("%s: outgoing HTTP clients must use httpclient.New", path)
+				}
+			}
+		case *ast.CallExpr:
+			if fn, ok := expr.Fun.(*ast.Ident); ok && fn.Name == "new" && len(expr.Args) == 1 {
+				if sel, ok := expr.Args[0].(*ast.SelectorExpr); ok {
+					if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "http" && sel.Sel.Name == "Client" {
+						t.Errorf("%s: outgoing HTTP clients must use httpclient.New", path)
+					}
+				}
+			}
+		case *ast.SelectorExpr:
+			if ident, ok := expr.X.(*ast.Ident); ok && ident.Name == "http" {
+				switch expr.Sel.Name {
+				case "DefaultClient", "DefaultTransport", "Get", "Head", "Post", "PostForm":
+					t.Errorf("%s: outgoing HTTP clients must use httpclient.New", path)
+				}
+			}
+		}
+		return true
+	})
 }

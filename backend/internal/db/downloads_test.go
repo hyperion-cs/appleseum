@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/paging"
 	"appleseum/backend/internal/wire"
 
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
@@ -257,5 +258,218 @@ func TestCacheHitAndCowBlobReplace(t *testing.T) {
 	jobMissing, _, _ := s.ClaimStoreDownload(ctx)
 	if err := s.PublishStoreCacheHit(ctx, Scope{Owner: "acc-a", Public: true}, jobMissing, CachedBlob{BlobSha256: normSha, Size: 13}, true); !errors.Is(err, fault.MissingPackage) {
 		t.Fatalf("expected fault.MissingPackage when blob vanished, got %v", err)
+	}
+}
+
+func TestSaveProgressOverlaysInMemoryAndSkipsRepeatedSqliteWrites(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	pkgId := NewId()
+	if _, err := s.conn.Exec(`
+INSERT INTO accounts(id) VALUES('acc');
+INSERT INTO sessions(id,scope,csrf) VALUES('local','local','csrf');
+INSERT INTO packages(id,account_id,app_id,name,created_at,source) VALUES(?,'acc',42,'Demo','2026-12-21T00:00:00Z','appstore');
+INSERT INTO downloads(package_id,session_id,status,received,total,speed) VALUES(?,'local','downloading',0,0,0);`, pkgId, pkgId); err != nil {
+		t.Fatal(err)
+	}
+
+	// First update persists status + total.
+	if err := s.SaveProgress(ctx, pkgId, Progress{Status: wire.Downloading, Received: 100, Total: 1_000, Speed: 10}); err != nil {
+		t.Fatal(err)
+	}
+	// Repeated downloading updates with unchanged total stay in memory.
+	if err := s.SaveProgress(ctx, pkgId, Progress{Status: wire.Downloading, Received: 500, Total: 1_000, Speed: 50}); err != nil {
+		t.Fatal(err)
+	}
+
+	var dbReceived int64
+	if err := s.conn.QueryRow("SELECT received FROM downloads WHERE package_id=?", pkgId).Scan(&dbReceived); err != nil {
+		t.Fatal(err)
+	}
+	if dbReceived != 100 {
+		t.Fatalf("expected SQLite received to stay at 100, got %d", dbReceived)
+	}
+
+	page, err := s.Library(ctx, Scope{Owner: "acc"}, Query{Sort: "createdAt", Page: paging.Page{Limit: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Received != 500 || page.Items[0].Total != 1_000 || page.Items[0].Speed != 50 {
+		t.Fatalf("expected live progress overlay in Library(), got %+v", page.Items)
+	}
+
+	// Status transition to preparing persists to SQLite.
+	if err := s.SaveProgress(ctx, pkgId, Progress{Status: wire.Preparing, Received: 1_000, Total: 1_000, Speed: 0}); err != nil {
+		t.Fatal(err)
+	}
+	var dbStatus string
+	if err := s.conn.QueryRow("SELECT status FROM downloads WHERE package_id=?", pkgId).Scan(&dbStatus); err != nil {
+		t.Fatal(err)
+	}
+	if dbStatus != string(wire.Preparing) {
+		t.Fatalf("expected SQLite status=%q, got %q", wire.Preparing, dbStatus)
+	}
+
+	// Zero live total must not overwrite a known DB total/size.
+	if err := s.SaveProgress(ctx, pkgId, Progress{Status: wire.Downloading, Received: 200, Total: 0, Speed: 20}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = s.Library(ctx, Scope{Owner: "acc"}, Query{Sort: "createdAt", Page: paging.Page{Limit: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Total != 1_000 || page.Items[0].Size != 1_000 {
+		t.Fatalf("expected DB total/size 1000 preserved when live.Total==0, got %+v", page.Items)
+	}
+
+	// Late SaveProgress after FinishDownload sees RowsAffected==0 and leaves maps empty.
+	if err := s.FinishDownload(ctx, pkgId, wire.Failed, "download_failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProgress(ctx, pkgId, Progress{Status: wire.Downloading, Received: 999, Total: 1_000, Speed: 1}); err != nil {
+		t.Fatal(err)
+	}
+	s.progressMu.Lock()
+	_, hasProg := s.progress[pkgId]
+	_, hasPers := s.persisted[pkgId]
+	s.progressMu.Unlock()
+	if hasProg || hasPers {
+		t.Fatalf("expected stale progress dropped after FinishDownload, got progress=%v persisted=%v", hasProg, hasPers)
+	}
+}
+
+func TestMigration011PackageInspections(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawDb, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db")+connectionPragmas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v := 1; v <= 10; v++ {
+		name := "migrations/00" + strconv.Itoa(v) + ".sql"
+		if v >= 10 {
+			name = "migrations/0" + strconv.Itoa(v) + ".sql"
+		}
+		script, err := migrations.ReadFile(name)
+		if err != nil {
+			rawDb.Close()
+			t.Fatal(err)
+		}
+		if _, err := rawDb.Exec(string(script)); err != nil {
+			rawDb.Close()
+			t.Fatalf("migration %d: %v", v, err)
+		}
+	}
+	pkgId := NewId()
+	if _, err := rawDb.Exec(`INSERT INTO accounts(id) VALUES('owner');
+ INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,'owner',1,'App','2026-12-22T00:00:00Z',123)`, pkgId); err != nil {
+		rawDb.Close()
+		t.Fatal(err)
+	}
+	if err := rawDb.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	var version int
+	if err := s.conn.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("user_version = %d (%v), want %d", version, err, schemaVersion)
+	}
+
+	// Save verified inspection.
+	if err := s.SavePackageInspection(ctx, pkgId, StoredInspection{
+		FileSize:     123,
+		MtimeNs:      456,
+		VerifyStatus: "verified",
+		VerifyFull:   true,
+		DetailsJson:  `{"Metadata":{"Bundle":"com.example.migrated"}}`,
+	}); err != nil {
+		t.Fatalf("SavePackageInspection verified: %v", err)
+	}
+
+	// Partial save for same (fileSize, mtimeNs) must not downgrade verify_full.
+	if err := s.SavePackageInspection(ctx, pkgId, StoredInspection{
+		FileSize:     123,
+		MtimeNs:      456,
+		VerifyStatus: "",
+		VerifyFull:   false,
+		DetailsJson:  `{"Metadata":{"Bundle":"com.example.migrated"}}`,
+	}); err != nil {
+		t.Fatalf("SavePackageInspection partial: %v", err)
+	}
+	got, ok, err := s.LoadPackageInspection(ctx, pkgId, "")
+	if err != nil || !ok || !got.VerifyFull || got.VerifyStatus != "verified" {
+		t.Fatalf("expected verified preserved, got ok=%v err=%v rec=%+v", ok, err, got)
+	}
+
+	// Different file metadata replaces verify_full.
+	if err := s.SavePackageInspection(ctx, pkgId, StoredInspection{
+		FileSize:     999,
+		MtimeNs:      789,
+		VerifyStatus: "",
+		VerifyFull:   false,
+		DetailsJson:  `{"Metadata":{"Bundle":"com.example.updated"}}`,
+	}); err != nil {
+		t.Fatalf("SavePackageInspection new meta: %v", err)
+	}
+	got, ok, err = s.LoadPackageInspection(ctx, pkgId, "")
+	if err != nil || !ok || got.VerifyFull || got.FileSize != 999 {
+		t.Fatalf("expected new metadata to replace verify_full, got ok=%v err=%v rec=%+v", ok, err, got)
+	}
+
+	// ReplaceNormalizedBlob purges stale package_inspections even when file size is unchanged.
+	tmpNorm := filepath.Join(dir, "packages", pkgId+".norm.tmp")
+	if err := os.WriteFile(tmpNorm, []byte("norm"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceNormalizedBlob(ctx, "", pkgId, tmpNorm, "", 999); err != nil {
+		t.Fatalf("ReplaceNormalizedBlob: %v", err)
+	}
+	if _, ok, err = s.LoadPackageInspection(ctx, pkgId, ""); err != nil || ok {
+		t.Fatalf("expected inspection purged after ReplaceNormalizedBlob, got ok=%v err=%v", ok, err)
+	}
+
+	// Re-insert inspection to verify cascading delete.
+	if err := s.SavePackageInspection(ctx, pkgId, StoredInspection{
+		FileSize:    999,
+		MtimeNs:     789,
+		DetailsJson: `{"Metadata":{"Bundle":"com.example.updated"}}`,
+	}); err != nil {
+		t.Fatalf("SavePackageInspection before delete: %v", err)
+	}
+
+	// Deleting package cascades to package_inspections.
+	if err := s.DeletePackages(ctx, Scope{}, []string{pkgId}, false); err != nil {
+		t.Fatalf("DeletePackages: %v", err)
+	}
+	_, ok, err = s.LoadPackageInspection(ctx, pkgId, "")
+	if err != nil || ok {
+		t.Fatalf("expected cascaded delete, got ok=%v err=%v", ok, err)
+	}
+
+	// Saving for a nonexistent package silently no-ops instead of failing FK.
+	if err := s.SavePackageInspection(ctx, pkgId, StoredInspection{
+		FileSize:    1,
+		MtimeNs:     1,
+		DetailsJson: `{}`,
+	}); err != nil {
+		t.Fatalf("expected FK-safe no-op for deleted package, got %v", err)
 	}
 }

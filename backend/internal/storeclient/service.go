@@ -19,6 +19,7 @@ import (
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/fsutil"
+	"appleseum/backend/internal/httpclient"
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/storeindex"
@@ -31,7 +32,6 @@ const (
 	indexCacheFilename  = "index.v2.yaml"
 	metaCacheFilename   = "meta.json"
 	iconsCacheDirName   = "icons"
-	storeUserAgent      = "Appleseum-StoreClient"
 	maxRedirects        = 10
 	maxIndexZipBytes    = 16_777_216
 	maxIconsZipBytes    = 67_108_864
@@ -67,6 +67,7 @@ type Config struct {
 	DataDir       string
 	Public        bool
 	SharedLibrary bool
+	Ish           bool
 	Stores        []StoreConfig
 	HttpClient    *http.Client
 	Now           func() time.Time
@@ -114,6 +115,7 @@ type Service struct {
 	syncInterval  time.Duration
 	public        bool
 	sharedLibrary bool
+	ish           bool
 
 	defStoreId string
 	order      []string
@@ -158,12 +160,13 @@ func New(ctx context.Context, cfg Config, s *db.Db, lib *library.Service) (*Serv
 	svc := &Service{
 		db:            s,
 		lib:           lib,
-		http:          buildHttpClient(cfg.HttpClient),
+		http:          buildHttpClient(cfg.HttpClient, cfg.Ish),
 		now:           now,
 		report:        report,
 		syncInterval:  syncInterval,
 		public:        cfg.Public,
 		sharedLibrary: cfg.SharedLibrary,
+		ish:           cfg.Ish,
 		stores:        make(map[string]*storeEntry, len(sources)),
 		ctx:           svcCtx,
 		cancel:        cancel,
@@ -259,13 +262,10 @@ func (s *Service) Wake() {
 	}
 }
 
-func buildHttpClient(base *http.Client) *http.Client {
-	var transport http.RoundTripper
-	if base != nil && base.Transport != nil {
-		transport = base.Transport
-	}
-	return &http.Client{
-		Transport: transport,
+func buildHttpClient(base *http.Client, ish bool) *http.Client {
+	return httpclient.New(httpclient.Options{
+		Base: base,
+		Ish:  ish,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return errors.New("too many redirects")
@@ -282,7 +282,7 @@ func buildHttpClient(base *http.Client) *http.Client {
 			}
 			return nil
 		},
-	}
+	})
 }
 
 func (e *storeEntry) loadFromDisk(report func(string, error)) {
@@ -779,7 +779,6 @@ func (s *Service) fetchConditional(ctx context.Context, rawUrl, etag string, tim
 	if err != nil {
 		return nil, "", false, err
 	}
-	req.Header.Set("User-Agent", storeUserAgent)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
