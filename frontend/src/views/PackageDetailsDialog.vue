@@ -742,6 +742,10 @@ const canAddBindKey = computed(() =>
           <dt>{{ t.detailsBundleId }}</dt>
           <dd class="mono">{{ details.bundle || t.noValue }}</dd>
         </div>
+        <div v-if="(details.platforms?.length ?? 0) > 0" class="details-meta-item">
+          <dt>{{ t.detailsPlatform }}</dt>
+          <dd>{{ details.platforms.join(', ') }}</dd>
+        </div>
         <div v-if="details.developer || details.developerUrl" class="details-meta-item">
           <dt>{{ t.detailsDeveloper }}</dt>
           <dd>

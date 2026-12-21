@@ -13,10 +13,43 @@ import (
 	"appleseum/backend/internal/wire"
 )
 
+// Bit positions stored in SQLite app_versions.platforms.
+// Never change or reuse assigned bit values; append new platforms with higher bits only.
+var versionPlatformBits = [...]struct {
+	bit  int
+	name string
+}{
+	{1 << 0, applekit.PlatformIos},
+	{1 << 1, applekit.PlatformIpados},
+	{1 << 2, applekit.PlatformTvos},
+	{1 << 3, applekit.PlatformWatchos},
+	{1 << 4, applekit.PlatformVisionos},
+}
+
 // VersionList is the saved order of an app's versions; cursors are valid only within its revision.
 type VersionList struct {
 	Revision, Latest string
 	FetchedAt        time.Time
+}
+
+func encodePlatforms(names []string) int {
+	var mask int
+	for _, entry := range versionPlatformBits {
+		if slices.Contains(names, entry.name) {
+			mask |= entry.bit
+		}
+	}
+	return mask
+}
+
+func decodePlatforms(mask int) []string {
+	out := make([]string, 0, len(versionPlatformBits))
+	for _, entry := range versionPlatformBits {
+		if mask&entry.bit != 0 {
+			out = append(out, entry.name)
+		}
+	}
+	return out
 }
 
 func (d *Db) VersionList(ctx context.Context, owner string, appId int64) (VersionList, error) {
@@ -66,8 +99,9 @@ func (d *Db) Versions(ctx context.Context, scope Scope, appId int64, list Versio
 	sql, args := versionPageSql(scope, appId, page)
 	items, err := collect(ctx, d.conn, func(row scanner) (wire.AppVersion, error) {
 		var item wire.AppVersion
-		var position int
-		err := row.Scan(&position, &item.Id, &item.Version, &item.MinimumOs, &item.ReleasedAt, &item.InLibrary)
+		var position, platformMask int
+		err := row.Scan(&position, &item.Id, &item.Version, &item.MinimumOs, &platformMask, &item.ReleasedAt, &item.InLibrary)
+		item.Platforms = decodePlatforms(platformMask)
 		item.Latest = item.Id == list.Latest
 		item.Cursor = paging.Token(paging.Key{Id: item.Id, Value: position})
 		return item, err
@@ -97,11 +131,11 @@ func versionPageSql(scope Scope, appId int64, page paging.Page) (string, []any) 
 		args = append(args, page.After.Value, page.After.Id)
 	}
 	inLibrary := scope.versionInLibrarySql("app_versions.app_id", "app_versions.account_id", "app_versions.version_id", "app_versions.version", "app_versions.build")
-	return "SELECT position,version_id,version,minimum_os,released_at," + inLibrary + " FROM app_versions WHERE " + where + " ORDER BY position " + order + ",version_id " + order + " LIMIT ?", append(args, page.Limit+1)
+	return "SELECT position,version_id,version,minimum_os,platforms,released_at," + inLibrary + " FROM app_versions WHERE " + where + " ORDER BY position " + order + ",version_id " + order + " LIMIT ?", append(args, page.Limit+1)
 }
 
 func (d *Db) SaveVersionMetadata(ctx context.Context, owner string, appId int64, id string, metadata applekit.VersionMetadata) error {
-	_, err := d.conn.ExecContext(ctx, "UPDATE app_versions SET version=?,build=?,minimum_os=?,released_at=? WHERE account_id=? AND app_id=? AND version_id=?", metadata.Version, metadata.Build, metadata.MinimumOs, metadata.ReleasedAt, owner, appId, id)
+	_, err := d.conn.ExecContext(ctx, "UPDATE app_versions SET version=?,build=?,minimum_os=?,platforms=?,released_at=? WHERE account_id=? AND app_id=? AND version_id=?", metadata.Version, metadata.Build, metadata.MinimumOs, encodePlatforms(metadata.Platforms), metadata.ReleasedAt, owner, appId, id)
 	return err
 }
 

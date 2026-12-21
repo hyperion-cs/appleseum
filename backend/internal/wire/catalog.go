@@ -44,6 +44,7 @@ type AppVersion struct {
 	Id         string     `json:"id"`
 	Version    string     `json:"version"`
 	MinimumOs  string     `json:"minimumOs"`
+	Platforms  []string   `json:"platforms"`
 	ReleasedAt string     `json:"releasedAt"`
 	Latest     bool       `json:"latest"`
 	InLibrary  bool       `json:"inLibrary"`

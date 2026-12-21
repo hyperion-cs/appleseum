@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { deviceOs, osCompatibility } from '../src/platform/device.ts'
+import { deviceOs, devicePlatform, osCompatibility } from '../src/platform/device.ts'
 
 const iphone = (os: string, browser: string) =>
   `Mozilla/5.0 (iPhone; CPU iPhone OS ${os} like Mac OS X) AppleWebKit/605.1.15 ${browser} Mobile/15E148 Safari/604.1`
@@ -43,4 +43,24 @@ test('other iOS browsers use real OS tokens conservatively and tolerate frozen o
     assert.equal(osCompatibility('18.0', frozen), 'compatible')
     assert.equal(osCompatibility('26.0', frozen), 'unknown')
   }
+})
+
+test('osCompatibility suppresses checks when version platforms do not match the browser device', () => {
+  const iphoneOs = deviceOs(iphone('18_0', 'Version/18.0'), 5)
+  const ipadUa =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15'
+  const ipadOs = deviceOs(ipadUa, 5)
+  assert.equal(devicePlatform(iphone('18_0', 'Version/18.0'), 5), 'iOS')
+  assert.equal(devicePlatform(ipadUa, 5), 'iPadOS')
+  assert.equal(devicePlatform(ipadUa, 0), null)
+
+  assert.equal(osCompatibility('15.6', iphoneOs, ['tvOS']), 'unknown')
+  assert.equal(osCompatibility('10.0', iphoneOs, ['watchOS']), 'unknown')
+  assert.equal(osCompatibility('16.0', iphoneOs, ['iPadOS']), 'unknown')
+  assert.equal(osCompatibility('16.0', iphoneOs, ['iOS', 'iPadOS']), 'compatible')
+  assert.equal(osCompatibility('16.0', iphoneOs, []), 'compatible')
+
+  assert.equal(osCompatibility('16.0', ipadOs, ['iPadOS']), 'compatible')
+  assert.equal(osCompatibility('16.0', ipadOs, ['iOS']), 'compatible')
+  assert.equal(osCompatibility('15.6', ipadOs, ['tvOS']), 'unknown')
 })

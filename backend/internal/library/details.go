@@ -135,6 +135,11 @@ func (s *Service) inspectPackageDetails(row db.PackageDetailRow, auth DetailsAut
 		portableVerify = wire.FairPlayVerifyStatus(inspected.VerifyPortableRecipes(path))
 	}
 
+	platforms := inspected.Platforms
+	if platforms == nil {
+		platforms = []string{}
+	}
+
 	encrypted := inspected.CodeSign.CryptId != 0
 	return wire.PackageDetails{
 		Id:           row.Id,
@@ -148,6 +153,7 @@ func (s *Service) inspectPackageDetails(row db.PackageDetailRow, auth DetailsAut
 		DeveloperUrl: inspected.ArtistUrl(),
 		Version:      cmp.Or(row.Version, inspected.Metadata.DisplayVersion),
 		MinimumOs:    cmp.Or(row.MinimumOs, inspected.Metadata.MinimumOs),
+		Platforms:    platforms,
 		ReleasedAt:   cmp.Or(row.ReleasedAt, inspected.Metadata.ReleasedAt),
 		Size:         row.Size,
 		CreatedAt:    row.CreatedAt,

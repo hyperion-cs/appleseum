@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	schemaVersion = 9
+	schemaVersion = 10
 	// The driver runs these on every connection it opens. database/sql replaces
 	// a connection after some failures, such as a canceled query, and a PRAGMA
 	// run once at startup would not reach the new one: SQLite would then stop

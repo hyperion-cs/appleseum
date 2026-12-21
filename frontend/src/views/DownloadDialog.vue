@@ -41,6 +41,14 @@ function versionMeta(item: { releasedAt?: string; latest?: boolean }): string {
   const latest = t.value.latestRelease
   return `${released}; ${latest.slice(0, 1).toLowerCase()}${latest.slice(1)}`
 }
+function minimumOsLabel(item: { minimumOs: string; platforms?: readonly string[] }): string {
+  if (!item.minimumOs) return t.value.noValue
+  const platforms = item.platforms ?? []
+  if (platforms.length > 0 && !platforms.includes('iOS')) {
+    return `${platforms[0]} ${item.minimumOs}+`
+  }
+  return `${item.minimumOs}+`
+}
 </script>
 
 <template>
@@ -161,7 +169,7 @@ function versionMeta(item: { releasedAt?: string; latest?: boolean }): string {
                 :class="'os-' + item.compatibility"
                 :title="compatibilityTitles[item.compatibility]"
               >
-                {{ item.minimumOs ? item.minimumOs + '+' : t.noValue }}
+                {{ minimumOsLabel(item) }}
                 <Icon
                   v-if="item.compatibility !== 'unknown'"
                   :name="item.compatibility === 'compatible' ? 'check' : 'close'"

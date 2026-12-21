@@ -22,7 +22,7 @@ const (
 var dependencies = map[string][]string{
 	"fault":        nil,
 	"product":      nil,
-	"rawlog":       nil,
+	"rawlog":       {"product"},
 	"artwork":      nil,
 	"netcompat":    {"rawlog"},
 	"ishlauncher":  {"netcompat"},

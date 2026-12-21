@@ -537,6 +537,7 @@ export function createDemo(now: () => number = Date.now) {
         id: String(820_000_000 + (hash % 140_000_000)),
         version,
         minimumOs: minimumOs,
+        platforms: ['iOS', 'iPadOS'],
         releasedAt: '2026-10-01T12:00:00Z',
         latest: index === 0,
         inLibrary: library.some(
@@ -1537,6 +1538,7 @@ export function createDemo(now: () => number = Date.now) {
         bundleTags: fromStore && item.productId ? [demoStoreTag] : [],
         version: item.version,
         minimumOs: item.minimumOs,
+        platforms: ['iOS', 'iPadOS'],
         releasedAt: item.releasedAt || '2026-10-01T12:00:00Z',
         size: item.size,
         createdAt: item.createdAt,

@@ -38,7 +38,7 @@ export function useVersionPicker(
   const versions = computed(() =>
     (page.value?.items ?? []).map((item) => ({
       ...item,
-      compatibility: osCompatibility(item.minimumOs, currentOs),
+      compatibility: osCompatibility(item.minimumOs, currentOs, item.platforms),
     })),
   )
 

@@ -32,7 +32,7 @@ export const ru = {
   confirmDeleteAll: 'Удалить всё в разделе "Загрузки"?',
   stopHostingsAndDelete: 'Остановить раздачи и удалить',
   deleteText:
-    'Файлы будут удалены с этого сервера. Приложения, уже установленные на iPhone/iPad, затронуты не будут.',
+    'Файлы будут удалены с этого сервера. Приложения, уже установленные на устройствах Apple, затронуты не будут.',
   waiting: 'В очереди',
   downloading: 'Загружается',
   failed: 'Не удалось скачать',
@@ -43,6 +43,7 @@ export const ru = {
   detailsRenameSave: 'Сохранить',
   detailsLoading: 'Анализируем приложение…',
   detailsBundleId: 'Bundle ID',
+  detailsPlatform: 'Платформа',
   detailsDeveloper: 'Разработчик',
   detailsVersion: 'Версия',
   detailsReleased: 'Дата выпуска',
@@ -115,7 +116,7 @@ export const ru = {
   detailsCodeSignOriginDeveloper: 'Apple Developer / Enterprise',
   detailsCodeSignOriginSelfSigned: 'Самоподписано',
   detailsCodeSignBrokenHint:
-    'Расхождение с CodeDirectory — без переподписи на обычном iPhone не запустится',
+    'Расхождение с CodeDirectory — без переподписи на обычном устройстве Apple не запустится',
   detailsBinding: 'Привязка к аккаунту',
   detailsBindingNone: 'Без FairPlay-защиты (привязка к аккаунту не нужна)',
   detailsBindingMissingLicense: 'Нет лицензии FairPlay (данных для привязки нет)',
@@ -259,7 +260,7 @@ export const en: typeof ru = {
   confirmDeleteAll: 'Delete everything in Downloads?',
   stopHostingsAndDelete: 'Stop hosting and delete',
   deleteText:
-    'Files will be deleted from this server. Apps already installed on your iPhone/iPad will not be affected.',
+    'Files will be deleted from this server. Apps already installed on your Apple devices will not be affected.',
   waiting: 'Queued',
   downloading: 'Transferring',
   failed: 'Download failed',
@@ -270,6 +271,7 @@ export const en: typeof ru = {
   detailsRenameSave: 'Save',
   detailsLoading: 'Inspecting app…',
   detailsBundleId: 'Bundle ID',
+  detailsPlatform: 'Platform',
   detailsDeveloper: 'Developer',
   detailsVersion: 'Version',
   detailsReleased: 'Released',
@@ -347,7 +349,7 @@ export const en: typeof ru = {
   detailsCodeSignOriginDeveloper: 'Apple Developer / Enterprise',
   detailsCodeSignOriginSelfSigned: 'Self-signed',
   detailsCodeSignBrokenHint:
-    'CodeDirectory mismatch — will not launch on a stock iPhone without re-signing',
+    'CodeDirectory mismatch — will not launch on a stock Apple device without re-signing',
   detailsBinding: 'Account binding',
   detailsBindingNone: 'No FairPlay DRM (account binding not needed)',
   detailsBindingMissingLicense: 'Missing FairPlay license (no rebinding data present)',

@@ -25,6 +25,7 @@ type VersionMetadata struct {
 	Version    string
 	Build      string
 	MinimumOs  string
+	Platforms  []string
 	ReleasedAt string
 }
 
@@ -194,6 +195,7 @@ func readRemoteVersion(ctx context.Context, client *http.Client, url string, pro
 		metadata, info, err := decodeVersionPlist(data)
 		if err == nil {
 			appPrefix := strings.TrimSuffix(f.Name, "Info.plist")
+			metadata.Platforms = bundle.MergePlatforms(info.Platforms, bundle.HasWatchApp(z.File, appPrefix))
 			metadata.ReleasedAt = bundle.ReleaseTime(z.File, appPrefix, info.Executable)
 			report(100)
 		}
@@ -210,5 +212,5 @@ func decodeVersionPlist(data []byte) (VersionMetadata, bundle.Info, error) {
 	if info.DisplayVersion == "" {
 		return VersionMetadata{}, bundle.Info{}, fmt.Errorf("IPA has no version")
 	}
-	return VersionMetadata{Version: info.DisplayVersion, Build: info.Version, MinimumOs: info.MinimumOs}, info, nil
+	return VersionMetadata{Version: info.DisplayVersion, Build: info.Version, MinimumOs: info.MinimumOs, Platforms: info.Platforms}, info, nil
 }

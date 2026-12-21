@@ -67,8 +67,7 @@ export const ru = {
     const totalNoun = total % 10 === 1 && total % 100 !== 11 ? 'приложения' : 'приложений'
     return `${ready} из ${total} ${totalNoun} ${readySingular ? 'готово' : 'готовы'} к установке.`
   },
-  hostingPortableNeedKey:
-    'Добавьте целевой аккаунт Apple, чтобы установить выбранные приложения на iPhone.',
+  hostingPortableNeedKey: 'Добавьте целевой аккаунт Apple, чтобы установить выбранные приложения.',
   hostingPortableNeedKeyForSelected:
     'Для отвязанных приложений нужен DRM-ключ выбранного аккаунта.',
   hostingIssuesHeading: (count: number) => `Не удастся установить: ${count} шт.`,
@@ -183,7 +182,7 @@ export const en: typeof ru = {
     ready === 1
       ? `1 of ${total} apps is ready to install.`
       : `${ready} of ${total} apps are ready to install.`,
-  hostingPortableNeedKey: 'Add a target Apple account to install the selected apps on iPhone.',
+  hostingPortableNeedKey: 'Add a target Apple account to install the selected apps.',
   hostingPortableNeedKeyForSelected: 'Unbound apps require a DRM key for the selected account.',
   hostingIssuesHeading: (count: number) => `Cannot be installed: ${count}`,
   hostingWarningsHeading: (count: number) => `Installation restrictions: ${count}`,

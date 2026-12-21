@@ -45,6 +45,7 @@ function makePackageDetails(overrides: Partial<PackageDetails> = {}): PackageDet
     description: {},
     version: '1.0',
     minimumOs: '16.0',
+    platforms: ['iOS'],
     releasedAt: '',
     size: 1_024,
     createdAt: '2026-12-08T10:00:00Z',

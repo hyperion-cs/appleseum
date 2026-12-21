@@ -85,24 +85,52 @@ func (s *Session) probeIosDownload(ctx context.Context, appId int64, kb string) 
 	return false, false, nil
 }
 
+func hasMacDpInfo(item map[string]any) bool {
+	sinfs, _ := item["sinfs"].([]any)
+	for _, entry := range sinfs {
+		m, _ := entry.(map[string]any)
+		switch v := m["dpInfo"].(type) {
+		case []byte:
+			if len(v) > 0 {
+				return true
+			}
+		case string:
+			if v != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isIosDownloadItem(item map[string]any) bool {
+	if hasMacDpInfo(item) {
+		return false
+	}
 	meta, _ := item["metadata"].(map[string]any)
 	if meta == nil {
 		return false
 	}
-	platform := asString(meta["software-platform"])
-	productType := asString(meta["product-type"])
-	kind := asString(meta["kind"])
-	if platform != "" && platform != "ios" {
+	if strings.EqualFold(asString(meta["fileExtension"]), ".pkg") || strings.HasSuffix(strings.ToLower(asString(item["URL"])), ".pkg") {
 		return false
 	}
-	if productType != "" && productType != "ios-app" {
+	platform := strings.ToLower(asString(meta["software-platform"]))
+	productType := strings.ToLower(asString(meta["product-type"]))
+	kind := strings.ToLower(asString(meta["kind"]))
+	switch platform {
+	case "", "ios", "ipados", "tvos", "appletvos", "watchos", "visionos", "xros":
+	default:
+		return false
+	}
+	switch productType {
+	case "", "ios-app", "tvos-app", "watchos-app", "visionos-app":
+	default:
 		return false
 	}
 	if kind != "" && kind != "software" {
 		return false
 	}
-	return platform == "ios" || productType == "ios-app" || kind == "software"
+	return platform != "" || productType != "" || kind == "software"
 }
 
 func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, externalVersionId string, authed bool) (map[string]any, int, error) {

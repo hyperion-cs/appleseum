@@ -160,6 +160,11 @@ func Versions(ctx context.Context, s *db.Db, call account.Call, scope db.Scope, 
 			continue
 		}
 		item.Version, item.MinimumOs, item.ReleasedAt = metadata.Version, metadata.MinimumOs, metadata.ReleasedAt
+		if metadata.Platforms != nil {
+			item.Platforms = metadata.Platforms
+		} else {
+			item.Platforms = []string{}
+		}
 		if err = s.SaveVersionMetadata(ctx, scope.Owner, appId, item.Id, metadata); err != nil {
 			return wire.VersionPage{}, err
 		}

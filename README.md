@@ -258,7 +258,7 @@ No, as long as you follow the recommendations in this README. The original versi
 Usually, a code is needed only on the first sign-in. To Apple, Appleseum looks like a real device running macOS, and its device parameters are saved locally between launches.
 
 #### <a name="6.4-catalog"></a> [6.4.](#6.4-catalog) Which apps are available in the catalog?
-After you sign in to your Apple account, the catalog gives you access to every app you have ever obtained with that account, regardless of which device you installed it on. This includes apps delisted from the App Store; installing them is Appleseum's main purpose. Apple counts apps obtained for free as "purchases" too.
+After you sign in to your Apple account, the catalog gives you access to every iPhone, iPad, Apple Watch and Apple TV app you have ever obtained with that account, regardless of which device you installed it on. This includes apps delisted from the App Store; installing them is Appleseum's main purpose. Apple counts apps obtained for free as "purchases" too.
 
 In addition to your App Store purchase history, you can switch the catalog to the curated [Appleseum Store](https://github.com/hyperion-cs/appleseum-store) — see its README for how to use it and [how to submit apps](https://github.com/hyperion-cs/appleseum-store#3.1-submit-app).
 
@@ -273,13 +273,15 @@ Yes, as long as the file is de-identified and unbound from an account. Fortunate
 
 There can be caveats with manually imported `.ipa` files and downloads from older versions of Appleseum: if no DRM key is available for them, personal and account-related data may remain in the metadata. None of these details can be used to sign in to an Apple account or unlock a device, though they still expose some information about the owner. When the original account's DRM key is available, Appleseum automatically unbinds and cleans the `.ipa` on export, installation or when you open its details (where you can also check the safety status of any app file).
 
-#### <a name="6.8-compatibility"></a> [6.8.](#6.8-compatibility) Which iOS/iPadOS versions does Appleseum work with?
-App installation through Appleseum has been successfully tested in [all modes](#2-modes) on Apple devices running the iOS/iPadOS versions listed below. App files must also be compatible with your device: they usually are, but there may be restrictions, e.g., based on the OS version.
+#### <a name="6.8-compatibility"></a> [6.8.](#6.8-compatibility) Which OS versions does Appleseum work with?
+App installation through Appleseum has been successfully tested in [all modes](#2-modes) on Apple devices running the OS versions listed below. App files must also be compatible with your device: they usually are, but there may be restrictions.
 
 | Device | Tested OS versions |
 | ------ | ------------------ |
 | iPhone | iOS 17.3.1, 26.5.2, 27.2.1 |
 | iPad   | iPadOS 26.7.1      |
+
+**Apple Watch and Apple TV:** companion watchOS apps install alongside their iPhone app through Appleseum as usual. Standalone watchOS and tvOS apps can be exported in "Single account" mode and installed with other tools (e.g., on macOS via Apple Configurator or Device Hub) — direct installation from Appleseum is in development.
 
 #### <a name="6.9-offline"></a> [6.9.](#6.9-offline) Can I use Appleseum without an internet connection or an Apple sign-in?
 Yes, in either local mode. You can [import existing `.ipa` files](#4-ipa-import) or use files already in the library to install apps without an internet connection or signing in to Apple. For unbound (portable) `.ipa` files, the target account's DRM key is needed: if it is not yet in Appleseum, you need to fetch it once by signing in (which requires an internet connection) or add it manually.

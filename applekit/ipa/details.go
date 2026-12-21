@@ -122,6 +122,7 @@ type SinfDetails struct {
 // Details holds the complete read-only inspection result of an IPA archive.
 type Details struct {
 	Metadata                 Metadata
+	Platforms                []string
 	ItemId                   int64
 	ItemName                 string
 	ArtistName               string
@@ -218,6 +219,7 @@ func inspectDetailsAt(ipaPath string, roots *x509.CertPool, now time.Time) (Deta
 	profilePath := appPrefix + "embedded.mobileprovision"
 	scManifestPath := appPrefix + "SC_Info/Manifest.plist"
 	var execFile *zip.File
+	var hasWatchApp bool
 	var maxDataOffset int64 = -1
 	var maxOffsetFile *zip.File
 
@@ -240,10 +242,13 @@ func inspectDetailsAt(ipaPath string, roots *x509.CertPool, now time.Time) (Deta
 			itunesMetaFile = f
 		case f.Name == PortableManifestFilename:
 			portableFile = f
+		case bundle.IsWatchAppInfo(f.Name, appPrefix):
+			hasWatchApp = true
 		case isSinfEntry(f):
 			sinfFiles = append(sinfFiles, f)
 		}
 	}
+	details.Platforms = bundle.MergePlatforms(info.Platforms, hasWatchApp)
 
 	if execFile == nil {
 		return details, errors.New("main app executable not found")

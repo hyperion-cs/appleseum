@@ -178,6 +178,7 @@ export interface AppVersion {
   id: string
   version: string
   minimumOs: string
+  platforms: string[]
   releasedAt: string
   latest: boolean
   inLibrary: boolean
@@ -460,6 +461,7 @@ export interface PackageDetails {
   developerUrl: string
   version: string
   minimumOs: string
+  platforms: string[]
   releasedAt: string
   size: number
   createdAt: string

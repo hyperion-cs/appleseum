@@ -220,6 +220,7 @@ type PackageDetails struct {
 	DeveloperUrl string                   `json:"developerUrl"`
 	Version      string                   `json:"version"`
 	MinimumOs    string                   `json:"minimumOs"`
+	Platforms    []string                 `json:"platforms"`
 	ReleasedAt   string                   `json:"releasedAt"`
 	Size         int64                    `json:"size"`
 	CreatedAt    string                   `json:"createdAt"`
