@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"appleseum/backend/internal/product"
 	"github.com/hyperion-cs/appleseum/applekit"
 )
 
@@ -167,7 +168,10 @@ func Call(name string, f func() error) error {
 }
 
 func (r *recorder) writeHeader(replayIfEmpty bool) {
-	r.log("raw logging started pid=%d runtime=%s target=%s/%s cpus=%d gomaxprocs=%d", os.Getpid(), runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.GOMAXPROCS(0))
+	r.log("raw logging started version=%q pid=%d runtime=%s target=%s/%s cpus=%d gomaxprocs=%d", product.ReleaseVersion(), os.Getpid(), runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.GOMAXPROCS(0))
+	if line := cachedHostOsLine(); line != "" {
+		r.log("%s", line)
+	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, v := range info.Settings {
 			if strings.HasPrefix(v.Key, "vcs.") || v.Key == "GO386" {
@@ -188,7 +192,7 @@ func (r *recorder) writeHeader(replayIfEmpty bool) {
 func (r *recorder) collectEnvironment() {
 	go func() {
 		for _, path := range []string{"/proc/ish/version", "/proc/version", "/proc/mounts", "/etc/resolv.conf"} {
-			if runtime.GOOS != "linux" || r.ctx.Err() != nil {
+			if (runtime.GOOS != "linux" && runtime.GOOS != "android") || r.ctx.Err() != nil {
 				return
 			}
 			end := Begin("environment " + path)
@@ -543,7 +547,9 @@ func TraceHttp(ctx context.Context, label string) context.Context {
 		TLSHandshakeDone: func(state tls.ConnectionState, err error) {
 			Log("%s TLS end error=%s version=%s cipher=%s protocol=%s", label, Error(err), tls.VersionName(state.Version), tls.CipherSuiteName(state.CipherSuite), state.NegotiatedProtocol)
 		},
-		GotConn:              func(i httptrace.GotConnInfo) { Log("%s connection acquired reused=%t idle=%t", label, i.Reused, i.WasIdle) },
+		GotConn: func(i httptrace.GotConnInfo) {
+			Log("%s connection acquired reused=%t idle=%t", label, i.Reused, i.WasIdle)
+		},
 		WroteRequest:         func(i httptrace.WroteRequestInfo) { Log("%s request written error=%s", label, Error(i.Err)) },
 		GotFirstResponseByte: func() { Log("%s first response byte", label) },
 	})
