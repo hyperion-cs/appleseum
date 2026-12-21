@@ -131,6 +131,24 @@ func lockError(err error, ish bool) error {
 	return err
 }
 
+func lockDataDir(dir string, ish bool) (*flock.Flock, error) {
+	lock := flock.New(filepath.Join(dir, ".lock"))
+	locked, err := lock.TryLock()
+	if err != nil || !locked {
+		return nil, lockError(err, ish)
+	}
+	return lock, nil
+}
+
+// LockDataDir acquires the exclusive data-directory lock used by running instances.
+func LockDataDir(dir string, ish bool) (func() error, error) {
+	lock, err := lockDataDir(dir, ish)
+	if err != nil {
+		return nil, err
+	}
+	return lock.Unlock, nil
+}
+
 // New locks the data directory and starts everything but the listeners.
 func New(cfg Config) (app *App, err error) {
 	if err = cfg.Validate(); err != nil {
@@ -146,10 +164,8 @@ func New(cfg Config) (app *App, err error) {
 			a.release()
 		}
 	}()
-	a.lock = flock.New(filepath.Join(cfg.DataDir, ".lock"))
-	if locked, err := a.lock.TryLock(); err != nil || !locked {
-		a.lock = nil
-		return nil, lockError(err, cfg.Ish)
+	if a.lock, err = lockDataDir(cfg.DataDir, cfg.Ish); err != nil {
+		return nil, err
 	}
 	if a.db, err = db.Open(cfg.DataDir); err != nil {
 		return nil, err

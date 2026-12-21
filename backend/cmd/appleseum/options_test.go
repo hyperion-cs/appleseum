@@ -80,7 +80,7 @@ func TestParseOptions(t *testing.T) {
 	if _, err := parseOptions([]string{"--version", "extra"}); err == nil {
 		t.Fatal("parseOptions accepted --version with positional argument")
 	}
-	for _, args := range [][]string{{"--version", "--public"}, {"--version", "--http", "8080"}} {
+	for _, args := range [][]string{{"--version", "--public"}, {"--version", "--http", "8080"}, {"--version", "--snapshot"}} {
 		if _, err := parseOptions(args); err == nil {
 			t.Fatalf("parseOptions(%q) accepted --version with other flags", args)
 		}
@@ -133,6 +133,38 @@ func TestParseOptions(t *testing.T) {
 	if err != nil || !o.storeAdmin {
 		t.Fatalf("store-admin options = %+v, %v", o, err)
 	}
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"--snapshot"}, true},
+		{[]string{"--snapshot=on"}, true},
+		{[]string{"--snapshot=1"}, true},
+		{[]string{"--snapshot=off"}, false},
+		{[]string{"--snapshot=0"}, false},
+		{[]string{"--snapshot", "--public", "--store-admin=off", "--data", "/tmp/data", "--debug=raw"}, true},
+	} {
+		o, err = parseOptions(tc.args)
+		if err != nil || o.snapshot != tc.want {
+			t.Fatalf("parseOptions(%q) = %+v, %v (want snapshot=%t)", tc.args, o, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		platform string
+		ish      bool
+		wantErr  bool
+	}{
+		{"windows", false, true},
+		{"linux", false, false},
+		{"linux", true, false},
+		{"darwin", false, false},
+		{"android", false, false},
+	} {
+		err = validatePlatformOptionsFor(options{snapshot: true}, tc.platform, tc.ish)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("validatePlatformOptionsFor(snapshot, %q, ish=%t) = %v, wantErr=%t", tc.platform, tc.ish, err, tc.wantErr)
+		}
+	}
 	o, err = parseOptions([]string{"--idle-timeout", "5m"})
 	if err != nil || o.idleTimeout != 5*time.Minute {
 		t.Fatalf("idle-timeout options = %+v, %v", o, err)
@@ -152,6 +184,9 @@ func TestParseOptions(t *testing.T) {
 	}
 	if strings.Contains(helpText.String(), "--launcher") {
 		t.Fatal("usage must not mention internal --launcher flag")
+	}
+	if strings.Contains(helpText.String(), "--snapshot") {
+		t.Fatal("usage must not mention internal --snapshot flag")
 	}
 	usage(io.Discard)
 }

@@ -28,12 +28,18 @@ import (
 )
 
 func main() {
-	err := run()
+	var cleanup func() error
+	err := run(func(fn func() error) { cleanup = fn })
 	if err != nil {
 		rawlog.Log("server exited error=%s", rawlog.Error(err))
 	}
 	if closeErr := rawlog.Close(); closeErr != nil {
 		fmt.Fprintln(os.Stdout, styleText(supportsAnsiColor(os.Stdout), ansiYellow, fmt.Sprintf("Could not close raw debug log: %v", closeErr)))
+	}
+	if cleanup != nil {
+		if cleanErr := cleanup(); cleanErr != nil {
+			fmt.Fprintln(os.Stdout, styleText(supportsAnsiColor(os.Stdout), ansiYellow, fmt.Sprintf("Could not remove snapshot directory: %v", cleanErr)))
+		}
 	}
 	if err != nil {
 		logError(err.Error())
@@ -41,7 +47,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run(registerCleanup func(func() error)) error {
 	// The shutdown watchdog is armed last and released last: it bounds every cleanup below.
 	var finishShutdown func()
 	defer func() {
@@ -71,20 +77,36 @@ func run() error {
 	if o.launcher != "" {
 		return runLauncher(o.launcher, ish)
 	}
+	var dir, snapshotSource string
+	if o.snapshot {
+		snap, snapErr := prepareSnapshot(o.data, ish)
+		if snapErr != nil {
+			return snapErr
+		}
+		dir = snap.tempDir
+		snapshotSource = snap.sourceDir
+		registerCleanup(snap.Close)
+	}
 	failureMessage := startupFailureMessage(ish)
 	startupCtx, finishStartup := startupDeadline(startupTimeout, func() {
 		fmt.Fprintln(os.Stdout, styleText(supportsAnsiColor(os.Stdout), ansiBoldRed, failureMessage))
 		os.Exit(1)
 	})
 	defer finishStartup()
-	dir, err := dataDirectory(o.data)
-	if err != nil {
-		return err
+	if !o.snapshot {
+		dir, err = dataDirectory(o.data)
+		if err != nil {
+			return err
+		}
 	}
 	announced := false
 	defer func() {
-		if !announced {
-			fmt.Printf("Data directory: %s\n", dir)
+		if !announced && dir != "" {
+			if snapshotSource != "" {
+				fmt.Printf("Snapshot of: %s (temporary directory will be removed)\n", snapshotSource)
+			} else {
+				fmt.Printf("Data directory: %s\n", dir)
+			}
 		}
 	}()
 	if o.debug == debugRaw {
@@ -100,8 +122,8 @@ func run() error {
 		rawlog.BeginStartup()
 	}
 	rawlog.Log("data directory=%q", logDataDirectory(dir))
-	rawlog.Log("startup mode public=%t shared=%t admin=%t store_admin=%t ish=%t debug_web=%t url_prefix=%t resolver=%s",
-		o.public, o.sharedLibrary, o.settings, o.storeAdmin, ish, o.debug == debugWeb, o.urlPrefix != "", o.resolver)
+	rawlog.Log("startup mode public=%t shared=%t admin=%t store_admin=%t snapshot=%t ish=%t debug_web=%t url_prefix=%t resolver=%s",
+		o.public, o.sharedLibrary, o.settings, o.storeAdmin, o.snapshot, ish, o.debug == debugWeb, o.urlPrefix != "", o.resolver)
 	if ish {
 		log.Print("iSH detected")
 		rawlog.Log("iSH runtime baked=%t gomaxprocs=%d", ishRuntimeDefaultsBaked != "", runtime.GOMAXPROCS(0))
@@ -184,7 +206,7 @@ func run() error {
 	// never apply to a running server, including while iSH is backgrounded.
 	finishStartup()
 	rawlog.Ready(o.http, listeners[0].raw.Addr())
-	announce(o, ish, dir, service, addresses, listeners)
+	announce(o, ish, dir, snapshotSource, service, addresses, listeners)
 	announced = true
 
 	ctx, beginShutdown, finish := shutdownSignals(shutdownTimeout, os.Exit)
@@ -262,32 +284,38 @@ func listen(o options, service *app.App, hosts []string) ([]listener, error) {
 	return listeners, nil
 }
 
-func announce(o options, ish bool, dataDir string, service *app.App, addresses hostInventory, listeners []listener) {
+func announce(o options, ish bool, dataDir, snapshotSource string, service *app.App, addresses hostInventory, listeners []listener) {
 	rootPassword := ""
 	if o.public && service != nil {
 		rootPassword = service.ServicePassword()
 	}
-	writeAnnouncement(os.Stdout, o, ish, dataDir, rootPassword, addresses, listeners, detectConsoleCapabilities(os.Stdout))
+	writeAnnouncement(os.Stdout, o, ish, dataDir, snapshotSource, rootPassword, addresses, listeners, detectConsoleCapabilities(os.Stdout))
 }
 
-func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, rootPassword string, addresses hostInventory, listeners []listener, caps consoleCapabilities) {
+func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, snapshotSource, rootPassword string, addresses hostInventory, listeners []listener, caps consoleCapabilities) {
 	httpListener := listeners[0].raw
 	httpAddresses := netcompat.BoundAddresses(httpListener)
+	snapshotLine := ""
+	if snapshotSource != "" {
+		snapshotLine = fmt.Sprintf("Snapshot of: %s\n%s\n\n", snapshotSource, styleText(caps.color, ansiYellow, "Changes will be discarded on exit."))
+	}
 	if o.public {
 		prefixLine := ""
 		if o.urlPrefix != "" {
 			prefixLine = fmt.Sprintf("URL prefix: %s\n", o.urlPrefix)
 		}
-		fmt.Fprintf(w, "%s\nData directory: %s\nHTTP: %s\n%s%s\n",
+		fmt.Fprintf(w, "%s\nData directory: %s\n%sHTTP: %s\n%s%s\n",
 			styleText(caps.color, ansiBoldGreen, fmt.Sprintf("%s %s started (public mode)", product.DisplayName, product.ReleaseVersion())),
 			dataDir,
+			snapshotLine,
 			httpAddresses,
 			prefixLine,
 			styleText(caps.color, ansiYellow, "Requires a reverse proxy with a valid HTTPS certificate."))
 	} else {
-		fmt.Fprintf(w, "%s\nData directory: %s\nHTTP: %s\nManifest HTTPS: %s (self-signed)\n",
+		fmt.Fprintf(w, "%s\nData directory: %s\n%sHTTP: %s\nManifest HTTPS: %s (self-signed)\n",
 			styleText(caps.color, ansiBoldGreen, fmt.Sprintf("%s %s started", product.DisplayName, product.ReleaseVersion())),
 			dataDir,
+			snapshotLine,
 			httpAddresses,
 			netcompat.BoundAddresses(listeners[1].raw))
 	}

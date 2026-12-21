@@ -417,7 +417,7 @@ func TestAnnounceColors(t *testing.T) {
 			interfaceNames: map[string]string{"127.0.0.1": "lo0", "192.0.2.114": "en0"},
 		}
 		var out bytes.Buffer
-		writeAnnouncement(&out, options{}, false, "/tmp/data", "", addresses, listeners, consoleCapabilities{hyperlinks: true, showQr: true, color: true})
+		writeAnnouncement(&out, options{}, false, "/tmp/data", "", "", addresses, listeners, consoleCapabilities{hyperlinks: true, showQr: true, color: true})
 		output := out.String()
 
 		mdnsUrl := "http://appleseum.local:" + httpPort
@@ -456,7 +456,7 @@ func TestAnnounceColors(t *testing.T) {
 		}
 
 		var out bytes.Buffer
-		writeAnnouncement(&out, options{}, true, "/tmp/data", "", addresses, listeners, consoleCapabilities{color: true})
+		writeAnnouncement(&out, options{}, true, "/tmp/data", "", "", addresses, listeners, consoleCapabilities{color: true})
 		if !strings.Contains(out.String(), styleText(true, ansiYellow, wantMsg)) {
 			t.Fatalf("missing yellow iSH fallback warning:\n%s", out.String())
 		}
@@ -468,7 +468,7 @@ func TestAnnounceColors(t *testing.T) {
 			bonjourErr: errors.New("no Bonjour name resolving to loopback"),
 		}
 		var out bytes.Buffer
-		writeAnnouncement(&out, options{}, true, "/tmp/data", "", addresses, listeners, consoleCapabilities{hyperlinks: true, color: true})
+		writeAnnouncement(&out, options{}, true, "/tmp/data", "", "", addresses, listeners, consoleCapabilities{hyperlinks: true, color: true})
 		output := out.String()
 
 		for _, want := range []string{
@@ -491,7 +491,7 @@ func TestAnnounceColors(t *testing.T) {
 			console:     []net.IP{net.ParseIP("127.0.0.1")},
 		}
 		var out bytes.Buffer
-		writeAnnouncement(&out, options{}, false, "/tmp/data", "", addresses, listeners, consoleCapabilities{color: true})
+		writeAnnouncement(&out, options{}, false, "/tmp/data", "", "", addresses, listeners, consoleCapabilities{color: true})
 		if !strings.Contains(out.String(), styleText(true, ansiYellow, addresses.mdnsWarning)) {
 			t.Fatalf("missing yellow mDNS conflict warning:\n%s", out.String())
 		}
@@ -499,7 +499,7 @@ func TestAnnounceColors(t *testing.T) {
 
 	t.Run("public mode colors", func(t *testing.T) {
 		var out bytes.Buffer
-		writeAnnouncement(&out, options{public: true}, false, "/tmp/data", "secret123", hostInventory{}, listeners, consoleCapabilities{color: true})
+		writeAnnouncement(&out, options{public: true}, false, "/tmp/data", "", "secret123", hostInventory{}, listeners, consoleCapabilities{color: true})
 		output := out.String()
 		for _, want := range []string{
 			styleText(true, ansiBoldGreen, product.DisplayName+" "+product.ReleaseVersion()+" started (public mode)"),
@@ -529,7 +529,7 @@ func TestAnnounceColors(t *testing.T) {
 
 func captureAnnouncement(o options, ish bool, dataDir string, addresses hostInventory, listeners []listener, hyperlinks, showQr bool, maxQrWidth int) string {
 	var out bytes.Buffer
-	writeAnnouncement(&out, o, ish, dataDir, "", addresses, listeners, consoleCapabilities{hyperlinks: hyperlinks, showQr: showQr, maxQrWidth: maxQrWidth})
+	writeAnnouncement(&out, o, ish, dataDir, "", "", addresses, listeners, consoleCapabilities{hyperlinks: hyperlinks, showQr: showQr, maxQrWidth: maxQrWidth})
 	return out.String()
 }
 
@@ -545,7 +545,7 @@ func TestAnnouncePublicUrlPrefix(t *testing.T) {
 		t.Run("prefix="+prefix, func(t *testing.T) {
 			dataDir := t.TempDir()
 			var out bytes.Buffer
-			writeAnnouncement(&out, options{public: true, settings: prefix != "", urlPrefix: prefix}, false, dataDir, "test-root-password", hostInventory{}, listeners, consoleCapabilities{})
+			writeAnnouncement(&out, options{public: true, settings: prefix != "", urlPrefix: prefix}, false, dataDir, "", "test-root-password", hostInventory{}, listeners, consoleCapabilities{})
 			text := out.String()
 			if prefix == "" {
 				if strings.Contains(text, "URL prefix:") {
@@ -591,6 +591,45 @@ func TestApplyBonjourDiscovery(t *testing.T) {
 			applyBonjourDiscovery(tc.resolver, tc.bonjour, tc.err, &got)
 			if got.bonjour != tc.wantBonjour || got.bonjourFallback != tc.wantFallback || (got.bonjourErr != nil) != tc.wantErr {
 				t.Fatalf("got %+v, want bonjour=%q fallback=%t err=%t", got, tc.wantBonjour, tc.wantFallback, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAnnounceSnapshot(t *testing.T) {
+	httpListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpListener.Close()
+	httpsListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpsListener.Close()
+	listeners := []listener{{raw: httpListener}, {raw: httpsListener}}
+	addresses := hostInventory{console: []net.IP{net.IPv4(127, 0, 0, 1)}}
+	sourceDir := "/tmp/source-data"
+	tempDir := "/tmp/snap-data"
+	notice := "Snapshot of: " + sourceDir + "\n" + styleText(true, ansiYellow, "Changes will be discarded on exit.") + "\n\n"
+
+	for _, pub := range []bool{false, true} {
+		name := "local"
+		if pub {
+			name = "public"
+		}
+		t.Run(name, func(t *testing.T) {
+			var withSnap bytes.Buffer
+			writeAnnouncement(&withSnap, options{public: pub}, false, tempDir, sourceDir, "pw", addresses, listeners, consoleCapabilities{color: true})
+			wantPrefix := "Data directory: " + tempDir + "\n" + notice
+			if !strings.Contains(withSnap.String(), wantPrefix) {
+				t.Fatalf("missing snapshot notice %q in:\n%s", wantPrefix, withSnap.String())
+			}
+
+			var withoutSnap bytes.Buffer
+			writeAnnouncement(&withoutSnap, options{public: pub}, false, tempDir, "", "pw", addresses, listeners, consoleCapabilities{color: true})
+			if strings.Contains(withoutSnap.String(), "Snapshot of:") {
+				t.Fatalf("unexpected snapshot notice in normal output:\n%s", withoutSnap.String())
 			}
 		})
 	}

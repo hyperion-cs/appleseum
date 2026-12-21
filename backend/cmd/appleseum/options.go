@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -51,7 +52,7 @@ func registerBoolFlag(flags *flag.FlagSet, target *bool, name string, def bool, 
 
 // options is the validated command line.
 type options struct {
-	settings, storeAdmin, public, sharedLibrary, version, explicitResolver bool
+	settings, storeAdmin, snapshot, public, sharedLibrary, version, explicitResolver bool
 	debug                                                                  debugMode
 	data, urlPrefix, launcher                                              string
 	idleTimeout                                                            time.Duration
@@ -66,6 +67,7 @@ func parseOptions(args []string) (options, error) {
 	flags := flag.NewFlagSet(product.Name, flag.ContinueOnError)
 	registerBoolFlag(flags, &o.settings, "settings", true, "enable the settings tab and its API")
 	registerBoolFlag(flags, &o.storeAdmin, "store-admin", false, "enable local store administration")
+	registerBoolFlag(flags, &o.snapshot, "snapshot", false, "run on a temporary snapshot of the data directory")
 	flags.Var(&o.debug, "debug", "debug mode: web or raw")
 	registerBoolFlag(flags, &o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
 	registerBoolFlag(flags, &o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
@@ -153,6 +155,13 @@ func parseOptions(args []string) (options, error) {
 }
 
 func validatePlatformOptions(o options, ish bool) error {
+	return validatePlatformOptionsFor(o, runtime.GOOS, ish)
+}
+
+func validatePlatformOptionsFor(o options, platform string, ish bool) error {
+	if o.snapshot && platform == "windows" {
+		return errors.New("--snapshot is not supported on Windows")
+	}
 	if ish && o.public {
 		return errors.New("--public is not supported in iSH")
 	}

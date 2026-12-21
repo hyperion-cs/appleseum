@@ -454,7 +454,7 @@ func stageDeleteFile(path, nonce string, moved *[]stagedFile) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
 		return fault.StorageFailed
 	}
 	staged := path + "." + nonce + ".delete"

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -426,5 +427,43 @@ func TestDeletePackagesBlobRefcount(t *testing.T) {
 	}
 	if _, err := os.Stat(s.BlobPath(sharedSha)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unreferenced blob still exists: %v", err)
+	}
+}
+
+func TestDeletePackagesRemovesSymlinkWithoutTouchingTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require elevated privileges on Windows")
+	}
+	s := testStore(t)
+	ctx := context.Background()
+	sha := strings.Repeat("f", 64)
+	id := NewId()
+	content := []byte("original ipa payload")
+	target := filepath.Join(t.TempDir(), sha+".ipa")
+	if err := os.WriteFile(target, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,blob_sha256,size) VALUES(?,'owner',1,'App','',?,?)", id, sha, len(content)); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := s.BlobPath(sha)
+	if err := os.Symlink(target, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePackages(ctx, Scope{}, []string{id}, false); err != nil {
+		t.Fatalf("DeletePackages on symlink failed: %v", err)
+	}
+	if exists, err := s.PackageExists(ctx, id); err != nil || exists {
+		t.Fatalf("package row still exists after delete: exists=%t err=%v", exists, err)
+	}
+	if _, err := os.Lstat(linkPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("symlink still exists after delete: err=%v", err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != string(content) {
+		t.Fatalf("target file changed or removed: got=%q err=%v", string(got), err)
 	}
 }

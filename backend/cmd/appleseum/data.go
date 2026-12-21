@@ -36,7 +36,7 @@ func defDataDirectory(platform string, getenv func(string) string) (string, erro
 	return filepath.Join(append([]string{base}, parts...)...), nil
 }
 
-func dataDirectory(data string) (string, error) {
+func resolveDataDirectory(data string) (string, error) {
 	if data == "" {
 		var err error
 		data, err = defDataDirectory(runtime.GOOS, os.Getenv)
@@ -47,6 +47,14 @@ func dataDirectory(data string) (string, error) {
 	dir, err := filepath.Abs(data)
 	if err != nil {
 		return "", fmt.Errorf("resolve data directory %q: %w", data, err)
+	}
+	return dir, nil
+}
+
+func dataDirectory(data string) (string, error) {
+	dir, err := resolveDataDirectory(data)
+	if err != nil {
+		return "", err
 	}
 	if err = os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
 		return "", fmt.Errorf("create data directory %q: %w", dir, err)
