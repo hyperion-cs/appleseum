@@ -1,0 +1,35 @@
+name: "Feature request (English)"
+description: "Suggest a new feature or improvement for Appleseum"
+labels: ["feature request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you start, search [existing issues](https://github.com/hyperion-cs/appleseum/issues) to make sure a similar suggestion is not already open. If you want to add apps to our catalog, open an issue in [Appleseum Store](https://github.com/hyperion-cs/appleseum-store/issues).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem does this solve, or in what situation is something missing or inconvenient right now?
+      placeholder: "Describe the scenario..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: How it should work
+      description: Describe what you would like to add or change.
+      placeholder: "Describe the desired behavior..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional details
+      description: Optional. Examples, screenshots, or any extra notes.
+      placeholder: "Optional details..."
+    validations:
+      required: false

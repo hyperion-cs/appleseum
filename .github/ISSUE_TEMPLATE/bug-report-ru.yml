@@ -1,0 +1,104 @@
+name: "Проблема (Русский)"
+description: "Сообщить об ошибке или сбое в работе Appleseum"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Прежде чем начать, прочитайте [README](https://github.com/hyperion-cs/appleseum/blob/main/README_RU.md) и проверьте [существующие issues](https://github.com/hyperion-cs/appleseum/issues).
+        Если проблема касается конкретного приложения в каталоге, откройте issue в [Appleseum Store](https://github.com/hyperion-cs/appleseum-store/issues).
+
+  - type: input
+    id: version
+    attributes:
+      label: Версия Appleseum
+      description: Можно узнать внизу веб-интерфейса, в терминале при запуске или по команде `appleseum --version`.
+      placeholder: "Напр., v1.2.3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Режим работы
+      description: В каком режиме используется Appleseum, когда возникает проблема.
+      options:
+        - "Локально: два устройства"
+        - "Локально: одно устройство (iSH)"
+        - "Публичный сервер (--public)"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Целевое устройство (iPhone/iPad)
+      description: Модель и версия ОС устройства, на которое устанавливаете приложения.
+      placeholder: "Напр., iPhone 15, iOS 26.5.2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Опишите шаги для воспроизведения проблемы. Если запускали Appleseum с дополнительными параметрами, укажите их.
+      placeholder: |
+        1. Открыть Appleseum и войти в аккаунт
+        2. Выбрать приложение ...
+        3. Нажать "Установить"
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+      description: Что должно было произойти.
+      placeholder: "Опишите ожидаемый результат..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+      description: Что произошло на самом деле.
+      placeholder: "Опишите, что произошло..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Диагностический файл (debug.log)
+      description: |
+        Прикрепите `debug.log` файлом (нажмите под этим полем для выбора файла или перетащите его сюда — не копируйте текст внутрь).
+
+        Как получить `debug.log`:
+        - В веб-интерфейсе (в публичном режиме — только под `root`): 5 раз быстро нажмите на логотип **Appleseum** слева вверху → включите "Запись debug.log" → воспроизведите проблему → снова 5 раз нажмите на логотип и нажмите "Скачать";
+        - Через терминал: запустите с `--debug=raw` → воспроизведите проблему → заберите `logs/debug.log` из папки данных (путь выводится при запуске или задаётся через `--data`).
+
+        Если получить `debug.log` невозможно (напр., ошибка при установке или запуске), напишите здесь причину и приложите вывод терминала (если есть).
+      placeholder: "Прикрепите файл debug.log сюда..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Скриншоты и дополнительные сведения
+      description: Необязательно, но скриншоты или запись экрана полезны даже при наличии `debug.log`.
+      placeholder: "Прикрепите скриншоты, видео или добавьте пояснения..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверка перед отправкой
+      options:
+        - label: "README прочитан"
+          required: true
+        - label: "Существующие issues проверены"
+          required: true

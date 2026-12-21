@@ -1,0 +1,35 @@
+name: "Предложение (Русский)"
+description: "Предложить новую возможность или улучшение для Appleseum"
+labels: ["feature request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Прежде чем начать, проверьте [существующие issues](https://github.com/hyperion-cs/appleseum/issues), чтобы не дублировать уже открытое предложение. Если нужно добавить приложения в наш каталог, откройте issue в [Appleseum Store](https://github.com/hyperion-cs/appleseum-store/issues).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решит
+      description: В какой ситуации сейчас неудобно или чего не хватает при работе с Appleseum.
+      placeholder: "Опишите сценарий..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Как это должно работать
+      description: Опишите, что именно вы предлагаете добавить или изменить.
+      placeholder: "Опишите желаемое поведение..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Дополнительные детали
+      description: Необязательно. Примеры, скриншоты или любые дополнительные пояснения.
+      placeholder: "Дополнительные сведения..."
+    validations:
+      required: false

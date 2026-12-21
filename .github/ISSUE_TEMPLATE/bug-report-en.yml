@@ -1,0 +1,104 @@
+name: "Bug report (English)"
+description: "Report an error or unexpected behavior in Appleseum"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you start, read the [README](https://github.com/hyperion-cs/appleseum/blob/main/README.md) and search [existing issues](https://github.com/hyperion-cs/appleseum/issues).
+        If the problem is about a specific app in the catalog, open an issue in [Appleseum Store](https://github.com/hyperion-cs/appleseum-store/issues).
+
+  - type: input
+    id: version
+    attributes:
+      label: Appleseum version
+      description: You can find it at the bottom of the web UI, in the terminal at startup, or via `appleseum --version`.
+      placeholder: "e.g., v1.2.3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: How Appleseum is used when the problem occurs.
+      options:
+        - "Local: two devices"
+        - "Local: one device (iSH)"
+        - "Public server (--public)"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Target device (iPhone/iPad)
+      description: Model and OS version of the device you are installing apps on.
+      placeholder: "e.g., iPhone 15, iOS 26.5.2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Describe the steps to reproduce the problem. If you used extra launch options, include them.
+      placeholder: |
+        1. Open Appleseum and sign in
+        2. Select an app ...
+        3. Tap "Install"
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+      placeholder: "Describe the expected behavior..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened.
+      placeholder: "Describe what happened..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic log (debug.log)
+      description: |
+        Attach `debug.log` as a file (click below this field to select the file or drag and drop it here — do not paste its text).
+
+        How to get `debug.log`:
+        - In the web UI (in public mode — only under `root`): quickly tap/click the **Appleseum** logo in the top-left corner 5 times → enable "Record debug.log" → reproduce the problem → tap/click the logo 5 times again and click "Download";
+        - Via terminal: start with `--debug=raw` → reproduce the problem → grab `logs/debug.log` from the data directory (printed at startup or set via `--data`).
+
+        If collecting `debug.log` is not possible (e.g., an install or startup failure), write the reason here and attach terminal output (if any).
+      placeholder: "Attach debug.log here..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Screenshots and additional info
+      description: Optional, though screenshots or screen recordings are helpful even when `debug.log` is attached.
+      placeholder: "Attach screenshots, video, or add extra notes..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: "README read"
+          required: true
+        - label: "Existing issues checked"
+          required: true
