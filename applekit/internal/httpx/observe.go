@@ -33,6 +33,8 @@ type RequestEvent struct {
 
 type observedBody struct {
 	io.ReadCloser
+	mu           sync.Mutex
+	closed       bool
 	buffer       bytes.Buffer
 	count        int64
 	once         sync.Once
@@ -44,30 +46,42 @@ type observedBody struct {
 
 func (b *observedBody) finish() {
 	b.once.Do(func() {
-		if b.capture != nil {
-			b.capture.Close()
-			b.event.ExchangeFile = b.capture.Filename
+		b.mu.Lock()
+		b.closed = true
+		capture := b.capture
+		b.capture = nil
+		if capture != nil {
+			capture.Close()
+			b.event.ExchangeFile = capture.Filename
 		} else if !b.metadataOnly {
 			b.event.ResponseBody = b.buffer.Bytes()
 		}
 		b.event.ResponseBytes = b.count
-		b.event.Truncated = !b.metadataOnly && b.capture == nil && b.count > MaxCapturedBody
-		b.observe(b.event)
+		b.event.Truncated = !b.metadataOnly && capture == nil && b.count > MaxCapturedBody
+		event := b.event
+		b.mu.Unlock()
+		b.observe(event)
 	})
 }
 
 func (b *observedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	b.count += int64(n)
-	if b.capture != nil {
-		b.capture.Write(p[:n])
-	} else if left := MaxCapturedBody - b.buffer.Len(); !b.metadataOnly && left > 0 {
-		b.buffer.Write(p[:min(n, left)])
-	}
-	if err != nil {
-		if err != io.EOF {
+	b.mu.Lock()
+	if !b.closed {
+		if n > 0 {
+			b.count += int64(n)
+			if b.capture != nil {
+				b.capture.Write(p[:n])
+			} else if left := MaxCapturedBody - b.buffer.Len(); !b.metadataOnly && left > 0 {
+				b.buffer.Write(p[:min(n, left)])
+			}
+		}
+		if err != nil && err != io.EOF {
 			b.event.Error = "response_read"
 		}
+	}
+	b.mu.Unlock()
+	if err != nil {
 		b.finish()
 	}
 	return n, err
