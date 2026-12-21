@@ -39,7 +39,7 @@ func (a *Server) enrichHostings(ctx context.Context, hostings ...*wire.Hosting) 
 		h.Items = []wire.HostingItem{}
 		ids[i] = h.Id
 	}
-	pkgMap, err := a.db.HostingPackages(ctx, ids)
+	pkgMap, err := a.db.HostingPackages(ctx, ids, a.cfg.SharedLibrary)
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func (a *Server) preflightHosting(r *http.Request, v visit, input wire.Selection
 		for i, item := range res.Items {
 			ids[i] = item.Id
 		}
-		if recs, recErr := a.db.ExportRecords(r.Context(), ids); recErr == nil {
+		if recs, recErr := a.db.ExportRecords(r.Context(), v.actor.Scope(), ids); recErr == nil {
 			type preflightMeta struct {
 				bundleName string
 				meta       storeclient.BundleMetadata
@@ -405,7 +405,7 @@ func (a *Server) prepareHostingWebrtc(w http.ResponseWriter, r *http.Request, id
 	}
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Vary", "Origin")
-	if _, err := a.db.Hosting(r.Context(), db.Scope{}, id); err != nil {
+	if _, err := a.db.Hosting(r.Context(), db.Scope{SharedLibrary: a.cfg.SharedLibrary}, id); err != nil {
 		a.fail(w, err)
 		return
 	}

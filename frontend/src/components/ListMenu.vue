@@ -79,15 +79,16 @@ watch(
 .menu-section-sort.has-extra-sorts {
   display: flex;
 }
-.menu-section-actions:not(:has(> :not(.mobile-only))) {
-  display: none;
-}
-.menu-section-actions:has(> :not(.mobile-only)) ~ .menu-section-sort.has-extra-sorts {
-  border-top: 1px solid var(--subtle-line);
-  padding-top: var(--s3);
+@media (min-width: 601px) {
+  .menu-section-actions:not(:has(> :not(.mobile-only))) {
+    display: none;
+  }
+  .menu-section-actions:has(> :not(.mobile-only)) ~ .menu-section-sort.has-extra-sorts {
+    border-top: 1px solid var(--subtle-line);
+    padding-top: var(--s3);
+  }
 }
 @media (max-width: 600px) {
-  .menu-section-actions,
   .menu-section-selection,
   .menu-section-sort {
     display: flex;

@@ -2,55 +2,133 @@ package db
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/searchnorm"
 )
 
-// SetBundleCustomName sets or clears the user-defined display name for a non-store bundle.
-func (d *Db) SetBundleCustomName(ctx context.Context, bundle, name string) error {
+const (
+	rootBundleMetaOwner = "root"
+)
+
+type bundleMetaRef struct {
+	ownerExpr    string
+	ownerArg     string
+	fallbackRoot bool
+}
+
+func scopeBundleMeta(s Scope) bundleMetaRef {
+	if s.ManagesAll() {
+		return bundleMetaRef{ownerArg: rootBundleMetaOwner}
+	}
+	if s.Owner == "" {
+		return bundleMetaRef{}
+	}
+	return bundleMetaRef{ownerArg: "account:" + s.Owner, fallbackRoot: s.SharedLibrary}
+}
+
+func hostingBundleMeta(hostAlias string, sharedFallback bool) bundleMetaRef {
+	p := prefixAlias(hostAlias)
+	return bundleMetaRef{
+		ownerExpr:    "CASE WHEN " + p + "owner_id LIKE 'account:%' THEN " + p + "owner_id ELSE '" + rootBundleMetaOwner + "' END",
+		fallbackRoot: sharedFallback,
+	}
+}
+
+// SetBundleCustomName sets or clears the user-defined display name for a bundle in scope.
+func (d *Db) SetBundleCustomName(ctx context.Context, scope Scope, bundle, name string) error {
+	owner := scopeBundleMeta(scope).ownerArg
+	if owner == "" {
+		return fault.ReadOnly
+	}
 	bundle = strings.TrimSpace(bundle)
 	name = strings.TrimSpace(name)
 	if bundle == "" {
 		return fault.InvalidRequest
 	}
 	if name == "" {
-		_, err := d.conn.ExecContext(ctx, "DELETE FROM bundle_meta WHERE bundle_id=?", bundle)
+		_, err := d.conn.ExecContext(ctx, "DELETE FROM bundle_meta WHERE owner_id=? AND bundle_id=?", owner, bundle)
 		return err
 	}
 	doc := searchnorm.PrepareDoc(name)
 	_, err := d.conn.ExecContext(
 		ctx,
-		`INSERT INTO bundle_meta(bundle_id,custom_name,search_norm,search_compact) VALUES(?,?,?,?)
- ON CONFLICT(bundle_id) DO UPDATE SET custom_name=excluded.custom_name, search_norm=excluded.search_norm, search_compact=excluded.search_compact`,
-		bundle, name, doc.IndexNorm(), doc.IndexCompact(),
+		`INSERT INTO bundle_meta(owner_id,bundle_id,custom_name,search_norm,search_compact) VALUES(?,?,?,?,?)
+ ON CONFLICT(owner_id,bundle_id) DO UPDATE SET custom_name=excluded.custom_name, search_norm=excluded.search_norm, search_compact=excluded.search_compact`,
+		owner, bundle, name, doc.IndexNorm(), doc.IndexCompact(),
 	)
 	return err
 }
 
-func bundleCustomNameSubquery(bundleExpr string) string {
-	return "COALESCE((SELECT bm.custom_name FROM bundle_meta bm WHERE bm.bundle_id=" + bundleExpr + "),'')"
+// BundleRootCustomName returns the shared root custom name for bundle, if set.
+func (d *Db) BundleRootCustomName(ctx context.Context, bundle string) (string, error) {
+	bundle = strings.TrimSpace(bundle)
+	if bundle == "" {
+		return "", nil
+	}
+	return value[string](d.conn.QueryRowContext(
+		ctx,
+		"SELECT COALESCE((SELECT custom_name FROM bundle_meta WHERE owner_id=? AND bundle_id=?),'')",
+		rootBundleMetaOwner, bundle,
+	))
 }
 
-func bundleCustomNameFor(sourceExpr, bundleExpr string) string {
-	return "CASE WHEN " + sourceExpr + "!='store' AND COALESCE(" + bundleExpr + ",'')!='' THEN " + bundleCustomNameSubquery(bundleExpr) + " ELSE '' END"
+func bundleCustomNameSubquery(bundleExpr string, ref bundleMetaRef) (string, []any) {
+	if ref.ownerExpr == "" && ref.ownerArg == "" {
+		return "''", nil
+	}
+	ownerCond := ref.ownerExpr
+	var args []any
+	if ownerCond == "" {
+		ownerCond = "?"
+		args = []any{ref.ownerArg}
+	}
+	own := "(SELECT bm.custom_name FROM bundle_meta bm WHERE bm.owner_id=" + ownerCond + " AND bm.bundle_id=" + bundleExpr + ")"
+	if !ref.fallbackRoot {
+		return "COALESCE(" + own + ",'')", args
+	}
+	root := "(SELECT bm.custom_name FROM bundle_meta bm WHERE bm.owner_id='" + rootBundleMetaOwner + "' AND bm.bundle_id=" + bundleExpr + ")"
+	return "COALESCE(NULLIF(" + own + ",'')," + root + ",'')", args
 }
 
-func bundleCustomNameExpr(alias string) string {
+func (d *Db) bundleCustomNameFor(sourceExpr, sourceStoreExpr, bundleExpr string, ref bundleMetaRef) (string, []any) {
+	prodExpr, prodArgs := d.storeProductIdFor(sourceExpr, sourceStoreExpr, bundleExpr)
+	sub, args := bundleCustomNameSubquery(bundleExpr, ref)
+	return "CASE WHEN COALESCE(" + bundleExpr + ",'')!='' AND (" + prodExpr + ")='' THEN " + sub + " ELSE '' END", slices.Concat(prodArgs, args)
+}
+
+func (d *Db) bundleCustomNameExpr(alias string, ref bundleMetaRef) (string, []any) {
 	p := prefixAlias(alias)
-	return bundleCustomNameFor(p+"source", p+"bundle")
+	return d.bundleCustomNameFor(p+"source", p+"source_store", p+"bundle", ref)
 }
 
-func bundleMetaMatchPredicate(alias string, q searchnorm.Query) (string, []any) {
+func (d *Db) bundleMetaMatchPredicate(alias string, q searchnorm.Query, ref bundleMetaRef) (string, []any) {
+	if ref.ownerExpr == "" && ref.ownerArg == "" {
+		return "0", nil
+	}
 	conds, args := searchMatchClauses("bm", q)
 	if len(conds) == 0 {
 		return "0", nil
 	}
+	prodExpr, prodArgs := d.storeProductIdExpr(alias)
+	ownerCond := ref.ownerExpr
+	var ownerArgs []any
+	if ownerCond == "" {
+		ownerCond = "?"
+		ownerArgs = []any{ref.ownerArg}
+	}
 	p := prefixAlias(alias)
-	pred := "(" + p + "source!='store' AND " + p + "bundle!='' AND EXISTS(" +
+	var ownerMatch string
+	if !ref.fallbackRoot {
+		ownerMatch = "bm.owner_id=" + ownerCond
+	} else {
+		ownerMatch = "bm.owner_id=COALESCE((SELECT bm2.owner_id FROM bundle_meta bm2 WHERE bm2.owner_id=" + ownerCond + " AND bm2.bundle_id=" + p + "bundle AND bm2.custom_name!=''),'" + rootBundleMetaOwner + "')"
+	}
+	pred := "(" + p + "bundle!='' AND (" + prodExpr + ")='' AND EXISTS(" +
 		"SELECT 1 FROM bundle_meta bm" +
-		" WHERE bm.bundle_id=" + p + "bundle AND bm.custom_name!='' AND (" + strings.Join(conds, " OR ") + ")" +
+		" WHERE bm.bundle_id=" + p + "bundle AND " + ownerMatch + " AND bm.custom_name!='' AND (" + strings.Join(conds, " OR ") + ")" +
 		"))"
-	return pred, args
+	return pred, slices.Concat(prodArgs, ownerArgs, args)
 }

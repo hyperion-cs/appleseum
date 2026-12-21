@@ -57,7 +57,7 @@ func (s *Service) readyRecords(ctx context.Context, scope db.Scope, input wire.S
 		}
 		ids[i] = entry.Id
 	}
-	records, err := s.db.ExportRecords(ctx, ids)
+	records, err := s.db.ExportRecords(ctx, scope, ids)
 	if err != nil {
 		return nil, nil, err
 	}

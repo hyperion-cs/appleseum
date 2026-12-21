@@ -123,6 +123,8 @@ func (a *Server) enrichPackageDetails(ctx context.Context, details *wire.Package
 			details.ProductId = meta.ProductId
 			details.ProductName = meta.ProductName
 			details.ProductIcon = meta.ProductIcon
+			details.CustomName = ""
+			details.CanRename = false
 		}
 	}
 	for i := range details.Versions {

@@ -270,7 +270,7 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hostingPkgs, err := s.HostingPackages(ctx, []string{hostingId})
+	hostingPkgs, err := s.HostingPackages(ctx, []string{hostingId}, false)
 	if err != nil || len(hostingPkgs[hostingId]) != 1 || hostingPkgs[hostingId][0].Bundle != "ru.rshb.mimic" || hostingPkgs[hostingId][0].SourceStore != "org/repo" {
 		t.Fatalf("HostingPackages: %+v err=%v", hostingPkgs, err)
 	}

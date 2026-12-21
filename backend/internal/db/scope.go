@@ -18,6 +18,9 @@ func (s Scope) ManagesAll() bool { return !s.Public || s.Service }
 // Owns reports whether a row of this owner may be changed.
 func (s Scope) Owns(owner string) bool { return s.ManagesAll() || owner == s.Owner }
 
+// CanRename reports whether this scope may store custom bundle names.
+func (s Scope) CanRename() bool { return s.ManagesAll() || s.Owner != "" }
+
 func (s Scope) libraryFilter(mine bool) (string, []any) {
 	switch {
 	case s.Service:

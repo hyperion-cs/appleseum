@@ -27,13 +27,14 @@ var librarySorts = map[string]sortKey{
 }
 
 func (d *Db) libraryGroupedCte(scope Scope, mine bool, search string) (string, []any) {
+	metaRef := scopeBundleMeta(scope)
 	readyWhere, readyArgs := scope.readyFilter(mine)
-	readyWhere, readyArgs = d.librarySearchFilter(readyWhere, readyArgs, search)
+	readyWhere, readyArgs = d.librarySearchFilter(readyWhere, readyArgs, search, metaRef)
 	transferWhere, transferArgs := scope.transferFilter()
-	transferWhere, transferArgs = d.librarySearchFilter(transferWhere, transferArgs, search)
+	transferWhere, transferArgs = d.librarySearchFilter(transferWhere, transferArgs, search, metaRef)
 
 	groupKey, groupArgs := d.groupKeyExpr("")
-	displayName, nameArgs := d.packageDisplayNameExpr("")
+	displayName, nameArgs := d.packageDisplayNameExpr("", metaRef)
 	prodId, prodArgs := d.storeProductIdExpr("")
 	cte := `WITH visible_ready AS (
   SELECT id,account_id,app_id,(` + displayName + `) AS name,name AS bundle_name,shown_version,minimum_os,released_at,size,created_at,version_id,source,source_store,bundle,blob_sha256,
@@ -120,7 +121,7 @@ func (d *Db) LibrarySelection(ctx context.Context, scope Scope, input wire.Selec
 	f := input.Filter
 	where, args := scope.libraryFilter(f != nil && f.Mine)
 	if f != nil {
-		where, args = d.librarySearchFilter(where, args, f.Query)
+		where, args = d.librarySearchFilter(where, args, f.Query, scopeBundleMeta(scope))
 	} else {
 		where += " AND id IN (SELECT value FROM json_each(?))"
 		args = append(args, jsonArray[string](input.Ids))
@@ -318,7 +319,7 @@ func (d *Db) LibraryVersionGroups(ctx context.Context, scope Scope, mine bool, i
 		}
 	}
 
-	displayNameSql, nameArgs := d.packageDisplayNameExpr("")
+	displayNameSql, nameArgs := d.packageDisplayNameExpr("", scopeBundleMeta(scope))
 	prodIdSql, prodArgs := d.storeProductIdExpr("")
 	grouped := make(map[string]*wire.LibraryVersionGroup, len(groupKeys))
 	loadRows := func(onlyMine bool, keys []string) error {
@@ -412,20 +413,21 @@ type ExportRecord struct {
 	AppId                                            int64
 }
 
-func (d *Db) ExportRecords(ctx context.Context, ids []string) ([]ExportRecord, error) {
+func (d *Db) ExportRecords(ctx context.Context, scope Scope, ids []string) ([]ExportRecord, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	sub, subArgs := storeBundleSubquery("ready_packages", "sb", "CASE WHEN sb.product_id!='' AND sb.display_name!='' THEN sb.display_name ELSE '' END", d.fallbackStore())
+	customExpr, customArgs := d.bundleCustomNameExpr("ready_packages", scopeBundleMeta(scope))
 	query := "SELECT id,app_id,name,shown_version,source,source_store,bundle,blob_sha256," +
 		"COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=ready_packages.account_id AND a.app_id=ready_packages.app_id),'')," +
 		"CASE WHEN source='store' AND bundle!='' THEN COALESCE(" + sub + ",'') ELSE '' END," +
-		bundleCustomNameExpr("ready_packages") + " " +
+		customExpr + " " +
 		"FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
 	return collect(ctx, d.conn, func(row scanner) (ExportRecord, error) {
 		var r ExportRecord
 		return r, row.Scan(&r.Id, &r.AppId, &r.Name, &r.Version, &r.Source, &r.SourceStore, &r.Bundle, &r.BlobSha256, &r.Icon, &r.ProductName, &r.CustomName)
-	}, query, slices.Concat(subArgs, []any{jsonArray[string](ids)})...)
+	}, query, slices.Concat(subArgs, customArgs, []any{jsonArray[string](ids)})...)
 }
 
 type PackageBlobRef struct {
@@ -575,6 +577,7 @@ type PackageDetailRow struct {
 	AppId       string
 	Source      wire.PackageSource
 	SourceStore string
+	ProductId   string
 	Name        string
 	CustomName  string
 	Bundle      string
@@ -593,6 +596,8 @@ func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (P
 	where, args := scope.libraryFilter(false)
 	where += " AND id=?"
 	args = append(args, id)
+	prodExpr, prodArgs := d.storeProductIdFor("l.source", "COALESCE(r.source_store,'')", "r.bundle")
+	customExpr, customArgs := d.bundleCustomNameFor("l.source", "COALESCE(r.source_store,'')", "r.bundle", scopeBundleMeta(scope))
 	var row PackageDetailRow
 	err := d.conn.QueryRowContext(ctx,
 		`SELECT l.id,l.account_id,l.app_id,l.source,
@@ -603,17 +608,18 @@ func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (P
   COALESCE(r.released_at,''),
   l.blob_sha256,
   COALESCE(l.size,0),l.created_at,l.status,
-  ` + bundleCustomNameFor("l.source", "r.bundle") + `
+  `+prodExpr+`,
+  `+customExpr+`
  FROM (SELECT id,account_id,app_id,source,name,version,minimum_os,size,created_at,status,blob_sha256 FROM library `+where+`) l
- LEFT JOIN ready_packages r ON r.id=l.id`, args...).Scan(
+ LEFT JOIN ready_packages r ON r.id=l.id`, slices.Concat(prodArgs, customArgs, args)...).Scan(
 		&row.Id, &row.Owner, &row.AppId, &row.Source, &row.SourceStore, &row.Name, &row.Bundle,
-		&row.Version, &row.MinimumOs, &row.ReleasedAt, &row.BlobSha256, &row.Size, &row.CreatedAt, &row.Status, &row.CustomName,
+		&row.Version, &row.MinimumOs, &row.ReleasedAt, &row.BlobSha256, &row.Size, &row.CreatedAt, &row.Status, &row.ProductId, &row.CustomName,
 	)
 	if err != nil {
 		return PackageDetailRow{}, found(err)
 	}
 	row.CanManage = scope.Owns(row.Owner)
-	row.CanRename = scope.ManagesAll() && row.Source != wire.PackageSourceStore && row.Bundle != ""
+	row.CanRename = scope.CanRename() && row.ProductId == "" && row.Bundle != ""
 	return row, nil
 }
 

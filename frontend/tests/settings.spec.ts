@@ -662,6 +662,38 @@ test('virtual device manager creates, activates, exports, imports and protects c
   await expect(importDialog).toHaveCount(0)
   await expect(rows).toHaveCount(2)
   await expect(rows.nth(1)).toContainText('111111112222')
+
+  // Selecting an empty file shows an error and leaves the textarea empty.
+  await page
+    .locator('.devices-panel')
+    .getByRole('button', { name: 'Добавить', exact: true })
+    .click()
+  const fileDialog = page.getByRole('dialog', { name: 'Добавить устройство', exact: true })
+  const fileInput = fileDialog.locator('input[type="file"]')
+  const textarea = fileDialog.getByRole('textbox', { name: 'Данные устройства', exact: true })
+  await fileInput.setInputFiles({
+    name: 'empty.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('   '),
+  })
+  await expect(fileDialog.getByRole('alert')).toBeVisible()
+  await expect(textarea).toHaveValue('')
+
+  // Selecting a valid JSON file auto-imports and closes the dialog without filling textarea.
+  const fileJson = JSON.stringify({
+    v: 1,
+    uuid: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    localUser: 'auto-file',
+    settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
+  })
+  await fileInput.setInputFiles({
+    name: 'device.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(fileJson),
+  })
+  await expect(fileDialog).toHaveCount(0)
+  await expect(rows).toHaveCount(3)
+  await expect(rows.filter({ hasText: 'AAAAAAAABBBB' })).toHaveCount(1)
 })
 
 test('navigation can leave settings while their initial data is pending', async ({ page }) => {

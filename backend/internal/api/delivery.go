@@ -123,7 +123,7 @@ func (a *Server) manifestTitle(ctx context.Context, file db.HostedFile, lang str
 	var productName string
 	if meta, ok := a.resolveStoreBundle(ctx, file.Source, file.SourceStore, file.Bundle); ok && meta.ProductId != "" && meta.ProductName != "" {
 		productName = meta.ProductName
-	} else if file.Source == wire.PackageSourceStore {
+	} else if file.ProductId != "" {
 		productName = file.DisplayName
 	}
 	productName = strings.TrimSpace(productName)
@@ -134,10 +134,7 @@ func (a *Server) manifestTitle(ctx context.Context, file db.HostedFile, lang str
 		}
 		return productName + " (displayed as: " + bundleName + ")"
 	}
-	if file.Source != wire.PackageSourceStore {
-		return cmp.Or(productName, strings.TrimSpace(file.DisplayName), bundleName)
-	}
-	return cmp.Or(productName, bundleName)
+	return cmp.Or(productName, strings.TrimSpace(file.DisplayName), bundleName)
 }
 
 func (a *Server) resolveHostedIconPath(ctx context.Context, file db.HostedFile) string {
@@ -174,7 +171,7 @@ func (a *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	}
 	a.ensureStoreProjections(r.Context())
 	unlock := a.library.LockFilesRead()
-	apps, files, packages, err := hosting.ManifestApps(r.Context(), a.db, id)
+	apps, files, packages, err := hosting.ManifestApps(r.Context(), a.db, id, a.cfg.SharedLibrary)
 	unlock()
 	if err == nil {
 		defer a.trackHostingDelivery(id)()
@@ -280,7 +277,7 @@ func (a *Server) hostedIcon(w http.ResponseWriter, r *http.Request, hostingId, f
 	finishDelivery := func() {}
 	defer func() { finishDelivery() }()
 	defer a.library.LockFilesRead()()
-	hosted, err := a.db.HostedPackage(r.Context(), hostingId, file)
+	hosted, err := a.db.HostedPackage(r.Context(), hostingId, file, a.cfg.SharedLibrary)
 	if err != nil {
 		rawlog.Log("delivery icon lookup error=%s", rawlog.Error(err))
 		deliveryFailure(w, r, err)

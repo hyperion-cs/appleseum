@@ -213,10 +213,17 @@ func TestStoreRoutesLocalUnauthenticatedAndPublicService(t *testing.T) {
 	if details.Source != wire.PackageSourceStore || details.SourceStore != storeindex.DefStoreId {
 		t.Fatalf("expected store source in details, got %+v", details)
 	}
-	if details.CanRename {
-		t.Fatalf("expected CanRename=false for store package, got %+v", details)
+	if details.ProductId != "" || !details.CanRename {
+		t.Fatalf("expected ProductId='' and CanRename=true for standalone store bundle, got %+v", details)
 	}
-	apiJson(t, localClient, localSrv.URL, localState.Csrf, http.MethodPut, "/api/library/details/"+pkgId+"/name", wire.RenamePackageRequest{Name: "Blocked"}, http.StatusConflict, nil)
+	apiJson(t, localClient, localSrv.URL, localState.Csrf, http.MethodPut, "/api/library/details/"+pkgId+"/name", wire.RenamePackageRequest{Name: "Renamed Store App"}, http.StatusOK, &details)
+	if details.CustomName != "Renamed Store App" {
+		t.Fatalf("expected CustomName='Renamed Store App', got %+v", details)
+	}
+	apiJson(t, localClient, localSrv.URL, localState.Csrf, http.MethodPut, "/api/library/details/"+pkgId+"/name", wire.RenamePackageRequest{Name: ""}, http.StatusOK, &details)
+	if details.CustomName != "" {
+		t.Fatalf("expected cleared CustomName='', got %+v", details)
+	}
 
 	// 2. Public mode: anonymous request rejected; service account allowed.
 	pubDir := t.TempDir()
@@ -621,6 +628,12 @@ func TestManifestMimicTitleAndIcon(t *testing.T) {
 	if mimicPkgId == "" {
 		t.Fatal("mimic store download did not finish")
 	}
+	var mimicDetails wire.PackageDetails
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodGet, "/api/library/details/"+mimicPkgId, nil, http.StatusOK, &mimicDetails)
+	if mimicDetails.ProductId != prodId || mimicDetails.CanRename || mimicDetails.CustomName != "" {
+		t.Fatalf("expected store product details ProductId=%q CanRename=false CustomName='', got %+v", prodId, mimicDetails)
+	}
+	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPut, "/api/library/details/"+mimicPkgId+"/name", wire.RenamePackageRequest{Name: "Blocked"}, http.StatusConflict, nil)
 
 	var mimicHosting wire.Hosting
 	apiJson(t, client, httpSrv.URL, state.Csrf, http.MethodPost, "/api/hostings", wire.Selection{Ids: []string{mimicPkgId}}, http.StatusCreated, &mimicHosting)

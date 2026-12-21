@@ -26,7 +26,7 @@ const importData = ref('')
 const fileInput = ref<HTMLInputElement>()
 
 const { code: errorCode } = useErrorMessage()
-const { busy, run } = useAction(errorCode)
+const { running: busyAction, busy, run } = useAction(errorCode)
 
 watch(tab, () => {
   errorCode.value = ''
@@ -79,35 +79,45 @@ function resetTwoFactor() {
 
 const maxDrmKeyFileBytes = 262_144
 
-async function onPickFile(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  if (file.size > maxDrmKeyFileBytes) {
-    errorCode.value = 'invalid_drm_key'
-    return
-  }
-  try {
-    const text = await file.text()
-    if (!alive()) return
-    importData.value = text
-    errorCode.value = ''
-  } catch {
-    if (alive()) errorCode.value = 'invalid_drm_key'
-  }
-}
-
-function submitImport() {
-  if (!importData.value.trim() || busy.value) return
+function importPayload(raw: string, action: 'import' | 'file') {
   return run(async () => {
     const key = await api.post<DrmKeySummary>('/drm-keys/import', {
-      data: importData.value.trim(),
+      data: raw.trim(),
       label: importLabel.value.trim(),
     })
     if (!alive()) return
     emit('acquired', key)
-  })
+  }, action)
+}
+
+async function onPickFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || busy.value) return
+  errorCode.value = ''
+  if (file.size > maxDrmKeyFileBytes) {
+    errorCode.value = 'invalid_drm_key'
+    return
+  }
+  let text: string
+  try {
+    text = await file.text()
+  } catch {
+    if (alive()) errorCode.value = 'invalid_drm_key'
+    return
+  }
+  if (!alive()) return
+  if (!text.trim()) {
+    errorCode.value = 'invalid_drm_key'
+    return
+  }
+  await importPayload(text, 'file')
+}
+
+function submitImport() {
+  if (!importData.value.trim() || busy.value) return
+  return importPayload(importData.value, 'import')
 }
 </script>
 
@@ -223,12 +233,23 @@ function submitImport() {
           {{ errorText(errorCode) }}
         </div>
         <div class="drm-modal-actions">
-          <button type="button" :disabled="busy" @click="fileInput?.click()">
+          <button
+            type="button"
+            :disabled="busy"
+            :aria-busy="busyAction === 'file'"
+            @click="fileInput?.click()"
+          >
+            <span v-if="busyAction === 'file'" class="spinner"></span>
             {{ t.settingsChooseFile }}
           </button>
           <button type="button" :disabled="busy" @click="emit('close')">{{ t.cancel }}</button>
-          <button type="submit" class="primary" :disabled="busy || !importData.trim()">
-            <span v-if="busy" class="spinner"></span>
+          <button
+            type="submit"
+            class="primary"
+            :disabled="busy || !importData.trim()"
+            :aria-busy="busyAction === 'import'"
+          >
+            <span v-if="busyAction === 'import'" class="spinner"></span>
             {{ t.oneTimeDrmAddConfirm }}
           </button>
         </div>

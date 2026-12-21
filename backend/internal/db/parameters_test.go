@@ -62,11 +62,11 @@ func TestSqlParametersKeepInputsLiteral(t *testing.T) {
 	if _, err := s.Library(ctx, scope, page(t, "name", 10, &paging.Key{Id: first, Value: attack})); err != nil {
 		t.Fatal(err)
 	}
-	exports, err := s.ExportRecords(ctx, []string{attack, first})
+	exports, err := s.ExportRecords(ctx, scope, []string{attack, first})
 	if err != nil || len(exports) != 1 || exports[0].Id != first {
 		t.Fatalf("ID list escaped its parameter: %+v, %v", exports, err)
 	}
-	if empty, err := s.ExportRecords(ctx, nil); err != nil || len(empty) != 0 {
+	if empty, err := s.ExportRecords(ctx, scope, nil); err != nil || len(empty) != 0 {
 		t.Fatalf("empty ID list: %+v, %v", empty, err)
 	}
 	hosting := NewId()

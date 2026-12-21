@@ -139,8 +139,8 @@ func Start(ctx context.Context, s *db.Db, p StartParams) (wire.Hosting, error) {
 }
 
 // ManifestApps lists the hosting session's apps with the paths of their files.
-func ManifestApps(ctx context.Context, s *db.Db, hostingId string) ([]applehosting.App, []db.HostedFile, []Package, error) {
-	files, err := s.HostedFiles(ctx, hostingId)
+func ManifestApps(ctx context.Context, s *db.Db, hostingId string, sharedFallback bool) ([]applehosting.App, []db.HostedFile, []Package, error) {
+	files, err := s.HostedFiles(ctx, hostingId, sharedFallback)
 	if err != nil {
 		return nil, nil, nil, err
 	}

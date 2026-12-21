@@ -255,7 +255,7 @@ func New(cfg Config) (app *App, err error) {
 		HttpClient:     cfg.UpdateHttpClient,
 	})
 	a.api = api.New(api.Config{
-		Public: cfg.Public, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError, RawLogPath: rawlog.Path(cfg.DataDir), RawLogCli: cfg.RawLogCli,
+		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError, RawLogPath: rawlog.Path(cfg.DataDir), RawLogCli: cfg.RawLogCli,
 		Install: hosting.Config{
 			Ish: cfg.Ish, Public: cfg.Public, LocalHosts: cfg.Hosts,
 			Resolver: cfg.Resolver, BonjourName: cfg.BonjourName, RemoteHost: cfg.RemoteHost,

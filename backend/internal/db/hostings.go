@@ -41,21 +41,21 @@ func (d *Db) hostingFilter(scope Scope, query string) (string, []any) {
 	if query != "" {
 		owners, ownerArgs := searchIds(hostingSearch, query)
 		packages, packageArgs := searchIds(packageSearch, query)
-		extraConds, extraArgs := d.extraPackageSearchPredicates("p", query)
+		extraConds, extraArgs := d.extraPackageSearchPredicates("p", query, hostingBundleMeta("h2", scope.SharedLibrary))
 		if len(extraConds) == 0 {
 			where += " AND (id IN (" + owners + ") OR id IN (SELECT hosting_id FROM hosting_packages WHERE package_id IN (" + packages + ")))"
 			args = slices.Concat(args, ownerArgs, packageArgs)
 		} else {
 			pkgConds := append([]string{"p.id IN (" + packages + ")"}, extraConds...)
-			where += " AND (id IN (" + owners + ") OR id IN (SELECT hp.hosting_id FROM hosting_packages hp JOIN packages p ON p.id=hp.package_id WHERE " + strings.Join(pkgConds, " OR ") + "))"
+			where += " AND (id IN (" + owners + ") OR id IN (SELECT hp.hosting_id FROM hosting_packages hp JOIN packages p ON p.id=hp.package_id JOIN hostings h2 ON h2.id=hp.hosting_id WHERE " + strings.Join(pkgConds, " OR ") + "))"
 			args = slices.Concat(args, ownerArgs, packageArgs, extraArgs)
 		}
 	}
 	return where, args
 }
 
-func (d *Db) hostingListCte() (string, []any) {
-	dispExpr, dispArgs := d.packageDisplayNameExpr("cand")
+func (d *Db) hostingListCte(sharedFallback bool) (string, []any) {
+	dispExpr, dispArgs := d.packageDisplayNameExpr("cand", hostingBundleMeta("h", sharedFallback))
 	cte := `WITH resolved_hosting_list AS (
   SELECT h.id,h.owner_id,h.owner_name,h.target_dsid,h.target_account,h.auto_stop,h.created_at,
    (SELECT count(*) FROM hosting_packages hp WHERE hp.hosting_id=h.id) AS count,
@@ -75,7 +75,7 @@ func scanHosting(row scanner) (wire.Hosting, error) {
 
 func (d *Db) Hostings(ctx context.Context, scope Scope, q Query) (wire.HostingPage, error) {
 	where, filter := d.hostingFilter(scope, q.Search)
-	cte, cteArgs := d.hostingListCte()
+	cte, cteArgs := d.hostingListCte(scope.SharedLibrary)
 	return readPage(ctx, d.conn, list{
 		cte:     cte,
 		cteArgs: cteArgs,
@@ -88,7 +88,7 @@ func (d *Db) Hostings(ctx context.Context, scope Scope, q Query) (wire.HostingPa
 
 func (d *Db) Hosting(ctx context.Context, scope Scope, id string) (wire.Hosting, error) {
 	where, args := d.hostingFilter(scope, "")
-	cte, cteArgs := d.hostingListCte()
+	cte, cteArgs := d.hostingListCte(scope.SharedLibrary)
 	item, err := scanHosting(d.conn.QueryRowContext(ctx, cte+" SELECT id,name,icon,count,owner_name,target_dsid,target_account,auto_stop,created_at FROM resolved_hosting_list "+where+" AND id=?", slices.Concat(cteArgs, args, []any{id})...))
 	return item, found(err)
 }
@@ -122,12 +122,12 @@ type HostingPackageRow struct {
 }
 
 // HostingPackages loads the packages of multiple hosting sessions ordered identically to hosting_list.
-func (d *Db) HostingPackages(ctx context.Context, hostingIds []string) (map[string][]HostingPackageRow, error) {
+func (d *Db) HostingPackages(ctx context.Context, hostingIds []string, sharedFallback bool) (map[string][]HostingPackageRow, error) {
 	out := make(map[string][]HostingPackageRow, len(hostingIds))
 	if len(hostingIds) == 0 {
 		return out, nil
 	}
-	dispExpr, dispArgs := d.packageDisplayNameExpr("p")
+	dispExpr, dispArgs := d.packageDisplayNameExpr("p", hostingBundleMeta("h", sharedFallback))
 	rows, err := collect(ctx, d.conn, func(row scanner) (HostingPackageRow, error) {
 		var r HostingPackageRow
 		return r, row.Scan(&r.HostingId, &r.Id, &r.Name, &r.DisplayName, &r.Bundle, &r.Source, &r.SourceStore, &r.Version, &r.MinimumOs, &r.ReleasedAt, &r.Icon)
@@ -136,6 +136,7 @@ func (d *Db) HostingPackages(ctx context.Context, hostingIds []string) (map[stri
   p.source_store,COALESCE(NULLIF(p.display_version,''),p.version),p.minimum_os,p.released_at,
   COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_id=p.account_id AND a.app_id=p.app_id),'')
  FROM hosting_packages hp
+ JOIN hostings h ON h.id=hp.hosting_id
  JOIN packages p ON p.id=hp.package_id
  WHERE hp.hosting_id IN (SELECT value FROM json_each(?))
  ORDER BY display_name COLLATE APP_TEXT, p.id`, slices.Concat(dispArgs, []any{jsonArray[string](hostingIds)})...)
@@ -283,6 +284,7 @@ type HostedFile struct {
 	DisplayName               string
 	Source                    wire.PackageSource
 	SourceStore               string
+	ProductId                 string
 	Icon                      string
 	BlobSha256                string
 	Size                      int64
@@ -290,29 +292,31 @@ type HostedFile struct {
 
 func scanHostedFile(row scanner) (HostedFile, error) {
 	var f HostedFile
-	return f, row.Scan(&f.Id, &f.Bundle, &f.Version, &f.Name, &f.DisplayName, &f.Source, &f.SourceStore, &f.Icon, &f.BlobSha256, &f.Size)
+	return f, row.Scan(&f.Id, &f.Bundle, &f.Version, &f.Name, &f.DisplayName, &f.Source, &f.SourceStore, &f.ProductId, &f.Icon, &f.BlobSha256, &f.Size)
 }
 
-func (d *Db) hostedFileQuery(where string) (string, []any) {
-	dispExpr, dispArgs := d.packageDisplayNameExpr("p")
+func (d *Db) hostedFileQuery(where string, sharedFallback bool) (string, []any) {
+	dispExpr, dispArgs := d.packageDisplayNameExpr("p", hostingBundleMeta("h", sharedFallback))
+	prodExpr, prodArgs := d.storeProductIdExpr("p")
 	query := `SELECT p.id,p.bundle,p.version,p.name,` + dispExpr + ` AS display_name,
   CASE WHEN p.source!='' THEN p.source WHEN p.app_id>0 THEN 'appstore' ELSE 'import' END,
-  p.source_store,
+  p.source_store,` + prodExpr + `,
   COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_id=p.account_id AND a.app_id=p.app_id),''),
   p.blob_sha256,p.size
  FROM ready_packages p
  JOIN hosting_packages hp ON hp.package_id=p.id
+ JOIN hostings h ON h.id=hp.hosting_id
  WHERE ` + where
-	return query, dispArgs
+	return query, slices.Concat(dispArgs, prodArgs)
 }
 
-func (d *Db) HostedFiles(ctx context.Context, hostingId string) ([]HostedFile, error) {
-	query, dispArgs := d.hostedFileQuery("hp.hosting_id=? ORDER BY display_name COLLATE APP_TEXT, p.id")
+func (d *Db) HostedFiles(ctx context.Context, hostingId string, sharedFallback bool) ([]HostedFile, error) {
+	query, dispArgs := d.hostedFileQuery("hp.hosting_id=? ORDER BY display_name COLLATE APP_TEXT, p.id", sharedFallback)
 	return collect(ctx, d.conn, scanHostedFile, query, slices.Concat(dispArgs, []any{hostingId})...)
 }
 
-func (d *Db) HostedPackage(ctx context.Context, hostingId, fileId string) (HostedFile, error) {
-	query, dispArgs := d.hostedFileQuery("hp.hosting_id=? AND hp.package_id=?")
+func (d *Db) HostedPackage(ctx context.Context, hostingId, fileId string, sharedFallback bool) (HostedFile, error) {
+	query, dispArgs := d.hostedFileQuery("hp.hosting_id=? AND hp.package_id=?", sharedFallback)
 	item, err := scanHostedFile(d.conn.QueryRowContext(ctx, query, slices.Concat(dispArgs, []any{hostingId, fileId})...))
 	return item, found(err)
 }

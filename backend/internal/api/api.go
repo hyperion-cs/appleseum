@@ -39,7 +39,7 @@ const (
 )
 
 type Config struct {
-	Public, Admin, StoreAdmin bool
+	Public, SharedLibrary, Admin, StoreAdmin bool
 	UrlPrefix                 string
 	// StoreAdminService manages store repositories when StoreAdmin is true.
 	StoreAdminService *storeadmin.Service

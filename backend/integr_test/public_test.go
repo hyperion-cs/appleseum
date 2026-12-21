@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -945,32 +946,145 @@ func TestPublicModeCapsPageSizeAt256(t *testing.T) {
 	user.request("POST", "/api/catalog/1/versions", wire.VersionPageRequest{Limit: wire.PublicMaxPageSize + 1}, 400, nil)
 }
 
-func TestPublicModeAllowsRenameOnlyForRoot(t *testing.T) {
+func TestPublicModePrivatePerOwnerRename(t *testing.T) {
 	app, ts, _ := publicApp(t)
-	user, root := newBrowser(t, ts), newBrowser(t, ts)
-	user.login("one@example.test", "fixture")
+	one, two, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
+	one.login("one@example.test", "fixture")
+	two.login("two@example.test", "fixture")
 	root.login("root@appleseum", app.ServicePassword())
 
 	raw, _ := buildStoreFixtureIpa(t, "com.example.pubrename", "Public App", "1.0", "1")
-	r := importRequest(t, ts.URL, user.csrf, "pub.ipa", raw)
-	r.Host = publicHost
-	r.Header.Set("Origin", "https://"+publicHost)
-	id := doImport(t, user.client, r, 201)
+	uploadFor := func(b *browser) string {
+		r := importRequest(t, ts.URL, b.csrf, "pub.ipa", raw)
+		r.Host = publicHost
+		r.Header.Set("Origin", "https://"+publicHost)
+		return doImport(t, b.client, r, 201)
+	}
+	idOne := uploadFor(one)
+	idTwo := uploadFor(two)
 
 	var details wire.PackageDetails
-	user.request("GET", "/api/library/details/"+id, nil, 200, &details)
-	if details.CanRename {
-		t.Fatal("expected CanRename=false for regular public user")
+	one.request("GET", "/api/library/details/"+idOne, nil, 200, &details)
+	if !details.CanRename || details.CustomName != "" {
+		t.Fatalf("expected CanRename=true and empty CustomName for public user, got %+v", details)
 	}
-	user.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "User Name"}, 403, nil)
+	one.request("PUT", "/api/library/details/"+idOne+"/name", wire.RenamePackageRequest{Name: "One Name"}, 200, &details)
+	if details.CustomName != "One Name" {
+		t.Fatalf("expected CustomName='One Name', got %+v", details)
+	}
 
-	root.request("GET", "/api/library/details/"+id, nil, 200, &details)
-	if !details.CanRename {
-		t.Fatal("expected CanRename=true for public root account")
+	// Other user and root stay isolated from One's rename in private public mode.
+	two.request("GET", "/api/library/details/"+idTwo, nil, 200, &details)
+	if details.CustomName != "" {
+		t.Fatalf("expected user two unaffected, got %+v", details)
 	}
-	root.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Root Name"}, 200, &details)
+	root.request("PUT", "/api/library/details/"+idOne+"/name", wire.RenamePackageRequest{Name: "Root Name"}, 200, &details)
 	if details.CustomName != "Root Name" {
-		t.Fatalf("expected CustomName='Root Name', got %+v", details)
+		t.Fatalf("expected root CustomName='Root Name', got %+v", details)
+	}
+	one.request("GET", "/api/library/details/"+idOne, nil, 200, &details)
+	if details.CustomName != "One Name" {
+		t.Fatalf("expected root rename not to leak into private user library, got %+v", details)
+	}
+	two.request("GET", "/api/library/details/"+idTwo, nil, 200, &details)
+	if details.CustomName != "" {
+		t.Fatalf("expected root rename not to leak into user two library, got %+v", details)
+	}
+
+	// Export filename, preflight, hostings list (including root view), and manifest use One's name.
+	var exp wire.FileExport
+	one.request("POST", "/api/library/export", wire.ExportRequest{Ids: []string{idOne}, Mode: wire.ExportPortable}, 201, &exp)
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+exp.Url, nil)
+	req.Host = publicHost
+	resp, err := one.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	_, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+	if err != nil || params["filename"] != "One Name_1.0.ipa" {
+		t.Fatalf("unexpected exported filename %q err=%v", params["filename"], err)
+	}
+
+	var preflight wire.HostingPreflight
+	one.request("POST", "/api/hostings/preflight", wire.Selection{Ids: []string{idOne}}, 200, &preflight)
+	if len(preflight.Items) != 1 || preflight.Items[0].Name != "One Name" {
+		t.Fatalf("unexpected preflight items: %+v", preflight.Items)
+	}
+
+	var started wire.Hosting
+	one.request("POST", "/api/hostings", wire.HostingRequest{Ids: []string{idOne}}, 201, &started)
+	if started.Name != "One Name" {
+		t.Fatalf("expected hosting name 'One Name', got %+v", started)
+	}
+	var rootHostings wire.HostingPage
+	root.request("GET", "/api/hostings", nil, 200, &rootHostings)
+	if len(rootHostings.Items) != 1 || rootHostings.Items[0].Name != "One Name" {
+		t.Fatalf("expected root to see user hosting with owner's name, got %+v", rootHostings.Items)
+	}
+	mReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/manifests/"+started.Id+".plist", nil)
+	mReq.Host = publicHost
+	mResp, err := one.client.Do(mReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBody, err := io.ReadAll(mResp.Body)
+	mResp.Body.Close()
+	if err != nil || mResp.StatusCode != 200 || !strings.Contains(string(manifestBody), "One Name") || strings.Contains(string(manifestBody), "Root Name") {
+		t.Fatalf("unexpected manifest status=%d err=%v body:\n%s", mResp.StatusCode, err, manifestBody)
+	}
+}
+
+func TestPublicSharedLibraryRenameFallbackAndOverride(t *testing.T) {
+	app, ts, _ := publicAppWithSharedApps(t, true)
+	one, two, root := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
+	one.login("one@example.test", "fixture")
+	two.login("two@example.test", "fixture")
+	root.login("root@appleseum", app.ServicePassword())
+
+	raw, _ := buildStoreFixtureIpa(t, "com.example.sharedrename", "Orig Shared", "1.0", "1")
+	r := importRequest(t, ts.URL, two.csrf, "shared.ipa", raw)
+	r.Host = publicHost
+	r.Header.Set("Origin", "https://"+publicHost)
+	id := doImport(t, two.client, r, 201)
+
+	var details wire.PackageDetails
+	// Root sets the global default inherited by all users in shared-library mode.
+	root.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Root Shared"}, 200, &details)
+	if details.CustomName != "Root Shared" {
+		t.Fatalf("expected root CustomName='Root Shared', got %+v", details)
+	}
+	one.request("GET", "/api/library/details/"+id, nil, 200, &details)
+	if !details.CanRename || details.CustomName != "Root Shared" {
+		t.Fatalf("expected user one to inherit root name and allow rename of foreign package, got %+v", details)
+	}
+
+	// User one overrides root's name back to the original IPA name; it must persist as a personal override.
+	one.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Orig Shared"}, 200, &details)
+	if details.CustomName != "Orig Shared" {
+		t.Fatalf("expected personal override 'Orig Shared' over root default, got %+v", details)
+	}
+	two.request("GET", "/api/library/details/"+id, nil, 200, &details)
+	if details.CustomName != "Root Shared" {
+		t.Fatalf("expected user two unaffected by user one's override, got %+v", details)
+	}
+
+	// Saving root's current name clears the personal override so future root edits are inherited again.
+	one.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "  Root Shared  "}, 200, &details)
+	if details.CustomName != "Root Shared" {
+		t.Fatalf("expected 'Root Shared' after reset, got %+v", details)
+	}
+	root.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "Root Shared V2"}, 200, &details)
+	one.request("GET", "/api/library/details/"+id, nil, 200, &details)
+	if details.CustomName != "Root Shared V2" {
+		t.Fatalf("expected user one to inherit updated root name after clearing override, got %+v", details)
+	}
+
+	// Personal override followed by whitespace clears back to root's default.
+	one.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "One Alias"}, 200, &details)
+	one.request("PUT", "/api/library/details/"+id+"/name", wire.RenamePackageRequest{Name: "   "}, 200, &details)
+	if details.CustomName != "Root Shared V2" {
+		t.Fatalf("expected empty rename to revert to root default, got %+v", details)
 	}
 }
 

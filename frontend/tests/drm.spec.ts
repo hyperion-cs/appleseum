@@ -118,6 +118,37 @@ for (const width of [390, 1_280]) {
     await delDialog.getByRole('button', { name: 'Удалить', exact: true }).click()
     await expect(delDialog).toHaveCount(0)
     await expect(page.getByText('Second Account', { exact: true })).toHaveCount(0)
+
+    // Auto-import from a JSON file keeps the optional label and avoids populating the textarea.
+    await page.getByRole('button', { name: 'Добавить ключ', exact: true }).click()
+    const fileDialog = page.getByRole('dialog', { name: 'Добавить DRM-ключ', exact: true })
+    await fileDialog.getByRole('button', { name: 'Добавить ключ вручную', exact: true }).click()
+    const fileInput = fileDialog.locator('input[type="file"]')
+    const textarea = fileDialog.getByLabel('Содержимое ключа', { exact: true })
+    await fileInput.setInputFiles({
+      name: 'empty.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('   '),
+    })
+    await expect(fileDialog.getByRole('alert')).toBeVisible()
+    await expect(textarea).toHaveValue('')
+
+    await fileDialog.getByLabel('Метка аккаунта (необязательно)', { exact: true }).fill('File Key')
+    await fileInput.setInputFiles({
+      name: 'drm-key.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          v: 1,
+          dsid: '55443322',
+          user: '11223344',
+          keys: [{ id: 7, key: 'ffeeddccbbaa99887766554433221100' }],
+          label: 'ignored@example.test',
+        }),
+      ),
+    })
+    await expect(fileDialog).toHaveCount(0)
+    await expect(page.getByText('File Key', { exact: true })).toBeVisible()
   })
 }
 
@@ -209,7 +240,7 @@ test('package details dialog displays live DRM verification result on priv box',
     .getByRole('checkbox', { name: 'Example App', exact: true })
     .click()
   await page.getByRole('button', { name: 'Детали', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Example App', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Детали приложения', exact: true })
   await dialog.getByRole('button', { name: /Анализатор SINF/ }).click()
   await expect(dialog.getByText('проверено DRM-ключом', { exact: false })).toBeVisible()
 })

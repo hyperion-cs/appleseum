@@ -81,30 +81,38 @@ func prefixAlias(alias string) string {
 	return alias + "."
 }
 
+func storeBundleSubqueryCols(sourceStoreExpr, bundleExpr, tableAlias, selectExpr, def string) (string, []any) {
+	sub := "(SELECT " + selectExpr + " FROM store_index_bundles " + tableAlias +
+		" WHERE " + tableAlias + ".bundle_id=" + bundleExpr +
+		" AND (" + tableAlias + ".store_id=" + sourceStoreExpr + " OR (? != '' AND " + tableAlias + ".store_id=?))" +
+		" ORDER BY CASE WHEN " + tableAlias + ".store_id=" + sourceStoreExpr + " THEN 0 ELSE 1 END LIMIT 1)"
+	return sub, []any{def, def}
+}
+
 func storeBundleSubquery(alias, tableAlias, selectExpr, def string) (string, []any) {
 	p := prefixAlias(alias)
-	sub := "(SELECT " + selectExpr + " FROM store_index_bundles " + tableAlias +
-		" WHERE " + tableAlias + ".bundle_id=" + p + "bundle" +
-		" AND (" + tableAlias + ".store_id=" + p + "source_store OR (? != '' AND " + tableAlias + ".store_id=?))" +
-		" ORDER BY CASE WHEN " + tableAlias + ".store_id=" + p + "source_store THEN 0 ELSE 1 END LIMIT 1)"
-	return sub, []any{def, def}
+	return storeBundleSubqueryCols(p+"source_store", p+"bundle", tableAlias, selectExpr, def)
+}
+
+func (d *Db) storeProductIdFor(sourceExpr, sourceStoreExpr, bundleExpr string) (string, []any) {
+	sub, args := storeBundleSubqueryCols(sourceStoreExpr, bundleExpr, "sb", "sb.product_id", d.fallbackStore())
+	expr := "CASE WHEN " + sourceExpr + "='store' AND COALESCE(" + bundleExpr + ",'')!='' THEN COALESCE(" + sub + ",'') ELSE '' END"
+	return expr, args
 }
 
 func (d *Db) storeProductIdExpr(alias string) (string, []any) {
 	p := prefixAlias(alias)
-	sub, args := storeBundleSubquery(alias, "sb", "sb.product_id", d.fallbackStore())
-	expr := "CASE WHEN " + p + "source='store' AND " + p + "bundle!='' THEN COALESCE(" + sub + ",'') ELSE '' END"
-	return expr, args
+	return d.storeProductIdFor(p+"source", p+"source_store", p+"bundle")
 }
 
 // packageDisplayNameExpr resolves the display name for a package: store product name
-// for Store apps when available, or user-defined custom_name from bundle_meta otherwise.
-func (d *Db) packageDisplayNameExpr(alias string) (string, []any) {
+// for Store products when available, or user-defined custom_name from bundle_meta otherwise.
+func (d *Db) packageDisplayNameExpr(alias string, ref bundleMetaRef) (string, []any) {
 	p := prefixAlias(alias)
-	sub, args := storeBundleSubquery(alias, "sb", "CASE WHEN sb.product_id!='' AND sb.display_name!='' THEN sb.display_name ELSE "+p+"name END", d.fallbackStore())
-	custom := bundleCustomNameSubquery(p + "bundle")
-	expr := "CASE WHEN " + p + "source='store' AND " + p + "bundle!='' THEN COALESCE(" + sub + "," + p + "name) WHEN " + p + "bundle!='' THEN COALESCE(NULLIF(" + custom + ",'')," + p + "name) ELSE " + p + "name END"
-	return expr, args
+	sub, args := storeBundleSubquery(alias, "sb", "CASE WHEN sb.product_id!='' THEN COALESCE(NULLIF(sb.display_name,''),COALESCE("+p+"name,'')) END", d.fallbackStore())
+	custom, customArgs := bundleCustomNameSubquery(p+"bundle", ref)
+	expr := "CASE WHEN " + p + "bundle='' THEN " + p + "name ELSE COALESCE(CASE WHEN " + p + "source='store' THEN " + sub + " END,NULLIF(" + custom + ",'')," + p + "name) END"
+	return expr, slices.Concat(args, customArgs)
 }
 
 func (d *Db) groupKeyExpr(alias string) (string, []any) {
@@ -159,7 +167,7 @@ func storeBundleMatchPredicate(alias string, q searchnorm.Query, defStore string
 	return pred, slices.Concat(subArgs, args)
 }
 
-func (d *Db) extraPackageSearchPredicates(alias, query string) ([]string, []any) {
+func (d *Db) extraPackageSearchPredicates(alias, query string, ref bundleMetaRef) ([]string, []any) {
 	q := searchnorm.PrepareQuery(query)
 	var conds []string
 	var args []any
@@ -167,20 +175,20 @@ func (d *Db) extraPackageSearchPredicates(alias, query string) ([]string, []any)
 		conds = append(conds, storePred)
 		args = append(args, storeArgs...)
 	}
-	if metaPred, metaArgs := bundleMetaMatchPredicate(alias, q); metaPred != "0" {
+	if metaPred, metaArgs := d.bundleMetaMatchPredicate(alias, q, ref); metaPred != "0" {
 		conds = append(conds, metaPred)
 		args = append(args, metaArgs...)
 	}
 	return conds, args
 }
 
-func (d *Db) librarySearchFilter(where string, args []any, query string) (string, []any) {
+func (d *Db) librarySearchFilter(where string, args []any, query string, ref bundleMetaRef) (string, []any) {
 	if query == "" {
 		return where, args
 	}
 	ids, ftsArgs := searchIds(packageSearch, query)
 	conds := []string{"id IN (" + ids + ")"}
-	extraConds, extraArgs := d.extraPackageSearchPredicates("", query)
+	extraConds, extraArgs := d.extraPackageSearchPredicates("", query, ref)
 	conds = append(conds, extraConds...)
 	allArgs := slices.Concat(args, ftsArgs, extraArgs)
 	if len(conds) == 1 {

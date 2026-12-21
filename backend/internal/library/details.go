@@ -50,25 +50,36 @@ func (s *Service) Details(ctx context.Context, scope db.Scope, mine bool, id str
 	return s.attachPackageVersions(ctx, scope, mine, row.Id, details)
 }
 
-// Rename sets or clears a user-defined display name for a non-store bundle in the library.
+// Rename sets or clears a user-defined display name for a non-product bundle in the library.
 func (s *Service) Rename(ctx context.Context, scope db.Scope, mine bool, id, name string, auth DetailsAuth) (wire.PackageDetails, error) {
 	if auth.Clear != nil {
 		defer auth.Clear()
 	}
-	if !scope.ManagesAll() {
+	if !scope.CanRename() {
 		return wire.PackageDetails{}, fault.ReadOnly
 	}
 	row, err := s.db.PackageDetailRecord(ctx, scope, id)
 	if err != nil {
 		return wire.PackageDetails{}, err
 	}
-	if row.Status != wire.Done || row.Source == wire.PackageSourceStore || row.Bundle == "" {
+	if row.Status != wire.Done || row.ProductId != "" || row.Bundle == "" {
 		return wire.PackageDetails{}, fault.ActionUnavailable
 	}
-	if strings.TrimSpace(name) == strings.TrimSpace(row.Name) {
-		name = ""
+	trimmed := strings.TrimSpace(name)
+	defName := strings.TrimSpace(row.Name)
+	if scope.Public && !scope.Service && scope.SharedLibrary {
+		rootName, err := s.db.BundleRootCustomName(ctx, row.Bundle)
+		if err != nil {
+			return wire.PackageDetails{}, err
+		}
+		if rootName = strings.TrimSpace(rootName); rootName != "" {
+			defName = rootName
+		}
 	}
-	if err := s.db.SetBundleCustomName(ctx, row.Bundle, name); err != nil {
+	if trimmed == defName {
+		trimmed = ""
+	}
+	if err := s.db.SetBundleCustomName(ctx, scope, row.Bundle, trimmed); err != nil {
 		return wire.PackageDetails{}, err
 	}
 	auth.Clear = nil

@@ -13,6 +13,8 @@ const emit = defineEmits<{
   close: []
 }>()
 
+const maxDeviceFileBytes = 262_144
+
 const alive = useAlive()
 const fileInput = ref<HTMLInputElement>()
 const importData = ref('')
@@ -27,24 +29,44 @@ function createDevice() {
   }, 'create')
 }
 
-function submitImport() {
-  if (!importData.value.trim()) return
+function importPayload(raw: string, action: 'import' | 'file') {
   return run(async () => {
     const res = await api.post<DeviceImportResult>('/admin/devices/import', {
-      data: importData.value,
+      data: raw,
     })
     if (!alive()) return
     emit('imported', res.items)
-  }, 'import')
+  }, action)
+}
+
+function submitImport() {
+  if (!importData.value.trim()) return
+  return importPayload(importData.value, 'import')
 }
 
 async function onFileSelected(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
-  importData.value = await file.text()
+  if (!file || busy.value) return
   errorCode.value = ''
+  if (file.size > maxDeviceFileBytes) {
+    errorCode.value = 'invalid_device_data'
+    return
+  }
+  let text: string
+  try {
+    text = await file.text()
+  } catch {
+    if (alive()) errorCode.value = 'invalid_device_data'
+    return
+  }
+  if (!alive()) return
+  if (!text.trim()) {
+    errorCode.value = 'invalid_device_data'
+    return
+  }
+  await importPayload(text, 'file')
 }
 
 function close() {
@@ -88,7 +110,13 @@ function close() {
         />
         <p v-if="errorCode" class="device-add-error" role="alert">{{ error }}</p>
         <div class="device-add-actions">
-          <button type="button" :disabled="busy" @click="fileInput?.click()">
+          <button
+            type="button"
+            :disabled="busy"
+            :aria-busy="busyAction === 'file'"
+            @click="fileInput?.click()"
+          >
+            <span v-if="busyAction === 'file'" class="spinner"></span>
             {{ t.settingsChooseFile }}
           </button>
           <button
