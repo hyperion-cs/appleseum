@@ -108,4 +108,12 @@ assert(
     ),
   ),
 );
+const reducedMotion = css.match(
+  /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{([\s\S]*?\n)\}/,
+);
+assert(reducedMotion, "prefers-reduced-motion: reduce block missing");
+assert(
+  /\banimation:\s*none\s*!important\b/.test(reducedMotion[1]),
+  "prefers-reduced-motion: reduce must disable animations",
+);
 console.log("Theme tokens, contrast and UI wording checks passed");

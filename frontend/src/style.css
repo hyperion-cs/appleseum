@@ -867,7 +867,7 @@ th:nth-child(2) {
   *,
   *:before,
   *:after {
-    animation-duration: 0.01ms !important;
+    animation: none !important;
     transition: none !important;
   }
 }
