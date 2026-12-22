@@ -19,6 +19,10 @@ const (
 
 var current atomic.Pointer[recorder]
 var lifecycle sync.Mutex
+var logEpoch atomic.Uint64
+
+// Epoch advances on every log start and active clear so periodic samplers can emit a fresh baseline.
+func Epoch() uint64 { return logEpoch.Load() }
 
 var (
 	startupActive   atomic.Bool
@@ -160,6 +164,7 @@ func Clear(path string) error {
 		if joined := errors.Join(removeErr, closeErr, reopenErr); joined != nil {
 			return joined
 		}
+		logEpoch.Add(1)
 		r.log("raw log cleared")
 		r.writeHeader(true)
 		r.collectEnvironment()
@@ -221,6 +226,7 @@ func startLocked(path string) (func() error, error) {
 		started: time.Now(),
 		output:  &rotatingFile{path: abs, file: f, limit: maxBytes, redirect: redirect, restore: restore},
 	}
+	logEpoch.Add(1)
 	current.Store(r)
 	r.start(empty)
 	return r.close, nil

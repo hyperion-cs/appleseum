@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createMultiTap } from '../src/composables/useMultiTap.ts'
 
-test('createMultiTap triggers on 5 rapid taps and resets after pauses or manual reset', () => {
+test('createMultiTap triggers on 3 rapid taps and resets after pauses or manual reset', () => {
   let time = 1_000
   let triggers = 0
   const { tap, reset } = createMultiTap(
-    5,
+    3,
     2_000,
     () => {
       triggers++
@@ -14,7 +14,7 @@ test('createMultiTap triggers on 5 rapid taps and resets after pauses or manual 
     () => time,
   )
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     time += 200
     tap()
   }
@@ -24,18 +24,16 @@ test('createMultiTap triggers on 5 rapid taps and resets after pauses or manual 
   tap()
   assert.equal(triggers, 0)
 
-  for (let i = 0; i < 3; i++) {
-    time += 200
-    tap()
-  }
+  time += 200
+  tap()
   assert.equal(triggers, 0)
 
   time += 200
   tap()
   assert.equal(triggers, 1)
 
-  // Subsequent trigger requires a fresh sequence of 5 taps.
-  for (let i = 0; i < 4; i++) {
+  // Subsequent trigger requires a fresh sequence of 3 taps.
+  for (let i = 0; i < 2; i++) {
     time += 100
     tap()
   }
@@ -46,7 +44,7 @@ test('createMultiTap triggers on 5 rapid taps and resets after pauses or manual 
   tap()
   assert.equal(triggers, 1)
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     time += 100
     tap()
   }

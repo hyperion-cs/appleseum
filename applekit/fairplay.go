@@ -99,9 +99,15 @@ func (a *Authenticator) FetchFairPlayKeys(ctx context.Context, c *Client, machin
 	defer clear(body)
 
 	var fields map[string]any
+	decodeFailed := false
 	if _, err := plist.Unmarshal(body, &fields); err != nil {
+		decodeFailed = true
 		if response.StatusCode == http.StatusOK {
-			return FairPlayAccountKeys{}, fmt.Errorf("parse machine authorization plist: %w", err)
+			return FairPlayAccountKeys{}, &httpx.DiagnosticError{
+				Message: fmt.Sprintf("parse machine authorization plist: %v", err),
+				Detail:  fmt.Sprintf("machine_auth reason=invalid_plist status=%d body=%s bytes=%d", response.StatusCode, httpx.BodyFormat(body), len(body)),
+				Err:     err,
+			}
 		}
 	} else {
 		if keybagBytes, ok := fields["keybag"].([]byte); ok {
@@ -113,6 +119,10 @@ func (a *Authenticator) FetchFairPlayKeys(ctx context.Context, c *Client, machin
 	}
 
 	if err := classifyMachineAuthorizationError(response.StatusCode, fields); err != nil {
+		var diag *httpx.DiagnosticError
+		if decodeFailed && errors.As(err, &diag) {
+			diag.Detail += fmt.Sprintf(" body=%s bytes=%d", httpx.BodyFormat(body), len(body))
+		}
 		return FairPlayAccountKeys{}, err
 	}
 
@@ -166,7 +176,11 @@ func machineAuthorizationKeybag(fields map[string]any) ([]byte, error) {
 	if status, ok := plistutil.Int64(fields["status"]); ok && status == 0 {
 		return nil, ErrAccountDrmKeysAbsent
 	}
-	return nil, errors.New("machine authorization succeeded without keybag")
+	detail := "machine_auth reason=missing_keybag"
+	if status, ok := plistutil.Int64(fields["status"]); ok {
+		detail += " failure=" + fmt.Sprint(status)
+	}
+	return nil, &httpx.DiagnosticError{Message: "machine authorization succeeded without keybag", Detail: detail}
 }
 
 func classifyMachineAuthorizationError(status int, fields map[string]any) error {
@@ -191,13 +205,24 @@ func classifyMachineAuthorizationError(status int, fields map[string]any) error 
 		strings.Contains(message, "authorization limit") {
 		return ErrMachineAuthorizationLimit
 	}
+	if status == http.StatusOK && failureType == "" {
+		return nil
+	}
+	reason, msg := "failure_type", fmt.Sprintf("machine authorization failed (failureType %q)", failureType)
 	if status != http.StatusOK {
-		return fmt.Errorf("machine authorization HTTP %d (failureType %q)", status, failureType)
+		reason, msg = "http", fmt.Sprintf("machine authorization HTTP %d (failureType %q)", status, failureType)
 	}
-	if failureType != "" {
-		return fmt.Errorf("machine authorization failed (failureType %q)", failureType)
+	detail := fmt.Sprintf("machine_auth reason=%s status=%d", reason, status)
+	if ft := httpx.SafeToken(failureType, 32); ft != "" {
+		detail += " failure=" + ft
 	}
-	return nil
+	if stringValue(fields["customerMessage"]) != "" {
+		detail += " has_msg=true"
+	}
+	if _, ok := fields["dialog"].(map[string]any); ok {
+		detail += " has_dialog=true"
+	}
+	return &httpx.DiagnosticError{Message: msg, Detail: detail}
 }
 
 func stringValue(v any) string {

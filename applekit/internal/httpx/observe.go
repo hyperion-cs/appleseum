@@ -19,6 +19,7 @@ const (
 // Host retains any explicit port; Path is escaped and excludes the query.
 // DurationMs ends at response headers, not completion of the body.
 type RequestEvent struct {
+	Operation     string
 	Method        string
 	Host          string
 	Path          string
@@ -90,6 +91,17 @@ func (b *observedBody) Read(p []byte) (int, error) {
 func (b *observedBody) Close() error { err := b.ReadCloser.Close(); b.finish(); return err }
 
 type observerKey struct{}
+type operationKey struct{}
+
+// WithOperation attaches a short static operation label to outgoing Apple requests.
+func WithOperation(ctx context.Context, op string) context.Context {
+	return context.WithValue(ctx, operationKey{}, op)
+}
+
+func operationFromContext(ctx context.Context) string {
+	op, _ := ctx.Value(operationKey{}).(string)
+	return op
+}
 
 type requestObserver struct {
 	observe      func(RequestEvent)
@@ -140,7 +152,7 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if path == "" {
 		path = "/"
 	}
-	event := RequestEvent{Method: req.Method, Host: req.URL.Host, Path: path, DurationMs: time.Since(start).Milliseconds()}
+	event := RequestEvent{Operation: operationFromContext(req.Context()), Method: req.Method, Host: req.URL.Host, Path: path, DurationMs: time.Since(start).Milliseconds()}
 	if resp != nil {
 		event.Status = resp.StatusCode
 	}

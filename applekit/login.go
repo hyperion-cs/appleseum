@@ -124,7 +124,12 @@ func (a *Authenticator) SignIn(ctx context.Context, appleId, password, code stri
 				if errors.As(err, &flowError) {
 					stage = flowError.Stage
 				}
-				err = storekit.NewLoginError(stage, err)
+				diagnostic = storekit.NewLoginError(stage, err)
+				err = diagnostic
+			}
+			if a.state != nil && diagnostic.Model == "" {
+				p := a.options.platform()
+				diagnostic.Model, diagnostic.OsVersion, diagnostic.Build, diagnostic.Darwin = p.Model, p.Version, p.Build, p.Darwin
 			}
 		}
 	}()

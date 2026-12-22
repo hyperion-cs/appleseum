@@ -24,8 +24,13 @@ type LoginError struct {
 	Status     int
 	Failure    string
 	Message    string
+	Action     string
 	BodyFormat string
 	BodyBytes  int
+	Model      string
+	OsVersion  string
+	Build      string
+	Darwin     string
 	cause      error
 }
 
@@ -33,6 +38,23 @@ func (e *LoginError) Error() string {
 	text := fmt.Sprintf("stage=%s reason=%s status=%d failure=%s message=%s", e.Stage, e.Reason, e.Status, e.Failure, e.Message)
 	if e.BodyFormat != "" {
 		text += fmt.Sprintf(" body=%s bytes=%d", e.BodyFormat, e.BodyBytes)
+	}
+	return text
+}
+
+func (e *LoginError) Diagnostic() string {
+	text := "login " + e.Error()
+	if e.Action != "" {
+		text += " action=" + e.Action
+	}
+	if e.Model != "" {
+		text += fmt.Sprintf(" model=%s os=%s build=%s darwin=%s", e.Model, e.OsVersion, e.Build, e.Darwin)
+	}
+	if e.BodyFormat == "" {
+		var d *httpx.DiagnosticError
+		if errors.As(e.cause, &d) && d.Detail != "" {
+			text += " " + d.Detail
+		}
 	}
 	return text
 }
@@ -103,6 +125,9 @@ func NewLoginError(stage string, err error) *LoginError {
 		if native.ResultCode != nil {
 			result.Failure = fmt.Sprint(*native.ResultCode)
 		}
+		result.Action = native.Action
+		result.BodyFormat = native.BodyFormat
+		result.BodyBytes = native.BodyBytes
 	}
 	return result
 }

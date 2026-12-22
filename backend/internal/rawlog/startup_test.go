@@ -99,13 +99,13 @@ func TestDynamicHandlerAndWatchActivateOnLateStart(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/profile", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	handler := Handler(mux)
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/profile", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("disabled handler status = %d, want 200", rec.Code)
 	}
@@ -127,7 +127,7 @@ func TestDynamicHandlerAndWatchActivateOnLateStart(t *testing.T) {
 	}
 
 	rec2 := httptest.NewRecorder()
-	handler.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	handler.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/profile", nil))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("enabled handler status = %d, want 200", rec2.Code)
 	}
@@ -139,7 +139,7 @@ func TestDynamicHandlerAndWatchActivateOnLateStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "HTTP GET /api/health status=200") {
+	if !strings.Contains(string(data), "HTTP GET /api/profile status=200") {
 		t.Fatalf("late-started handler did not log request: %s", data)
 	}
 
@@ -250,5 +250,31 @@ func TestPrivacySanitizers(t *testing.T) {
 	appleseumDns := Error(&net.DNSError{Name: "appleseum.local", Server: "192.168.1.1:53"})
 	if !strings.Contains(appleseumDns, `name="appleseum.local"`) {
 		t.Fatalf("appleseum.local was unexpectedly redacted: %s", appleseumDns)
+	}
+}
+
+func TestEpochAdvancesOnStartAndActiveClear(t *testing.T) {
+	defer ResetStartup()
+	defer Close()
+
+	path := Path(t.TempDir())
+	before := Epoch()
+	closeLog, err := Start(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterStart := Epoch()
+	if afterStart <= before {
+		t.Fatalf("Epoch() did not advance on Start: before=%d after=%d", before, afterStart)
+	}
+	if err := Clear(path); err != nil {
+		t.Fatal(err)
+	}
+	afterClear := Epoch()
+	if afterClear <= afterStart {
+		t.Fatalf("Epoch() did not advance on active Clear: before=%d after=%d", afterStart, afterClear)
+	}
+	if err := closeLog(); err != nil {
+		t.Fatal(err)
 	}
 }

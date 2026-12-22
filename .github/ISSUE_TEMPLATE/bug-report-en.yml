@@ -76,7 +76,7 @@ body:
         Attach `debug.log` as a file (click below this field to select the file or drag and drop it here — do not paste its text).
 
         How to get `debug.log`:
-        - In the web UI (in public mode — only under `root`): quickly tap/click the **Appleseum** logo in the top-left corner 5 times → enable "Record debug.log" → reproduce the problem → tap/click the logo 5 times again and click "Download";
+        - In the web UI (in public mode — only under `root`): quickly tap/click the **Appleseum** logo in the top-left corner 3 times → enable "Record debug.log" → reproduce the problem → tap/click the logo 3 times again and click "Download";
         - Via terminal: start with `--debug=raw` → reproduce the problem → grab `logs/debug.log` from the data directory (printed at startup or set via `--data`).
 
         If collecting `debug.log` is not possible (e.g., an install or startup failure), write the reason here and attach terminal output (if any).

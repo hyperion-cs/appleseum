@@ -41,7 +41,7 @@ func (s *Session) VersionInfo(ctx context.Context, appId int64, versionId string
 	}
 	// Keep the session's HTTPS connection pool across versions.
 	client := &http.Client{Transport: s.Client.Transport, Jar: s.Client.Jar}
-	return readRemoteVersion(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform()), client, asString(item["URL"]), progress)
+	return readRemoteVersion(httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform()), "ipa_metadata"), client, asString(item["URL"]), progress)
 }
 
 type ipaRangeReader struct {

@@ -64,7 +64,7 @@ func (s Service) VerifyTrustedDeviceCode(ctx context.Context, session SessionDat
 func (s Service) requestPhoneCode(ctx context.Context, session SessionData, cpd map[string]any) (int, error) {
 	phoneId := 1
 	send := func(id int) (int, http.Header, []byte, error) {
-		return s.doPhoneRequest(ctx, session, cpd, http.MethodPut, phoneVerifyEndpoint, map[string]any{
+		return s.doPhoneRequest(ctx, session, cpd, "twofactor_sms_send", http.MethodPut, phoneVerifyEndpoint, map[string]any{
 			"phoneNumber": map[string]any{"id": id},
 			"mode":        "sms",
 		})
@@ -98,7 +98,7 @@ func (s Service) verifyPhoneCode(ctx context.Context, session SessionData, cpd m
 	if phoneId <= 0 {
 		phoneId = 1
 	}
-	status, respHeader, raw, err := s.doPhoneRequest(ctx, session, cpd, http.MethodPost, phoneValidateEndpoint, map[string]any{
+	status, respHeader, raw, err := s.doPhoneRequest(ctx, session, cpd, "twofactor_sms_validate", http.MethodPost, phoneValidateEndpoint, map[string]any{
 		"securityCode": map[string]any{"code": code},
 		"phoneNumber":  map[string]any{"id": phoneId},
 		"mode":         "sms",
@@ -111,7 +111,11 @@ func (s Service) verifyPhoneCode(ctx context.Context, session SessionData, cpd m
 }
 
 func (s Service) trustedDevice(ctx context.Context, session SessionData, cpd map[string]any, code string) error {
-	reqCtx := httpx.WithProfile(ctx, httpx.AuthKit)
+	op := "twofactor_push"
+	if code != "" {
+		op = "twofactor_validate"
+	}
+	reqCtx := httpx.WithOperation(httpx.WithProfile(ctx, httpx.AuthKit), op)
 	headers, err := s.twoFactorHeaders(reqCtx, session, cpd)
 	if err != nil {
 		return err
@@ -196,8 +200,8 @@ func (s Service) twoFactorHeaders(reqCtx context.Context, session SessionData, c
 	return headers, nil
 }
 
-func (s Service) doPhoneRequest(ctx context.Context, session SessionData, cpd map[string]any, method, endpoint string, body any) (int, http.Header, []byte, error) {
-	reqCtx := httpx.WithProfile(ctx, httpx.AuthKit)
+func (s Service) doPhoneRequest(ctx context.Context, session SessionData, cpd map[string]any, op, method, endpoint string, body any) (int, http.Header, []byte, error) {
+	reqCtx := httpx.WithOperation(httpx.WithProfile(ctx, httpx.AuthKit), op)
 	headers, err := s.twoFactorHeaders(reqCtx, session, cpd)
 	if err != nil {
 		return 0, nil, nil, err

@@ -128,7 +128,7 @@ const rawLogAllowed = computed(
     (!session.current.mode.public || session.current.mode.service),
 )
 const rawLogOpen = ref(false)
-const brandTap = createMultiTap(5, 2_000, () => {
+const brandTap = createMultiTap(3, 2_000, () => {
   if (rawLogAllowed.value) rawLogOpen.value = true
 })
 

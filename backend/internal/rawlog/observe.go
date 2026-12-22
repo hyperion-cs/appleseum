@@ -5,6 +5,7 @@ package rawlog
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -30,9 +31,27 @@ import (
 )
 
 const (
-	maxRawUserAgentBytes = 256
-	maxRawRangeBytes     = 64
+	maxRawUserAgentBytes    = 256
+	maxRawRangeBytes        = 64
+	slowQuietRouteThreshold = 500 * time.Millisecond
+	slowProbeThreshold      = 500 * time.Millisecond
+	heartbeatIdleInterval   = 30 * time.Second
+	heartbeatGapAlert       = 6 * time.Second
 )
+
+func isQuietRoute(method, rPath string) bool {
+	return method == http.MethodGet && (rPath == "/api/state" || rPath == "/api/health")
+}
+
+func shouldLogHeartbeat(pending int, gap, sinceLastLog time.Duration) bool {
+	return pending > 0 || gap >= heartbeatGapAlert || sinceLastLog >= heartbeatIdleInterval
+}
+
+func (r *recorder) trackPending(name string) func() {
+	id := r.sequence.Add(1)
+	r.pending.Store(id, operation{name, time.Now()})
+	return func() { r.pending.Delete(id) }
+}
 
 var logUrlPrefix atomic.Pointer[string]
 
@@ -102,31 +121,24 @@ func Error(err error) string {
 	if err == nil {
 		return "none"
 	}
+	var diag interface{ Diagnostic() string }
+	if errors.As(err, &diag) {
+		if text := sanitizeDiagnostic(diag.Diagnostic()); text != "" {
+			if u, ok := diag.(interface{ Unwrap() error }); ok {
+				if cause := safeCause(u.Unwrap()); cause != "" {
+					return text + " cause=" + cause
+				}
+			}
+			return text
+		}
+		return fmt.Sprintf("%T", err)
+	}
 	var u *url.Error
-	if errors.As(err, &u) {
+	if errors.As(err, &u) && u.Err != nil {
 		return Error(u.Err)
 	}
-	var dns *net.DNSError
-	if errors.As(err, &dns) {
-		return fmt.Sprintf("dns name=%q server=%q timeout=%t temporary=%t not_found=%t cause=%s", sanitizeDnsName(dns.Name), dns.Server, dns.IsTimeout, dns.IsTemporary, dns.IsNotFound, Error(dns.Unwrap()))
-	}
-	var operation *net.OpError
-	if errors.As(err, &operation) {
-		return fmt.Sprintf("operation=%s network=%s cause=%s", operation.Op, operation.Net, Error(operation.Err))
-	}
-	if errors.Is(err, context.Canceled) {
-		return "canceled"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "deadline"
-	}
-	var call *os.SyscallError
-	if errors.As(err, &call) {
-		return fmt.Sprintf("syscall=%s errno=%v", call.Syscall, call.Err)
-	}
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
-		return fmt.Sprintf("errno=%d (%s)", errno, errno)
+	if classified, ok := classifyKnownError(err); ok {
+		return classified
 	}
 	var faultCoded interface{ FaultCode() string }
 	if errors.As(err, &faultCoded) {
@@ -136,11 +148,91 @@ func Error(err error) string {
 	if errors.As(err, &coded) {
 		return fmt.Sprintf("%T code=%d", err, coded.Code())
 	}
+	return fmt.Sprintf("%T", err)
+}
+
+func classifyKnownError(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	var u *url.Error
+	if errors.As(err, &u) && u.Err != nil {
+		return classifyKnownError(u.Err)
+	}
+	if classified := safeTransportError(err); classified != "" {
+		return classified, true
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return fmt.Sprintf("dns name=%q server=%q timeout=%t temporary=%t not_found=%t cause=%s", sanitizeDnsName(dns.Name), dns.Server, dns.IsTimeout, dns.IsTemporary, dns.IsNotFound, Error(dns.Unwrap())), true
+	}
+	var operation *net.OpError
+	if errors.As(err, &operation) {
+		return fmt.Sprintf("operation=%s network=%s cause=%s", operation.Op, operation.Net, Error(operation.Err)), true
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled", true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline", true
+	}
+	var call *os.SyscallError
+	if errors.As(err, &call) {
+		return fmt.Sprintf("syscall=%s errno=%v", call.Syscall, call.Err), true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return fmt.Sprintf("errno=%d (%s)", errno, errno), true
+	}
 	var n net.Error
 	if errors.As(err, &n) {
-		return fmt.Sprintf("%T timeout=%t", err, n.Timeout())
+		return fmt.Sprintf("%T timeout=%t", n, n.Timeout()), true
 	}
-	return fmt.Sprintf("%T", err)
+	return "", false
+}
+
+func sanitizeDiagnostic(raw string) string {
+	text := strings.TrimSpace(raw)
+	if len(text) == 0 || len(text) > 512 {
+		return ""
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < 0x20 || text[i] > 0x7e {
+			return ""
+		}
+	}
+	return text
+}
+
+func safeTransportError(err error) string {
+	var certUnknown x509.UnknownAuthorityError
+	if errors.As(err, &certUnknown) {
+		return "tls_unknown_authority"
+	}
+	var certInvalid x509.CertificateInvalidError
+	if errors.As(err, &certInvalid) {
+		return fmt.Sprintf("tls_cert_invalid reason=%d", certInvalid.Reason)
+	}
+	var certHost x509.HostnameError
+	if errors.As(err, &certHost) {
+		return "tls_hostname_mismatch"
+	}
+	var recordHeader tls.RecordHeaderError
+	if errors.As(err, &recordHeader) {
+		return "tls_record_header"
+	}
+	if errors.Is(err, io.EOF) {
+		return "eof"
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return "unexpected_eof"
+	}
+	return ""
+}
+
+func safeCause(err error) string {
+	s, _ := classifyKnownError(err)
+	return s
 }
 
 func Begin(name string) func() {
@@ -292,7 +384,8 @@ func Watch(ctx context.Context, sample func()) {
 func (r *recorder) heartbeat() {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
-	last := time.Now()
+	lastTick := time.Now()
+	lastLogged := lastTick
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -300,16 +393,21 @@ func (r *recorder) heartbeat() {
 		case <-tick.C:
 		}
 		now := time.Now()
-		counts := make(map[http.ConnState]int)
-		r.connections.Range(func(_, value any) bool { counts[value.(http.ConnState)]++; return true })
+		gap := now.Sub(lastTick)
+		lastTick = now
 		var ops []string
 		r.pending.Range(func(key, value any) bool {
 			op := value.(operation)
 			ops = append(ops, fmt.Sprintf("#%d %s age=%s", key, op.name, now.Sub(op.start).Round(time.Millisecond)))
 			return true
 		})
+		if !shouldLogHeartbeat(len(ops), gap, now.Sub(lastLogged)) {
+			continue
+		}
+		counts := make(map[http.ConnState]int)
+		r.connections.Range(func(_, value any) bool { counts[value.(http.ConnState)]++; return true })
 		sort.Strings(ops)
-		Log("heartbeat gap=%s goroutines=%d accepted=%d closed=%d new=%d active=%d idle=%d pending=%d", now.Sub(last), runtime.NumGoroutine(), r.accepted.Load(), r.closed.Load(), counts[http.StateNew], counts[http.StateActive], counts[http.StateIdle], len(ops))
+		Log("heartbeat gap=%s goroutines=%d accepted=%d closed=%d new=%d active=%d idle=%d pending=%d", gap, runtime.NumGoroutine(), r.accepted.Load(), r.closed.Load(), counts[http.StateNew], counts[http.StateActive], counts[http.StateIdle], len(ops))
 		for i, op := range ops {
 			if i == 30 {
 				Log("remaining pending operations omitted=%d", len(ops)-i)
@@ -317,7 +415,7 @@ func (r *recorder) heartbeat() {
 			}
 			Log("pending %s", op)
 		}
-		last = now
+		lastLogged = now
 	}
 }
 
@@ -492,9 +590,13 @@ func Handler(next http.Handler) http.Handler {
 			return
 		}
 		id := rec.sequence.Add(1)
-		op := operation{"HTTP " + r.Method + " " + route(r), time.Now()}
+		rPath := route(r)
+		quiet := isQuietRoute(r.Method, rPath)
+		op := operation{"HTTP " + r.Method + " " + rPath, time.Now()}
 		rec.pending.Store(id, op)
-		rec.log("begin #%d %s", id, op.name)
+		if !quiet {
+			rec.log("begin #%d %s", id, op.name)
+		}
 		rw := &statusRecorder{ResponseWriter: w}
 		defer func() {
 			rec.pending.Delete(id)
@@ -502,8 +604,11 @@ func Handler(next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			resolved := resolvedRoute(r)
-			rec.log("end #%d HTTP %s %s status=%d duration=%s%s", id, r.Method, resolved, status, time.Since(op.start), hostingRequestMeta(resolved, r))
+			elapsed := time.Since(op.start)
+			if !quiet || status != http.StatusOK || elapsed >= slowQuietRouteThreshold {
+				resolved := resolvedRoute(r)
+				rec.log("end #%d HTTP %s %s status=%d duration=%s%s", id, r.Method, resolved, status, elapsed, hostingRequestMeta(resolved, r))
+			}
 		}()
 		next.ServeHTTP(rw, r)
 	})
@@ -670,24 +775,28 @@ func (r *recorder) startProbes() {
 			transport := &http.Transport{DisableKeepAlives: true, Proxy: nil}
 			defer transport.CloseIdleConnections()
 			client := httpclient.New(httpclient.Options{Transport: transport, Timeout: 4 * time.Second})
+			wasUnhealthy := false
 			for {
 				select {
 				case <-r.ctx.Done():
 					return
 				case <-time.After(15 * time.Second):
 				}
-				end := Begin("probe " + path)
+				done := r.trackPending("probe " + path)
+				start := time.Now()
 				ctx, cancel := context.WithTimeout(r.ctx, 4*time.Second)
+				status := 0
+				var err error
 				if path == "tcp" {
-					c, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+					c, dialErr := (&net.Dialer{}).DialContext(ctx, "tcp", address)
 					if c != nil {
 						c.Close()
 					}
-					Log("probe tcp error=%s", Error(err))
+					err = dialErr
 				} else {
 					req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+address+currentUrlPrefix()+path, nil)
-					response, err := client.Do(req)
-					status := 0
+					response, doErr := client.Do(req)
+					err = doErr
 					if response != nil {
 						status = response.StatusCode
 						_, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, 8_192))
@@ -696,10 +805,23 @@ func (r *recorder) startProbes() {
 							err = readErr
 						}
 					}
-					Log("probe %s status=%d error=%s", path, status, Error(err))
 				}
 				cancel()
-				end()
+				elapsed := time.Since(start)
+				done()
+				if r.ctx.Err() != nil {
+					return
+				}
+				unhealthy := err != nil || (path != "tcp" && status != http.StatusOK)
+				slow := elapsed >= slowProbeThreshold
+				if unhealthy || slow || wasUnhealthy {
+					if path == "tcp" {
+						Log("probe tcp duration=%s error=%s", elapsed, Error(err))
+					} else {
+						Log("probe %s status=%d duration=%s error=%s", path, status, elapsed, Error(err))
+					}
+				}
+				wasUnhealthy = unhealthy
 			}
 		}()
 	}

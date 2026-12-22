@@ -45,6 +45,14 @@ func (w *Workspace) remote(ctx context.Context, err error) error {
 	return err
 }
 
+func unwrapRemote(err error) error {
+	var remote *catalog.RemoteError
+	if errors.As(err, &remote) {
+		return remote.Err
+	}
+	return err
+}
+
 // RefreshCatalog starts reading the purchase list from Apple; State reports its progress.
 func (w *Workspace) RefreshCatalog() error {
 	w.mu.Lock()
@@ -70,6 +78,7 @@ func (w *Workspace) RefreshCatalog() error {
 		ctx, cancel := context.WithTimeout(w.r.cfg.Trace(epoch), catalogRefreshTimeout)
 		defer cancel()
 		var code fault.Code
+		var rawErr error
 		if err := w.apple.Lock(ctx); err == nil {
 			err = catalog.Refresh(ctx, w.r.db, w.r.library.Icons, w.call, owner, w.Id, func(value float64) {
 				w.mu.Lock()
@@ -78,6 +87,7 @@ func (w *Workspace) RefreshCatalog() error {
 					w.catalog.progress = min(value, 99)
 				}
 			})
+			rawErr = unwrapRemote(err)
 			if err = w.remote(ctx, err); err != nil {
 				if code = fault.Of(err); code == fault.StorageFailed {
 					w.r.cfg.Report("catalog_save", err)
@@ -85,9 +95,10 @@ func (w *Workspace) RefreshCatalog() error {
 			}
 			w.apple.Unlock()
 		} else {
+			rawErr = err
 			code = fault.AppleUnavailable
 		}
-		rawlog.Log("catalog refresh code=%s", cmp.Or(code, "none"))
+		rawlog.Log("catalog refresh code=%s error=%s", cmp.Or(code, "none"), rawlog.Error(rawErr))
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if !current() {
@@ -146,7 +157,14 @@ func (w *Workspace) Versions(ctx context.Context, appId int64, input wire.Versio
 	scope := w.Actor().Scope()
 	scope.Owner = identity.Owner
 	page, err := catalog.Versions(ctx, w.r.db, w.call, scope, appId, input, progress)
-	return page, w.remote(ctx, err)
+	mapped := w.remote(ctx, err)
+	if err != nil {
+		var remote *catalog.RemoteError
+		if errors.As(err, &remote) || fault.Is(mapped, fault.StorageFailed) {
+			rawlog.Log("appstore versions code=%s error=%s", fault.Of(mapped), rawlog.Error(unwrapRemote(err)))
+		}
+	}
+	return page, mapped
 }
 
 // Queue adds the selected apps to the download queue and starts the worker.

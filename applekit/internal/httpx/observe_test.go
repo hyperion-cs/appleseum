@@ -315,3 +315,18 @@ func TestObservedBodyConcurrentReadAndClose(t *testing.T) {
 		}
 	}
 }
+
+func TestWithOperationPopulatesRequestEvent(t *testing.T) {
+	var events []RequestEvent
+	ctx := WithOperation(WithRequestMetadataObserver(context.Background(), func(e RequestEvent) {
+		events = append(events, e)
+	}), "grandslam_init")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://gsa.apple.com/grandslam/GsService2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = NewClient(nil).Do(req)
+	if len(events) != 1 || events[0].Operation != "grandslam_init" || events[0].Host != "gsa.apple.com" {
+		t.Fatalf("unexpected events: %+v", events)
+	}
+}

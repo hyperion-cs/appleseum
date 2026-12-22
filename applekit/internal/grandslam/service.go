@@ -97,6 +97,14 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("GrandSlam returned result (HTTP %d, ec=%d, hsc=%d)", e.HttpStatus, e.Code, e.ServerStatus)
 }
 
+func (e *StatusError) Diagnostic() string {
+	text := fmt.Sprintf("grandslam_status status=%d ec=%d hsc=%d", e.HttpStatus, e.Code, e.ServerStatus)
+	if au := httpx.SafeToken(e.Auth, 48); au != "" {
+		text += " au=" + au
+	}
+	return text
+}
+
 type HttpError = httpx.HttpError
 
 func (s Service) Init(ctx context.Context, input InitRequest) (InitResponse, error) {
@@ -158,7 +166,14 @@ func (s Service) exchange(ctx context.Context, username string, cpd map[string]a
 	if s.Http == nil || s.Http.Jar == nil || len(username) == 0 || len(username) > maxUsernameLength {
 		return nil, Status{}, errors.New("grandslam: shared HTTP client, cookie jar and username required")
 	}
-	reqCtx := httpx.WithProfile(ctx, httpx.AuthKit)
+	op := "grandslam"
+	switch parameters["o"] {
+	case "init":
+		op = "grandslam_init"
+	case "complete":
+		op = "grandslam_complete"
+	}
+	reqCtx := httpx.WithOperation(httpx.WithProfile(ctx, httpx.AuthKit), op)
 	headers, err := s.headers(reqCtx, cpd)
 	if err != nil {
 		return nil, Status{}, err
@@ -250,7 +265,7 @@ func decodeResponse(raw []byte) (map[string]any, Status, error) {
 	}
 	var envelope struct{ Response map[string]any }
 	if _, err := plistutil.Unmarshal(raw, &envelope); err != nil {
-		return nil, Status{}, errors.New("grandslam: invalid response plist")
+		return nil, Status{}, &httpx.DiagnosticError{Message: "grandslam: invalid response plist", Detail: fmt.Sprintf("invalid_body body=%s bytes=%d", httpx.BodyFormat(raw), len(raw))}
 	}
 	wire, _ := envelope.Response["Status"].(map[string]any)
 	status, err := ParseStatus(wire)

@@ -53,7 +53,7 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 	login = w.login
 	w.mu.Unlock()
 	if login.required || login.busy || time.Now().Before(login.retryAfter) {
-		rawlog.Log("auth reauth skipped required=%t busy=%t throttled=%t", login.required, login.busy, time.Now().Before(login.retryAfter))
+		rawlog.Log("auth reauth skipped required=%t busy=%t throttled=%t error=%s", login.required, login.busy, time.Now().Before(login.retryAfter), rawlog.Error(err))
 		return cmp.Or(login.err, fault.AppleUnavailable)
 	}
 	password, e := w.rememberedPassword(ctx)
@@ -62,10 +62,10 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		return fault.Of(e)
 	}
 	if password == "" {
-		rawlog.Log("auth reauth triggered has_password=false")
+		rawlog.Log("auth reauth triggered has_password=false error=%s", rawlog.Error(err))
 		return err
 	}
-	rawlog.Log("auth reauth triggered has_password=true")
+	rawlog.Log("auth reauth triggered has_password=true error=%s", rawlog.Error(err))
 	endReauth := rawlog.Begin("auth reauth")
 	w.setReauth(true)
 	defer w.setReauth(false)
@@ -88,7 +88,7 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		return ctx.Err()
 	}
 	if err = w.performWithAuth(ctx, action); errors.Is(err, applekit.ErrSessionExpired) {
-		rawlog.Log("auth reauth code=%s still_expired=true", fault.ReauthenticationFailed)
+		rawlog.Log("auth reauth code=%s still_expired=true error=%s", fault.ReauthenticationFailed, rawlog.Error(err))
 		// A fresh sign-in did not restore access: ask the user instead of
 		// signing in again from the next poll or queued job.
 		w.mu.Lock()

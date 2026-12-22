@@ -58,10 +58,12 @@ func (s *Session) resolveDownload(ctx context.Context, appId int64, kb, external
 	if item != nil {
 		return item, nil
 	}
-	if msg := asString(data["customerMessage"]); msg != "" {
-		return nil, fmt.Errorf("download failed: %s", msg)
+	return nil, &DownloadResponseError{
+		Status:          status,
+		FailureType:     numToString(data["failureType"]),
+		CustomerMessage: asString(data["customerMessage"]),
+		Reason:          "missing_song_list",
 	}
-	return nil, fmt.Errorf("download failed (no songList, HTTP %d, failureType %v)", status, data["failureType"])
 }
 
 func (s *Session) probeIosDownload(ctx context.Context, appId int64, kb string) (isIos, definitive bool, err error) {
@@ -158,7 +160,7 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 	if err != nil {
 		return nil, 0, err
 	}
-	reqCtx := httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform())
+	reqCtx := httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform()), "download_ticket")
 	for attempt := 0; attempt < 6; attempt++ {
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 		if err != nil {
@@ -212,7 +214,7 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 			return nil, resp.StatusCode, s.rejected("download", resp.StatusCode)
 		}
 		if decodeErr != nil {
-			return nil, resp.StatusCode, &DownloadResponseError{Status: resp.StatusCode, Reason: "invalid_response"}
+			return nil, resp.StatusCode, &DownloadResponseError{Status: resp.StatusCode, Reason: "invalid_response", BodyFormat: httpx.BodyFormat(raw), BodyBytes: len(raw)}
 		}
 		if resp.StatusCode == http.StatusOK && servedItem(data, false) != nil {
 			s.authenticated()
@@ -226,10 +228,35 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 type DownloadResponseError struct {
 	Status                                          int
 	AmdAction, FailureType, CustomerMessage, Reason string
+	BodyFormat                                      string
+	BodyBytes                                       int
 }
 
 func (e *DownloadResponseError) Error() string {
 	return fmt.Sprintf("download HTTP=%d AMD=%q failureType=%q reason=%s message=%q", e.Status, e.AmdAction, e.FailureType, e.Reason, e.CustomerMessage)
+}
+
+func (e *DownloadResponseError) Diagnostic() string {
+	text := "download_response"
+	if e.Status > 0 {
+		text += fmt.Sprintf(" status=%d", e.Status)
+	}
+	if e.Reason != "" {
+		text += " reason=" + e.Reason
+	}
+	if ft := httpx.SafeToken(e.FailureType, 32); ft != "" {
+		text += " failure=" + ft
+	}
+	if amd := httpx.SafeToken(e.AmdAction, 32); amd != "" {
+		text += " amd=" + amd
+	}
+	if e.BodyFormat != "" {
+		text += fmt.Sprintf(" body=%s bytes=%d", e.BodyFormat, e.BodyBytes)
+	}
+	if e.CustomerMessage != "" {
+		text += " has_msg=true"
+	}
+	return text
 }
 
 func servedItem(data map[string]any, needSinfs bool) map[string]any {

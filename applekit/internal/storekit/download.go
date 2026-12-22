@@ -148,7 +148,7 @@ func (s *Session) fetchToFileWithOptions(ctx context.Context, url, path, expecte
 		idle = time.AfterFunc(options.IdleTimeout, cancel)
 		defer idle.Stop()
 	}
-	reqCtx := httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform())
+	reqCtx := httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform()), "ipa_download")
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -162,7 +162,7 @@ func (s *Session) fetchToFileWithOptions(ctx context.Context, url, path, expecte
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download HTTP %d", resp.StatusCode)
+		return fmt.Errorf("download HTTP %d: %w", resp.StatusCode, &httpx.HttpError{StatusCode: resp.StatusCode})
 	}
 	if options.MaxBytes > 0 && resp.ContentLength > options.MaxBytes {
 		return ErrDownloadTooLarge

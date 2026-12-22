@@ -265,9 +265,22 @@ func New(cfg Config) (app *App, err error) {
 			ManifestPort: cmp.Or(cfg.ManifestPort, product.DefManifestPort),
 		},
 	}, a.registry, a.db, lib, a.debug, limiter)
+	var sqliteMu sync.Mutex
+	var prevLine string
+	var prevEpoch uint64
 	rawlog.Watch(ctx, func() {
 		stats := a.db.Stats()
-		rawlog.Log("sqlite open=%d in_use=%d idle=%d wait_count=%d wait_duration=%s max_open=%d", stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration, stats.MaxOpenConnections)
+		line := fmt.Sprintf("sqlite open=%d in_use=%d idle=%d wait_count=%d wait_duration=%s max_open=%d", stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration, stats.MaxOpenConnections)
+		epoch := rawlog.Epoch()
+		sqliteMu.Lock()
+		changed := epoch != prevEpoch || line != prevLine
+		if changed {
+			prevLine, prevEpoch = line, epoch
+		}
+		sqliteMu.Unlock()
+		if changed {
+			rawlog.Log("%s", line)
+		}
 	})
 	a.wg.Go(func() { a.api.RunHostingSweeper(ctx, cfg.HostingIdleTimeout, cfg.HostingSweepInterval) })
 	return a, nil

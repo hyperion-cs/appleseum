@@ -19,7 +19,11 @@ func (s *Service) Context(ctx context.Context) context.Context {
 }
 
 func (s *Service) ObserveApple(e applekit.RequestEvent) {
-	rawlog.Log("apple response body finished method=%s host=%s status=%d headers_ms=%d error_class=%s", e.Method, e.Host, e.Status, e.DurationMs, e.Error)
+	if e.Operation != "" {
+		rawlog.Log("apple response body finished op=%s method=%s host=%s status=%d bytes=%d headers_ms=%d error_class=%s", e.Operation, e.Method, e.Host, e.Status, e.ResponseBytes, e.DurationMs, e.Error)
+	} else {
+		rawlog.Log("apple response body finished method=%s host=%s status=%d bytes=%d headers_ms=%d error_class=%s", e.Method, e.Host, e.Status, e.ResponseBytes, e.DurationMs, e.Error)
+	}
 	event := wire.DebugEvent{
 		Source:     "Apple",
 		Method:     e.Method,
