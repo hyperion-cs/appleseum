@@ -40,11 +40,11 @@ func assembleIpaWithOptions(ctx context.Context, srcPath, dstPath string, item m
 		return fmt.Errorf("open downloaded ipa: %w", err)
 	}
 	defer zr.Close()
-	bundleName, bundleExec, sinfPaths, err := probeBundle(&zr.Reader)
+	bundleName, bundleExec, sinfPaths, isTvos, err := probeBundle(&zr.Reader)
 	if err != nil {
 		return err
 	}
-	meta, err := buildMetadata(item)
+	meta, err := buildMetadata(item, isTvos)
 	if err != nil {
 		return err
 	}
@@ -154,7 +154,7 @@ func assembleIpaWithOptions(ctx context.Context, srcPath, dstPath string, item m
 	return nil
 }
 
-func probeBundle(zr *zip.Reader) (bundleName, bundleExec string, sinfPaths []string, err error) {
+func probeBundle(zr *zip.Reader) (bundleName, bundleExec string, sinfPaths []string, isTvos bool, err error) {
 	// A direct child of Payload is the main app. Nested apps can appear first.
 	for _, file := range zr.File {
 		name := bundle.MainName(file.Name)
@@ -164,17 +164,18 @@ func probeBundle(zr *zip.Reader) (bundleName, bundleExec string, sinfPaths []str
 		bundleName = name
 		data, err := readZip(file)
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, false, err
 		}
 		info, err := bundle.Decode(data)
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, false, err
 		}
 		bundleExec = info.Executable
+		isTvos = bundle.IsTvos(info.Platforms)
 		break
 	}
 	if bundleName == "" {
-		return "", "", nil, fmt.Errorf("IPA has no top-level app bundle")
+		return "", "", nil, false, fmt.Errorf("IPA has no top-level app bundle")
 	}
 	manifest := "Payload/" + bundleName + ".app/SC_Info/Manifest.plist"
 	for _, file := range zr.File {
@@ -183,13 +184,13 @@ func probeBundle(zr *zip.Reader) (bundleName, bundleExec string, sinfPaths []str
 		}
 		data, err := readZip(file)
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, false, err
 		}
 		var info struct {
 			Paths []string `plist:"SinfPaths"`
 		}
 		if err := decodePlist(data, &info); err != nil {
-			return "", "", nil, err
+			return "", "", nil, false, err
 		}
 		sinfPaths = info.Paths
 		break
@@ -212,7 +213,7 @@ func extractSinfs(item map[string]any) [][]byte {
 	return out
 }
 
-func buildMetadata(item map[string]any) ([]byte, error) {
+func buildMetadata(item map[string]any, isTvos bool) ([]byte, error) {
 	source, _ := item["metadata"].(map[string]any)
 	meta := maps.Clone(source)
 	if meta == nil {
@@ -220,6 +221,9 @@ func buildMetadata(item map[string]any) ([]byte, error) {
 	}
 	for _, key := range bundle.AccountMetadataKeys {
 		delete(meta, key)
+	}
+	if isTvos {
+		delete(meta, bundle.TvosIncompatibleMetadataKey)
 	}
 	meta["is-purchased-redownload"] = true
 

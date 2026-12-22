@@ -84,6 +84,7 @@ func ReadAndSynthesizePortableSinfs(ipaPath string, target *TargetKey, resolved 
 }
 
 // RepackOptions controls how RepackIpa transforms an IPA archive.
+// NormalizeZip normalizes ZIP headers for iOS and strips softwareSupportedDeviceIds from tvOS iTunesMetadata.plist.
 type RepackOptions struct {
 	RemoveSinfs      bool
 	CleanMetadata    bool
@@ -104,16 +105,73 @@ func NeedsZipNormalization(ipaPath string) (bool, error) {
 	return zipnorm.NeedsNormalization(&zr.Reader), nil
 }
 
+func isTvosBundle(infoPlistFile *zip.File) bool {
+	if infoPlistFile == nil {
+		return false
+	}
+	infoBytes, err := readZipBytes(infoPlistFile, maxMetadataBytes)
+	if err != nil {
+		return false
+	}
+	info, err := bundle.Decode(infoBytes)
+	return err == nil && bundle.IsTvos(info.Platforms)
+}
+
+// NeedsPackageNormalization reports whether ipaPath requires ZIP header normalization
+// or tvOS softwareSupportedDeviceIds removal, opening the archive once.
+func NeedsPackageNormalization(ipaPath string) (bool, error) {
+	zr, err := openZipReader(ipaPath)
+	if err != nil {
+		return false, err
+	}
+	defer zr.Close()
+	if zipnorm.NeedsNormalization(&zr.Reader) {
+		return true, nil
+	}
+	var metaFile, infoPlistFile *zip.File
+	for _, f := range zr.File {
+		switch {
+		case f.Name == "iTunesMetadata.plist":
+			metaFile = f
+		case infoPlistFile == nil && bundle.MainName(f.Name) != "":
+			infoPlistFile = f
+		}
+	}
+	if metaFile == nil || !isTvosBundle(infoPlistFile) {
+		return false, nil
+	}
+	rawMeta, err := readZipBytes(metaFile, maxItunesMetadataBytes)
+	if err != nil {
+		return false, nil
+	}
+	return inspectItunesMetadata(rawMeta).hasSupportedDeviceIds, nil
+}
+
 // CleanItunesMetadata strips account-identifying keys from iTunesMetadata.plist
 // and reports whether any keys were removed.
 func CleanItunesMetadata(raw []byte) (cleaned []byte, changed bool, err error) {
+	return cleanItunesMetadata(raw, true, false)
+}
+
+func cleanItunesMetadata(raw []byte, stripAccount, stripTvosDeviceIds bool) (cleaned []byte, changed bool, err error) {
 	var fields map[string]any
 	if _, err := plistutil.Unmarshal(raw, &fields); err != nil {
+		if !stripAccount {
+			return nil, false, nil
+		}
 		return nil, false, err
 	}
-	for _, key := range bundle.AccountMetadataKeys {
-		if _, exists := fields[key]; exists {
-			delete(fields, key)
+	if stripAccount {
+		for _, key := range bundle.AccountMetadataKeys {
+			if _, exists := fields[key]; exists {
+				delete(fields, key)
+				changed = true
+			}
+		}
+	}
+	if stripTvosDeviceIds {
+		if _, exists := fields[bundle.TvosIncompatibleMetadataKey]; exists {
+			delete(fields, bundle.TvosIncompatibleMetadataKey)
 			changed = true
 		}
 	}
@@ -223,14 +281,14 @@ func planRepack(srcPath string, opts RepackOptions) (removeSet map[string]bool, 
 	}
 	modTime = info.ModTime()
 
-	zr, err := zip.OpenReader(srcPath)
+	zr, err := openZipReader(srcPath)
 	if err != nil {
 		return nil, nil, nil, time.Time{}, false, false, err
 	}
 	defer zr.Close()
 
 	removeSet = make(map[string]bool)
-	var metaFile, portableFile *zip.File
+	var metaFile, portableFile, infoPlistFile *zip.File
 
 	for _, f := range zr.File {
 		switch {
@@ -241,6 +299,8 @@ func planRepack(srcPath string, opts RepackOptions) (removeSet map[string]bool, 
 			metaFile = f
 		case f.Name == PortableManifestFilename:
 			portableFile = f
+		case infoPlistFile == nil && bundle.MainName(f.Name) != "":
+			infoPlistFile = f
 		}
 	}
 	portableIsLast := false
@@ -250,19 +310,24 @@ func planRepack(srcPath string, opts RepackOptions) (removeSet map[string]bool, 
 		}
 	}
 
-	if opts.CleanMetadata && metaFile != nil {
-		rawMeta, err := readZipBytes(metaFile, maxItunesMetadataBytes)
-		if err != nil {
-			return nil, nil, nil, time.Time{}, false, false, err
-		}
-		cleaned, metaChanged, err := CleanItunesMetadata(rawMeta)
-		if err != nil {
-			return nil, nil, nil, time.Time{}, false, false, err
-		}
-		if metaChanged {
-			removeSet["iTunesMetadata.plist"] = true
-			addEntries = append(addEntries, OverlayEntry{Name: "iTunesMetadata.plist", Body: cleaned})
-			changed = true
+	stripTvos := opts.NormalizeZip && metaFile != nil && isTvosBundle(infoPlistFile)
+
+	if metaFile != nil && (opts.CleanMetadata || stripTvos) {
+		rawMeta, readErr := readZipBytes(metaFile, maxItunesMetadataBytes)
+		if readErr != nil {
+			if opts.CleanMetadata {
+				return nil, nil, nil, time.Time{}, false, false, readErr
+			}
+		} else {
+			cleaned, metaChanged, cleanErr := cleanItunesMetadata(rawMeta, opts.CleanMetadata, stripTvos)
+			if cleanErr != nil {
+				return nil, nil, nil, time.Time{}, false, false, cleanErr
+			}
+			if metaChanged {
+				removeSet["iTunesMetadata.plist"] = true
+				addEntries = append(addEntries, OverlayEntry{Name: "iTunesMetadata.plist", Body: cleaned})
+				changed = true
+			}
 		}
 	}
 

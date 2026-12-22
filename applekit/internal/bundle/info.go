@@ -171,6 +171,11 @@ func deviceFamilyInt(value any) int {
 	return 0
 }
 
+// IsTvos reports whether decoded platforms include tvOS.
+func IsTvos(platforms []string) bool {
+	return slices.Contains(platforms, PlatformTvos)
+}
+
 // MergePlatforms returns base platforms in canonical order, adding watchOS when hasWatchApp is true.
 func MergePlatforms(base []string, hasWatchApp bool) []string {
 	var out []string

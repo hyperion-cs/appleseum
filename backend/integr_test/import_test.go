@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hyperion-cs/appleseum/applekit/ipa"
 	"howett.net/plist"
 
 	"appleseum/backend/internal/db"
@@ -502,5 +503,170 @@ func TestImportBrowserIdCannotOverwriteSavedPackages(t *testing.T) {
 	stored, err := os.ReadFile(packageDiskPath(t, dir, id))
 	if err != nil || !bytes.Equal(stored, raw) {
 		t.Fatal("saved IPA was overwritten", err)
+	}
+}
+
+func makePlatformImportFixture(t *testing.T, bundleId string, tvos bool) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	infoMap := map[string]any{
+		"CFBundleIdentifier":         bundleId,
+		"CFBundleVersion":            "1",
+		"CFBundleShortVersionString": "1.0",
+		"MinimumOSVersion":           "16.0",
+		"CFBundleExecutable":         "App",
+		"CFBundleDisplayName":        bundleId,
+	}
+	if tvos {
+		infoMap["CFBundleSupportedPlatforms"] = []string{"AppleTVOS"}
+		infoMap["UIDeviceFamily"] = []int{3}
+	} else {
+		infoMap["CFBundleSupportedPlatforms"] = []string{"iPhoneOS"}
+		infoMap["UIDeviceFamily"] = []int{1, 2}
+	}
+	infoBytes, err := plist.Marshal(infoMap, plist.XMLFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaBytes, err := plist.Marshal(map[string]any{
+		"itemId":                     uint64(4_242),
+		"appleId":                    "keep@example.test",
+		"softwareSupportedDeviceIds": []uint64{9, 13},
+	}, plist.XMLFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{
+		{"Payload/App.app/Info.plist", infoBytes},
+		{"Payload/App.app/App", []byte("app-bytes")},
+		{"iTunesMetadata.plist", metaBytes},
+	} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: e.name, Method: zip.Deflate, CreatorVersion: 20, Flags: 0x8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func readMetaFromIpaBytes(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		if f.Name != "iTunesMetadata.plist" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if _, err := plist.Unmarshal(data, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	t.Fatal("missing iTunesMetadata.plist")
+	return nil
+}
+
+func TestImportAndExportStripTvosDeviceIdsOnly(t *testing.T) {
+	dir := t.TempDir()
+	tvRaw := makePlatformImportFixture(t, "test.tv.import", true)
+
+	// Seed a pre-existing legacy tvOS package (empty blob_sha256, no inspection cache) before launching.
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyId := db.NewId()
+	seedDb, err := db.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpLegacy := filepath.Join(dir, "packages", legacyId+".tmp")
+	if err := os.WriteFile(tmpLegacy, tvRaw, 0o600); err != nil {
+		seedDb.Close()
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := seedDb.EnsureLocalSession(ctx, "csrf"); err != nil {
+		seedDb.Close()
+		t.Fatal(err)
+	}
+	if err := seedDb.BeginImport(ctx, db.Import{Id: legacyId, SessionId: "local", Name: "Legacy TV", AppId: -999, Total: int64(len(tvRaw))}); err != nil {
+		seedDb.Close()
+		t.Fatal(err)
+	}
+	if err := seedDb.PublishImport(ctx, legacyId, "", -999, tmpLegacy, ipa.Metadata{Bundle: "test.tv.legacy", Version: "1", Name: "Legacy TV"}, int64(len(tvRaw)), "", ""); err != nil {
+		seedDb.Close()
+		t.Fatal(err)
+	}
+	if err := seedDb.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	h := launch(t, dir, nil)
+	defer h.close()
+
+	// 1. Non-portable tvOS import strips softwareSupportedDeviceIds while preserving appleId.
+	tvId := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "tv.ipa", tvRaw), 201)
+	tvStored, err := os.ReadFile(packageDiskPath(t, dir, tvId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tvMeta := readMetaFromIpaBytes(t, tvStored)
+	if _, exists := tvMeta["softwareSupportedDeviceIds"]; exists {
+		t.Fatalf("tvOS import kept softwareSupportedDeviceIds: %#v", tvMeta)
+	}
+	if tvMeta["appleId"] != "keep@example.test" {
+		t.Fatalf("tvOS import stripped account metadata unexpectedly: %#v", tvMeta)
+	}
+
+	// 2. iOS import stays byte-identical.
+	iosRaw := makePlatformImportFixture(t, "test.ios.import", false)
+	iosId := doImport(t, h.client, importRequest(t, h.http.URL, h.csrf, "ios.ipa", iosRaw), 201)
+	iosStored, err := os.ReadFile(packageDiskPath(t, dir, iosId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(iosStored, iosRaw) {
+		t.Fatal("iOS import altered archive bytes")
+	}
+
+	// 3. Pre-existing tvOS package on disk with softwareSupportedDeviceIds is cleaned on export.
+	var export wire.FileExport
+	h.request(t, "POST", "/api/library/export", wire.Selection{Ids: []string{legacyId}}, 201, &export)
+	exported := h.request(t, "GET", export.Url, nil, 200, nil)
+	expMeta := readMetaFromIpaBytes(t, exported)
+	if _, exists := expMeta["softwareSupportedDeviceIds"]; exists {
+		t.Fatalf("exported legacy tvOS IPA kept softwareSupportedDeviceIds: %#v", expMeta)
+	}
+	if expMeta["appleId"] != "keep@example.test" {
+		t.Fatalf("exported legacy tvOS IPA lost appleId: %#v", expMeta)
+	}
+	diskAfter, err := os.ReadFile(packageDiskPath(t, dir, legacyId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(diskAfter, exported) {
+		t.Fatal("expected stored blob updated to cleaned tvOS IPA after export")
 	}
 }

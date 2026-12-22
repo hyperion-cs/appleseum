@@ -160,13 +160,14 @@ func (s *Service) evictInspectCache(paths ...string) {
 	}
 }
 
-// PackageNeedsNormalization reports whether the archive requires ZIP header normalization,
-// consulting the RAM and SQLite inspection caches before opening the ZIP on disk.
+// PackageNeedsNormalization reports whether the archive requires ZIP header normalization
+// or tvOS softwareSupportedDeviceIds removal, consulting the RAM and SQLite inspection caches
+// before opening the ZIP on disk.
 func (s *Service) PackageNeedsNormalization(ctx context.Context, packageId, blobSha256, path string) (bool, error) {
 	if cached, ok := s.loadCachedInspection(ctx, packageId, blobSha256, path); ok {
-		return cached.details.NeedsZipNormalization, nil
+		return cached.details.NeedsZipNormalization || cached.details.NeedsTvosMetadataFix, nil
 	}
-	return ipa.NeedsZipNormalization(path)
+	return ipa.NeedsPackageNormalization(path)
 }
 
 func (s *Service) loadCachedInspection(ctx context.Context, packageId, blobSha256, path string) (cachedInspection, bool) {
@@ -222,6 +223,7 @@ func applyRepackToDetails(d ipa.Details, opts ipa.RepackOptions) ipa.Details {
 	}
 	if opts.NormalizeZip {
 		d.NeedsZipNormalization = false
+		d.NeedsTvosMetadataFix = false
 	}
 	switch {
 	case d.MetadataPrivacy == ipa.MetadataAccount:

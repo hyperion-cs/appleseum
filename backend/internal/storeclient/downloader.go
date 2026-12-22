@@ -273,10 +273,10 @@ func (s *Service) tryCacheHit(ctx context.Context, scope db.Scope, job db.StoreJ
 				if candidate.Trusted {
 					hit, cacheTrusted, blobPath = candidate, true, p
 				} else if s.lib.InspectPortable != nil {
-					if inspected, _, trusted, inspErr := s.lib.InspectDownloadPortable(p, true); inspErr == nil && !inspected.NeedsZipNormalization {
+					if inspected, _, trusted, inspErr := s.lib.InspectDownloadPortable(p, true); inspErr == nil && !inspected.NeedsZipNormalization && !inspected.NeedsTvosMetadataFix {
 						hit, cacheTrusted, blobPath = candidate, trusted, p
 					}
-				} else if bi, inspErr := s.lib.InspectPackage(ctx, "", candidate.BlobSha256, p); inspErr == nil && !bi.Details.NeedsZipNormalization {
+				} else if bi, inspErr := s.lib.InspectPackage(ctx, "", candidate.BlobSha256, p); inspErr == nil && !bi.Details.NeedsZipNormalization && !bi.Details.NeedsTvosMetadataFix {
 					verify := bi.Verify
 					if !bi.VerifyFull && bi.Details.CodeSign.CryptId != 0 && bi.Details.PortableManifest == ipa.PortableValid {
 						verify = bi.Details.VerifyMainPortableRecipe(p)

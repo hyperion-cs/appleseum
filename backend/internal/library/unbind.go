@@ -69,7 +69,7 @@ func (s *Service) Unbind(ctx context.Context, scope db.Scope, mine bool, id stri
 	if len(inspected.Sinfs) == 0 {
 		if inspected.PortableManifest == ipa.PortableValid {
 			updated := row
-			if inspected.NeedsZipNormalization {
+			if inspected.NeedsZipNormalization || inspected.NeedsTvosMetadataFix {
 				var err error
 				updated, err = s.repackCow(ctx, row, path, ipa.RepackOptions{NormalizeZip: true}, nil, inspected, bi.Verify, bi.VerifyFull)
 				if err != nil {

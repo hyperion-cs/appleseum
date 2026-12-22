@@ -146,6 +146,10 @@ func inspectCandidate(ipaPath string, currentIdx storeindex.Index, allowSameVers
 		out.Warnings = append(out.Warnings, "ZIP headers need normalization for iOS; will be repacked automatically on add")
 		out.NeedsRepack = true
 	}
+	if d.NeedsTvosMetadataFix {
+		out.Warnings = append(out.Warnings, "tvOS iTunesMetadata.plist contains softwareSupportedDeviceIds; will be cleaned automatically on add")
+		out.NeedsRepack = true
+	}
 	if res.IconErr != nil {
 		out.Warnings = append(out.Warnings, "app icon could not be extracted")
 	}

@@ -335,3 +335,66 @@ func TestIshModeImportUnbindAndNormalizeSkipSha256(t *testing.T) {
 		t.Fatalf("expected empty BlobSha256 after EnsureNormalized in iSH mode, got row=%+v err=%v", normRow, err)
 	}
 }
+
+func TestTvosMetadataNormalizationCacheAndApplyRepack(t *testing.T) {
+	ctx := context.Background()
+	dir, store, svc := openTestLibrary(t)
+	if err := store.EnsureLocalSession(ctx, "csrf"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a normalized tvOS IPA containing softwareSupportedDeviceIds.
+	pkgId := db.NewId()
+	pkgPath := filepath.Join(dir, "packages", pkgId+".ipa")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	info := `<plist><dict><key>CFBundleIdentifier</key><string>com.example.tvcache</string><key>CFBundleVersion</key><string>1</string><key>CFBundleExecutable</key><string>App</string><key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array><key>UIDeviceFamily</key><array><integer>3</integer></array></dict></plist>`
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{
+		{"Payload/App.app/Info.plist", []byte(info)},
+		{"Payload/App.app/App", func() []byte {
+			m := make([]byte, 32)
+			m[0], m[1], m[2], m[3] = 0xcf, 0xfa, 0xed, 0xfe
+			m[4], m[5], m[6], m[7] = 0x0c, 0x00, 0x00, 0x01
+			m[12] = 2
+			return m
+		}()},
+		{"iTunesMetadata.plist", []byte(`<plist><dict><key>itemId</key><integer>1</integer><key>softwareSupportedDeviceIds</key><array><integer>9</integer><integer>13</integer></array></dict></plist>`)},
+	} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: e.name, Method: zip.Deflate, CreatorVersion: 20, Flags: 0x8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pkgPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cold miss detects tvOS softwareSupportedDeviceIds directly from disk.
+	if needs, err := svc.PackageNeedsNormalization(ctx, pkgId, "", pkgPath); err != nil || !needs {
+		t.Fatalf("cold PackageNeedsNormalization = (%v, %v), want (true, nil)", needs, err)
+	}
+
+	// Warm cache hit returns true based on NeedsTvosMetadataFix even when NeedsZipNormalization is false.
+	d := ipa.Details{NeedsZipNormalization: false, NeedsTvosMetadataFix: true}
+	svc.SaveInspection(ctx, pkgId, pkgPath, d, ipa.FairPlayVerifyNone, false)
+	if needs, err := svc.PackageNeedsNormalization(ctx, pkgId, "", pkgPath); err != nil || !needs {
+		t.Fatalf("cached PackageNeedsNormalization = (%v, %v), want (true, nil)", needs, err)
+	}
+
+	// applyRepackToDetails clears NeedsTvosMetadataFix only when NormalizeZip is set.
+	if kept := applyRepackToDetails(d, ipa.RepackOptions{CleanMetadata: true}); !kept.NeedsTvosMetadataFix {
+		t.Fatal("expected NeedsTvosMetadataFix preserved when NormalizeZip is false")
+	}
+	if cleared := applyRepackToDetails(d, ipa.RepackOptions{NormalizeZip: true}); cleared.NeedsZipNormalization || cleared.NeedsTvosMetadataFix {
+		t.Fatalf("expected normalization flags cleared when NormalizeZip is true, got %+v", cleared)
+	}
+}

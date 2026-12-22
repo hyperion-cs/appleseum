@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/zipnorm"
+	"howett.net/plist"
 )
 
 func TestRefreshExpiryUpdatesFlags(t *testing.T) {
@@ -246,4 +247,187 @@ func TestRepackTailInPlaceNormalizesTailManifest(t *testing.T) {
 		t.Fatalf("ReadPortableManifest: %v", err)
 	}
 	pm.Clear()
+}
+
+func writeNormalizedIpa(t *testing.T, path string, entries []struct {
+	name   string
+	body   []byte
+	method uint16
+}) {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	modTime := time.Date(2_026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, e := range entries {
+		if err := zipnorm.WriteFile(zw, e.name, e.body, e.method, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTvosMetadataFixInspectionAndRepack(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	tvInfo := []byte(`<plist><dict><key>CFBundleIdentifier</key><string>com.example.tv</string><key>CFBundleVersion</key><string>1</string><key>CFBundleExecutable</key><string>App</string><key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array><key>UIDeviceFamily</key><array><integer>3</integer></array></dict></plist>`)
+	iosInfo := []byte(`<plist><dict><key>CFBundleIdentifier</key><string>com.example.ios</string><key>CFBundleVersion</key><string>1</string><key>CFBundleExecutable</key><string>App</string><key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array></dict></plist>`)
+	tvMacho := testThinMacho(0, testCodeDirectory("com.example.tv", "TEAM", false), nil)
+	iosMacho := testThinMacho(0, testCodeDirectory("com.example.ios", "TEAM", false), nil)
+
+	metaFields := map[string]any{
+		"itemId":                     int64(777),
+		"appleId":                    "owner@example.com",
+		"softwareSupportedDeviceIds": []any{int64(9), int64(13)},
+	}
+	xmlMeta, err := plist.Marshal(metaFields, plist.XMLFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binMeta, err := plist.Marshal(metaFields, plist.BinaryFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanMeta, err := plist.Marshal(map[string]any{"itemId": int64(777)}, plist.XMLFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := EncodePortableManifest([]PortableSinfRecipe{{
+		SinfPath:  "Payload/App.app/SC_Info/App.sinf",
+		InnerKey:  bytes.Repeat([]byte{1}, 16),
+		InnerIviv: bytes.Repeat([]byte{2}, 16),
+		Righ:      bytes.Repeat([]byte{3}, 64),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// XML and binary plists on tvOS are detected and fixed; corrupt plist is soft-skipped.
+	for _, tc := range []struct {
+		name      string
+		info      []byte
+		macho     []byte
+		meta      []byte
+		wantNeeds bool
+	}{
+		{"tvos-xml", tvInfo, tvMacho, xmlMeta, true},
+		{"tvos-bin", tvInfo, tvMacho, binMeta, true},
+		{"tvos-clean", tvInfo, tvMacho, cleanMeta, false},
+		{"tvos-corrupt", tvInfo, tvMacho, []byte("not-a-plist"), false},
+		{"ios-with-key", iosInfo, iosMacho, xmlMeta, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(dir, tc.name+".ipa")
+			writeNormalizedIpa(t, p, []struct {
+				name   string
+				body   []byte
+				method uint16
+			}{
+				{"Payload/App.app/Info.plist", tc.info, zip.Deflate},
+				{"Payload/App.app/App", tc.macho, zip.Deflate},
+				{"iTunesMetadata.plist", tc.meta, zip.Deflate},
+			})
+			d, err := InspectDetails(p)
+			if err != nil {
+				t.Fatalf("InspectDetails: %v", err)
+			}
+			if d.NeedsTvosMetadataFix != tc.wantNeeds {
+				t.Fatalf("Details.NeedsTvosMetadataFix = %v, want %v", d.NeedsTvosMetadataFix, tc.wantNeeds)
+			}
+			needPkg, err := NeedsPackageNormalization(p)
+			if err != nil || needPkg != tc.wantNeeds {
+				t.Fatalf("NeedsPackageNormalization = (%v, %v), want (%v, nil)", needPkg, err, tc.wantNeeds)
+			}
+			if tc.name == "ios-with-key" {
+				orig, _ := os.ReadFile(p)
+				changed, err := RepackIpa(ctx, p, p, RepackOptions{NormalizeZip: true, AllowInPlace: true})
+				if err != nil || changed {
+					t.Fatalf("iOS RepackIpa = (%v, %v), want (false, nil)", changed, err)
+				}
+				after, _ := os.ReadFile(p)
+				if !bytes.Equal(orig, after) {
+					t.Fatal("iOS IPA bytes changed")
+				}
+			}
+			if tc.name == "tvos-corrupt" {
+				changed, err := RepackIpa(ctx, p, p, RepackOptions{NormalizeZip: true, AllowInPlace: true})
+				if err != nil || changed {
+					t.Fatalf("corrupt tvOS RepackIpa (soft) = (%v, %v), want (false, nil)", changed, err)
+				}
+				if _, err := RepackIpa(ctx, p, p, RepackOptions{CleanMetadata: true, NormalizeZip: true}); err == nil {
+					t.Fatal("expected error for corrupt plist with CleanMetadata: true")
+				}
+			}
+		})
+	}
+
+	// Tail-in-place repack on normalized tvOS IPA with iTunesMetadata.plist + AppleseumManifest.json.
+	tailPath := filepath.Join(dir, "tvos-tail.ipa")
+	writeNormalizedIpa(t, tailPath, []struct {
+		name   string
+		body   []byte
+		method uint16
+	}{
+		{"Payload/App.app/Info.plist", tvInfo, zip.Deflate},
+		{"Payload/App.app/App", tvMacho, zip.Deflate},
+		{"iTunesMetadata.plist", xmlMeta, zip.Deflate},
+		{PortableManifestFilename, manifest, zip.Store},
+	})
+	beforeStat, err := os.Stat(tailPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := RepackIpa(ctx, tailPath, tailPath, RepackOptions{
+		NormalizeZip: true,
+		AllowInPlace: true,
+	})
+	if err != nil || !changed {
+		t.Fatalf("tvOS tail RepackIpa = (%v, %v), want (true, nil)", changed, err)
+	}
+	afterStat, err := os.Stat(tailPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(beforeStat, afterStat) {
+		t.Fatal("expected tvOS metadata strip to run in place via repackTailInPlace")
+	}
+	if needPkg, err := NeedsPackageNormalization(tailPath); err != nil || needPkg {
+		t.Fatalf("NeedsPackageNormalization after fix = (%v, %v), want (false, nil)", needPkg, err)
+	}
+	if atTail, err := isTailZipEntry(tailPath, PortableManifestFilename); err != nil || !atTail {
+		t.Fatalf("expected portable manifest at tail, got (%v, %v)", atTail, err)
+	}
+	// Verify account key was preserved (CleanMetadata: false) and softwareSupportedDeviceIds was removed.
+	zr, err := zip.OpenReader(tailPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotMeta map[string]any
+	for _, f := range zr.File {
+		if f.Name == "iTunesMetadata.plist" {
+			raw, err := readZipBytes(f, maxItunesMetadataBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := plist.Unmarshal(raw, &gotMeta); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	zr.Close()
+	if _, exists := gotMeta["softwareSupportedDeviceIds"]; exists {
+		t.Fatalf("softwareSupportedDeviceIds was not removed: %#v", gotMeta)
+	}
+	if gotMeta["appleId"] != "owner@example.com" || gotMeta["itemId"] != uint64(777) {
+		t.Fatalf("expected account and item keys preserved, got %#v", gotMeta)
+	}
+	ov, err := OpenSinfOverlay(tailPath, map[string][]byte{"Payload/App.app/SC_Info/App.sinf": []byte("sinf-data")})
+	if err != nil {
+		t.Fatalf("OpenSinfOverlay failed after tvOS tail repack: %v", err)
+	}
+	ov.Close()
 }

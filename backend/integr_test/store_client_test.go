@@ -373,6 +373,98 @@ func TestStoreDownloadNormalizesLegacyZip(t *testing.T) {
 	}
 }
 
+func TestStoreDownloadStripsTvosDeviceIds(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{
+		{"Payload/App.app/Info.plist", []byte(`<plist><dict><key>CFBundleIdentifier</key><string>com.example.storeapp</string><key>CFBundleDisplayName</key><string>Store TV</string><key>CFBundleVersion</key><string>15</string><key>CFBundleShortVersionString</key><string>1.5</string><key>MinimumOSVersion</key><string>16.0</string><key>CFBundleExecutable</key><string>App</string><key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array><key>UIDeviceFamily</key><array><integer>3</integer></array></dict></plist>`)},
+		{"Payload/App.app/App", func() []byte {
+			macho := make([]byte, 32)
+			binary.LittleEndian.PutUint32(macho[0:4], 0xfeedfacf)
+			binary.LittleEndian.PutUint32(macho[4:8], 0x0100000c)
+			binary.LittleEndian.PutUint32(macho[12:16], 2)
+			return macho
+		}()},
+		{"iTunesMetadata.plist", []byte(`<plist><dict><key>itemId</key><integer>999001</integer><key>softwareSupportedDeviceIds</key><array><integer>9</integer><integer>13</integer></array></dict></plist>`)},
+	} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: e.name, Method: zip.Deflate, CreatorVersion: 20, Flags: 0x8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ipaBytes := buf.Bytes()
+	sum := sha256.Sum256(ipaBytes)
+	upstream := startStoreUpstream(t, ipaBytes, hex.EncodeToString(sum[:]))
+
+	localDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(localDir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	localApp, err := newTestServer(server.Config{
+		DataDir: localDir,
+		StoreSources: []storeclient.StoreConfig{{
+			Id:       storeindex.DefStoreId,
+			Name:     storeindex.DefStoreName,
+			IndexUrl: upstream.URL + "/index.v2.zip",
+		}},
+		StoreHttpClient: upstream.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer localApp.Close()
+
+	localSrv := httptest.NewServer(localApp.Handler())
+	defer localSrv.Close()
+	localClient := localSrv.Client()
+
+	var localState wire.State
+	apiJson(t, localClient, localSrv.URL, "", http.MethodGet, "/api/state", nil, http.StatusOK, &localState)
+	apiJson(t, localClient, localSrv.URL, localState.Csrf, http.MethodPost, "/api/store/downloads", wire.StoreDownloadRequest{
+		Selection: wire.Selection{Ids: []string{"com.example.storeapp"}},
+	}, http.StatusAccepted, nil)
+
+	var doneItem wire.LibraryItem
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var libPage wire.LibraryPage
+		apiJson(t, localClient, localSrv.URL, localState.Csrf, http.MethodGet, "/api/library", nil, http.StatusOK, &libPage)
+		if len(libPage.Items) == 1 && libPage.Items[0].Status == wire.Done {
+			doneItem = libPage.Items[0]
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if doneItem.Id == "" {
+		t.Fatal("store tvOS download did not complete")
+	}
+
+	pkgPath := packageDiskPath(t, localDir, doneItem.Id)
+	if needs, err := ipa.NeedsPackageNormalization(pkgPath); err != nil || needs {
+		t.Fatalf("published tvOS store package NeedsPackageNormalization = (%v, %v), want (false, nil)", needs, err)
+	}
+	rawPkg, err := os.ReadFile(pkgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := readMetaFromIpaBytes(t, rawPkg)
+	if _, exists := meta["softwareSupportedDeviceIds"]; exists {
+		t.Fatalf("store tvOS download kept softwareSupportedDeviceIds: %#v", meta)
+	}
+	if meta["itemId"] != uint64(999_001) {
+		t.Fatalf("store tvOS download lost itemId: %#v", meta)
+	}
+}
+
 func TestStoreDownloadPublicIsolatedAccountsAllowSameApp(t *testing.T) {
 	ipaBytes, ipaSha := buildStoreFixtureIpa(t, "com.example.storeapp", "Store App", "1.5", "15")
 	upstream := startStoreUpstream(t, ipaBytes, ipaSha)

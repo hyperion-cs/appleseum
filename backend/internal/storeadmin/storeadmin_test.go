@@ -1979,6 +1979,137 @@ func TestCheckAndPrepareNormalizesLegacyZipHeaders(t *testing.T) {
 	}
 }
 
+func TestCheckAndPrepareStripsTvosDeviceIds(t *testing.T) {
+	const tvMetaXml = `<plist><dict><key>itemId</key><integer>200002</integer><key>itemName</key><string>TV Store App</string><key>softwareSupportedDeviceIds</key><array><integer>9</integer><integer>13</integer></array></dict></plist>`
+	ctx := context.Background()
+
+	baseInspect := syntheticZipInspector(t)
+	tvInspect := func(ipaPath string) (InspectResult, error) {
+		res, err := baseInspect(ipaPath)
+		if err != nil {
+			return InspectResult{}, err
+		}
+		needZip, err := ipa.NeedsZipNormalization(ipaPath)
+		if err != nil {
+			return InspectResult{}, err
+		}
+		needPkg, err := ipa.NeedsPackageNormalization(ipaPath)
+		if err != nil {
+			return InspectResult{}, err
+		}
+		res.Details.NeedsZipNormalization = needZip
+		res.Details.NeedsTvosMetadataFix = !needZip && needPkg
+		return res, nil
+	}
+
+	rawPath := buildSyntheticStoreIpa(t, syntheticIpaSpec{
+		bundleId:   "com.example.tvstore",
+		appId:      200_002,
+		name:       "TV Store App",
+		artistName: "TV LLC",
+		version:    "1.0.0",
+		build:      "1",
+		minimumOs:  "16.0",
+		cdHash:     strings.Repeat("e5", 20),
+		iconPng:    makeTestPngBytes(t, color.NRGBA{R: 0x10, G: 0x80, B: 0x40, A: 0xff}),
+	})
+	zr, err := zip.OpenReader(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tvBuf bytes.Buffer
+	zw := zip.NewWriter(&tvBuf)
+	writeEntry := func(name string, body []byte) {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, CreatorVersion: 20, Flags: 0x8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hasMeta := false
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case strings.HasSuffix(f.Name, ".app/Info.plist"):
+			body = bytes.Replace(body, []byte("</dict></plist>"), []byte("<key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array><key>UIDeviceFamily</key><array><integer>3</integer></array></dict></plist>"), 1)
+		case f.Name == "iTunesMetadata.plist":
+			hasMeta = true
+			body = []byte(tvMetaXml)
+		case f.Name == ipa.PortableManifestFilename && !hasMeta:
+			hasMeta = true
+			writeEntry("iTunesMetadata.plist", []byte(tvMetaXml))
+		}
+		writeEntry(f.Name, body)
+	}
+	if !hasMeta {
+		writeEntry("iTunesMetadata.plist", []byte(tvMetaXml))
+	}
+	zr.Close()
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tvPath := filepath.Join(t.TempDir(), "tv.ipa")
+	if err := os.WriteFile(tvPath, tvBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if needZip, err := ipa.NeedsZipNormalization(tvPath); err != nil || needZip {
+		t.Fatalf("expected normalized ZIP headers before inspectCandidate, got (%v, %v)", needZip, err)
+	}
+
+	checkRes, _, err := inspectCandidate(tvPath, storeindex.Index{}, false, tvInspect)
+	if err != nil || !checkRes.Valid || !checkRes.NeedsRepack || len(checkRes.Warnings) == 0 {
+		t.Fatalf("expected valid tvOS IPA with repack warning, got %+v err=%v", checkRes, err)
+	}
+	prepared, err := prepareCandidate(ctx, tvPath, t.TempDir(), "2026-12-22-001", storeindex.Index{}, false, tvInspect)
+	if err != nil {
+		t.Fatalf("prepareCandidate: %v", err)
+	}
+	if !prepared.repacked {
+		t.Fatal("expected prepared.repacked=true")
+	}
+	if needPkg, err := ipa.NeedsPackageNormalization(prepared.filePath); err != nil || needPkg {
+		t.Fatalf("NeedsPackageNormalization(prepared) = (%v, %v), want (false, nil)", needPkg, err)
+	}
+	pr, err := zip.OpenReader(prepared.filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	var metaXml string
+	for _, f := range pr.File {
+		if f.Name != "iTunesMetadata.plist" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		metaXml = string(raw)
+		break
+	}
+	if !strings.Contains(metaXml, "<key>itemId</key>") || !strings.Contains(metaXml, "<integer>200002</integer>") {
+		t.Fatalf("prepared iTunesMetadata.plist missing itemId: %q", metaXml)
+	}
+	if strings.Contains(metaXml, "softwareSupportedDeviceIds") {
+		t.Fatalf("prepared iTunesMetadata.plist still contains softwareSupportedDeviceIds: %q", metaXml)
+	}
+}
+
 func TestPushDraftOnEmptyRepoWithAndWithoutIconsChanged(t *testing.T) {
 	const pat = "github_pat_empty_push_test"
 	ctx := context.Background()

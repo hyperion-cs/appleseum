@@ -42,7 +42,7 @@ func IsTrustedPortable(inspected ipa.Details, verify ipa.FairPlayVerifyStatus) b
 	if inspected.CodeSign.Integrity != "" && inspected.CodeSign.Integrity != ipa.CodeSignIntegrityValid {
 		return false
 	}
-	if inspected.CodeSign.CdHash == "" || inspected.Privacy != ipa.FilePrivacyClean || inspected.NeedsZipNormalization {
+	if inspected.CodeSign.CdHash == "" || inspected.Privacy != ipa.FilePrivacyClean || inspected.NeedsZipNormalization || inspected.NeedsTvosMetadataFix {
 		return false
 	}
 	if inspected.PortableManifest == ipa.PortableInvalid {

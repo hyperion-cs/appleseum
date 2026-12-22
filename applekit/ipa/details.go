@@ -147,6 +147,7 @@ type Details struct {
 	ManifestSinfPaths        []string
 	ManifestReplicationCount int
 	NeedsZipNormalization    bool
+	NeedsTvosMetadataFix     bool
 	Sinfs                    []SinfDetails
 
 	appPrefix string
@@ -351,6 +352,7 @@ func inspectDetailsAt(ipaPath string, roots *x509.CertPool, now time.Time) (Deta
 			details.ItemName = metaInfo.itemName
 			details.ArtistName = metaInfo.artistName
 			details.ArtistId = metaInfo.artistId
+			details.NeedsTvosMetadataFix = bundle.IsTvos(details.Platforms) && metaInfo.hasSupportedDeviceIds
 		}
 	}
 
@@ -478,14 +480,15 @@ func readZipBytes(f *zip.File, limit int64) ([]byte, error) {
 }
 
 type itunesMetadataInfo struct {
-	privacy     MetadataPrivacy
-	itemId      int64
-	itemName    string
-	vendorId    int64
-	artistId    int64
-	artistName  string
-	accountHint string
-	versionId   string
+	privacy               MetadataPrivacy
+	itemId                int64
+	itemName              string
+	vendorId              int64
+	artistId              int64
+	artistName            string
+	accountHint           string
+	versionId             string
+	hasSupportedDeviceIds bool
 }
 
 func inspectItunesMetadata(raw []byte) itunesMetadataInfo {
@@ -493,13 +496,15 @@ func inspectItunesMetadata(raw []byte) itunesMetadataInfo {
 	if _, err := plistutil.Unmarshal(raw, &fields); err != nil {
 		return itunesMetadataInfo{privacy: MetadataAccount}
 	}
+	_, hasDevIds := fields[bundle.TvosIncompatibleMetadataKey]
 	info := itunesMetadataInfo{
-		privacy:     MetadataCatalog,
-		itemId:      plistInt64(fields["itemId"]),
-		vendorId:    plistInt64(fields["vendorId"]),
-		artistId:    plistInt64(fields["artistId"]),
-		accountHint: extractMetadataAccountHint(fields),
-		versionId:   bundle.FormatPositiveNumber(fields["softwareVersionExternalIdentifier"]),
+		privacy:               MetadataCatalog,
+		itemId:                plistInt64(fields["itemId"]),
+		vendorId:              plistInt64(fields["vendorId"]),
+		artistId:              plistInt64(fields["artistId"]),
+		accountHint:           extractMetadataAccountHint(fields),
+		versionId:             bundle.FormatPositiveNumber(fields["softwareVersionExternalIdentifier"]),
+		hasSupportedDeviceIds: hasDevIds,
 	}
 	if name, ok := fields["itemName"].(string); ok {
 		info.itemName = strings.TrimSpace(name)
