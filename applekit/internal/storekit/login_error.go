@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	midServiceProvisioningStatus = 433
+	deviceRejectedStatus = 433
 )
 
 // LoginError must contain only allowlisted metadata, never free-form server text or secrets.
@@ -75,8 +75,10 @@ func NewLoginError(stage string, err error) *LoginError {
 		switch {
 		case status.DeviceData != "" || status.ServerStatus == 434:
 			result.Reason = "device_verification_required"
-		case stage == "idms_provisioning" && (status.HttpStatus == midServiceProvisioningStatus || status.HttpStatus == http.StatusOK):
+		case stage == "idms_provisioning" && (status.HttpStatus == deviceRejectedStatus || status.HttpStatus == http.StatusOK):
 			result.Reason = "device_provisioning_rejected"
+		case stage == "grandslam" && (status.Code == -29_004 || status.ServerStatus == deviceRejectedStatus):
+			result.Reason = "device_rejected"
 		case stage == "grandslam" && (status.Code == -20_970 || status.Code == -20_101):
 			result.Reason = "account_credentials_rejected"
 		case stage == "grandslam" && errors.Is(err, grandslam.ErrPasswordRejected):
@@ -90,7 +92,7 @@ func NewLoginError(stage string, err error) *LoginError {
 		}
 	case errors.As(err, &httpError):
 		result.Status = httpError.StatusCode
-		if stage == "idms_provisioning" && httpError.StatusCode == midServiceProvisioningStatus {
+		if stage == "idms_provisioning" && httpError.StatusCode == deviceRejectedStatus {
 			result.Reason = "device_provisioning_rejected"
 		} else {
 			result.Reason = "upstream_http"

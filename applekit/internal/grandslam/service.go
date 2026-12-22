@@ -84,7 +84,7 @@ var (
 )
 
 func (e *StatusError) Is(target error) bool {
-	if e.DeviceData != "" || e.ServerStatus == 434 {
+	if e.DeviceData != "" || e.ServerStatus == 434 || e.ServerStatus == 433 {
 		return false
 	}
 	return target == ErrPasswordRejected && e.Code == -22_406 ||

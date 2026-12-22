@@ -34,6 +34,7 @@ test('rejected password never opens 2FA; rejected code retains its challenge; ex
   for (const code of [
     'account_credentials_rejected',
     'apple_device_verification_failed',
+    'apple_device_rejected',
     'apple_response_unexpected',
     'apple_unavailable',
     'login_processing_failed',

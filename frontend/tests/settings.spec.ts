@@ -180,11 +180,16 @@ for (const width of [375, 1_280]) {
     await dialog.getByRole('option').click()
     await expect(dialog).toHaveCount(0)
     const os = details.getByRole('button', { name: 'Версия macOS', exact: true })
-    await expect(os).toHaveText('macOS 15.7')
+    await expect(os).toHaveText('macOS 15.8.5')
     await os.click()
     dialog = page.getByRole('dialog', { name: 'Версия macOS', exact: true })
-    await expect(dialog.getByRole('option')).toHaveCount(1)
-    await dialog.getByRole('option').click()
+    expect(await dialog.getByRole('option').allTextContents()).toEqual([
+      'macOS 15.8.5',
+      'macOS 15.8',
+      'macOS 15.7.9',
+      'macOS 15.7',
+    ])
+    await dialog.getByRole('option', { name: 'macOS 15.7', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     expect(writes).toBe(0)
     await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
@@ -214,13 +219,18 @@ for (const width of [375, 1_280]) {
     )
     await pickOption(page, details, 'Модель', 'MacBook Air (13″, M5, 2026)')
     await expect(details.getByRole('button', { name: 'Версия macOS', exact: true })).toHaveText(
-      'macOS 27.2',
+      'macOS 27.3.1',
     )
     await details.getByRole('button', { name: 'Версия macOS', exact: true }).click()
     dialog = page.getByRole('dialog', { name: 'Версия macOS', exact: true })
     expect(await dialog.getByRole('option').allTextContents()).toEqual([
+      'macOS 27.3.1',
+      'macOS 27.3',
+      'macOS 27.2.1',
       'macOS 27.2',
       'macOS 27.0.1',
+      'macOS 26.7.5',
+      'macOS 26.7',
       'macOS 26.6.2',
       'macOS 26.5',
     ])

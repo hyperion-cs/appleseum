@@ -18,6 +18,7 @@ const (
 	LoginUnavailable
 	LoginResponseUnexpected
 	LoginDenied
+	LoginDeviceRejected
 )
 
 // LoginFailure classifies a sign-in failure independently of an application's
@@ -60,6 +61,8 @@ func ClassifyLoginError(err error) LoginFailure {
 		return LoginVerificationCodeUnavailable
 	case "device_verification_required", "device_provisioning_rejected":
 		return LoginDeviceVerificationRequired
+	case "device_rejected":
+		return LoginDeviceRejected
 	case "dns", "network", "timeout", "certificate":
 		return LoginUnavailable
 	case "unrecognized_result", "invalid_response", "missing_session", "identity_mismatch", "amd_action_limit":

@@ -60,6 +60,7 @@ const (
 	AppleUnavailable              Code = "apple_unavailable"
 	AppleResponseUnexpected       Code = "apple_response_unexpected"
 	AppleDeviceVerificationFailed Code = "apple_device_verification_failed"
+	AppleDeviceRejected           Code = "apple_device_rejected"
 	AppleSignInDenied             Code = "apple_sign_in_denied"
 	DeliveryVerificationFailed    Code = "delivery_verification_failed"
 

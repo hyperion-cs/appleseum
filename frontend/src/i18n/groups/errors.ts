@@ -41,6 +41,8 @@ export const ru = {
     verification_expired: 'Проверку входа нужно начать заново. Введите Apple ID и пароль.',
     apple_device_verification_failed:
       'Apple не удалось проверить устройство для входа. Это не означает, что пароль неверный. Повторите попытку позже.',
+    apple_device_rejected:
+      'Apple не приняла виртуальное устройство Appleseum. Попробуйте другое в "Настройках": создайте/импортируйте новое или выберите из существующих.',
     apple_response_unexpected:
       'Не удалось завершить вход: неожиданный ответ Apple. Подробности — в журнале сервера.',
     login_processing_failed: 'Не удалось обработать данные входа. Подробности — в журнале сервера.',
@@ -157,6 +159,8 @@ export const en: typeof ru = {
     verification_expired: 'Start sign-in verification again. Enter your Apple ID and password.',
     apple_device_verification_failed:
       'Apple could not verify the device for sign-in. This does not mean the password is incorrect. Try again later.',
+    apple_device_rejected:
+      'Apple rejected the Appleseum virtual device. Try another in "Settings": create, import, or pick an existing one.',
     apple_response_unexpected:
       'Could not complete sign-in: unexpected response from Apple. See the server log for details.',
     login_processing_failed: 'Could not process sign-in data. See the server log for details.',

@@ -28,6 +28,7 @@ func TestClassifyLoginError(t *testing.T) {
 		{"verification unavailable scoped to stage", errors.Join(&LoginError{Stage: "grandslam", Reason: "unrecognized_result"}, ErrVerificationCodeUnavailable), LoginResponseUnexpected},
 		{"device challenge", &LoginError{Reason: "device_verification_required"}, LoginDeviceVerificationRequired},
 		{"device provisioning", &LoginError{Stage: "idms_provisioning", Reason: "device_provisioning_rejected", Status: 433, Failure: "-29002"}, LoginDeviceVerificationRequired},
+		{"device rejected", &LoginError{Stage: "grandslam", Reason: "device_rejected", Status: 200, Failure: "-29004", Message: "hsc_433"}, LoginDeviceRejected},
 		{"dns", &LoginError{Reason: "dns"}, LoginUnavailable},
 		{"network", &LoginError{Reason: "network"}, LoginUnavailable},
 		{"timeout", &LoginError{Reason: "timeout"}, LoginUnavailable},

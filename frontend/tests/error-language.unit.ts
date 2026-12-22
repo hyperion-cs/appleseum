@@ -94,6 +94,26 @@ test('password rejection asks for a corrected password in both languages', () =>
   }
 })
 
+test('rejected virtual device points users to Settings in both languages', () => {
+  const previous = language.value
+  try {
+    const { code, message } = useErrorMessage()
+    code.value = 'apple_device_rejected'
+    language.value = 'ru'
+    assert.equal(
+      message.value,
+      'Apple не приняла виртуальное устройство Appleseum. Попробуйте другое в "Настройках": создайте/импортируйте новое или выберите из существующих.',
+    )
+    language.value = 'en'
+    assert.equal(
+      message.value,
+      'Apple rejected the Appleseum virtual device. Try another in "Settings": create, import, or pick an existing one.',
+    )
+  } finally {
+    language.value = previous
+  }
+})
+
 test('cell formatting follows locale changes and malformed dates cannot break rendering', async () => {
   const { bytes, clock, date, purchaseDate, percent } = await import('../src/i18n/format.ts')
   const previous = language.value
