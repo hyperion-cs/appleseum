@@ -661,11 +661,15 @@ export function createDemo(now: () => number = Date.now) {
           route === '/catalog' && params.get('delisted') === 'true',
         )
         const key = params.get('sort') || (route === '/catalog' ? 'purchasedAt' : 'createdAt')
+        const desc = params.get('direction') !== 'asc'
 
-        const field = (item: CatalogItem | LibraryItem) =>
-          key === 'status' && 'delisted' in item
-            ? Number(item.delisted)
-            : item[key as keyof typeof item]
+        const field = (item: CatalogItem | LibraryItem) => {
+          if (key === 'status' && 'delisted' in item) return Number(item.delisted)
+          if (key === 'size' && 'delisted' in item) {
+            return item.size ?? (desc ? -1 : Number.MAX_SAFE_INTEGER)
+          }
+          return item[key as keyof typeof item]
+        }
 
         return json(page(items, params, field))
       }

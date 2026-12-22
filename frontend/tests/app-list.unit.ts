@@ -801,3 +801,38 @@ test('library version and createdAt sorts start descending on first click while 
   cat.list.changeSort('purchasedAt')
   assert.equal(cat.list.direction.value, 'desc')
 })
+
+test('catalog delisted view normalizes and resets size sort to name ascending', async (t) => {
+  const saved = catalog(t, {
+    tables: {
+      catalog: {
+        revision: 2,
+        value: { sort: 'size', direction: 'asc', delisted: true },
+      },
+    },
+  })
+  assert.equal(saved.list.sort.value, 'name')
+  assert.equal(saved.list.direction.value, 'asc')
+  assert.equal(saved.list.delisted.value, true)
+  const initialParams = new URL(saved.requests[0]!.path, 'http://test').searchParams
+  assert.equal(initialParams.get('sort'), 'name')
+  assert.equal(initialParams.get('delisted'), 'true')
+
+  const live = catalog(t, {
+    tables: {
+      catalog: {
+        revision: 2,
+        value: { sort: 'size', direction: 'desc', delisted: false },
+      },
+    },
+  })
+  live.requests[0]!.finish(page('avail'))
+  await setImmediate()
+  assert.equal(live.list.sort.value, 'size')
+  assert.equal(live.list.canSort('size'), true)
+
+  live.list.delisted.value = true
+  assert.equal(live.list.canSort('size'), false)
+  assert.equal(live.list.sort.value, 'name')
+  assert.equal(live.list.direction.value, 'asc')
+})

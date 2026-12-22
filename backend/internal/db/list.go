@@ -28,7 +28,15 @@ type Query struct {
 
 type sortKey struct {
 	expr    string
+	ascExpr string
 	numeric bool
+}
+
+func (k sortKey) sql(desc bool) string {
+	if !desc && k.ascExpr != "" {
+		return k.ascExpr
+	}
+	return k.expr
 }
 
 // list is a keyset-paged SELECT: rows come from source, ordered by a sort
@@ -60,21 +68,22 @@ func (l list) key(q Query) (sortKey, error) {
 }
 
 func (l list) pageSql(key sortKey, desc bool, page paging.Page) (string, []any) {
+	expr := key.sql(desc)
 	order, op := "ASC", ">"
 	if desc != page.Back {
 		order, op = "DESC", "<"
 	}
 	where, args := l.where, slices.Concat(l.cteArgs, l.args, l.filter)
 	if page.After != nil {
-		where += " AND (" + key.expr + ",id)" + op + "(?,?)"
+		where += " AND (" + expr + ",id)" + op + "(?,?)"
 		args = append(args, page.After.Value, page.After.Id)
 	}
 	prefix := ""
 	if l.cte != "" {
 		prefix = l.cte + " "
 	}
-	return prefix + "SELECT " + l.columns + "," + key.expr + ",id FROM " + l.source + " " + where +
-		" ORDER BY " + key.expr + " " + order + ",id " + order + " LIMIT ?", append(args, page.Limit+1)
+	return prefix + "SELECT " + l.columns + "," + expr + ",id FROM " + l.source + " " + where +
+		" ORDER BY " + expr + " " + order + ",id " + order + " LIMIT ?", append(args, page.Limit+1)
 }
 
 // readPage reads a page and its neighbors' existence. fields returns the

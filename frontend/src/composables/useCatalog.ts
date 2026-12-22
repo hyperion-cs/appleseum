@@ -12,8 +12,8 @@ export function useCatalog(context: ListContext) {
     params(params, delisted) {
       if (delisted) params.set('delisted', 'true')
     },
-    // Apple reports no status for delisted apps.
-    sortable: (key, delisted) => key !== 'status' || !delisted,
+    // Apple reports no status or size for delisted apps.
+    sortable: (key, delisted) => !delisted || (key !== 'status' && key !== 'size'),
     select(ids, rows) {
       for (const row of rows) if (!canSelect(row)) ids.delete(row.id)
     },

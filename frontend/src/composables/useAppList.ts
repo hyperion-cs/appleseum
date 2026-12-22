@@ -85,10 +85,14 @@ function viewOf(resource: Resource, sort: string, direction: Direction, filter: 
   return { sort, direction }
 }
 
-// Apple reports no status for delisted apps, and Appleseum Store has no status column.
+// Apple reports no status or size for delisted apps, and Appleseum Store has no status column.
 function normalize(resource: Resource, value: View): View {
   const view = viewOf(resource, value.sort, value.direction, filterOf(value))
-  if (resource === 'catalog' && filterOf(view) && view.sort === 'status') {
+  if (
+    resource === 'catalog' &&
+    filterOf(view) &&
+    (view.sort === 'status' || view.sort === 'size')
+  ) {
     return viewOf(resource, 'name', 'asc', true)
   }
   return view

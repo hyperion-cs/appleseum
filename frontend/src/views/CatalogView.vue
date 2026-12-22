@@ -79,8 +79,11 @@ const {
   chosen,
 } = useListScreen<CatalogItem, 'clearCatalog'>(list, errorCode, () => emit('expired'))
 
-// Apple omits sizes of delisted apps, so the column appears only when it has values.
-const showSize = computed(() => !list.delisted && list.rows.some((row) => row.size != null))
+// Apple omits sizes of delisted apps, so the column appears only when it has values
+// or is actively sorted by.
+const showSize = computed(
+  () => !list.delisted && (list.sort === 'size' || list.rows.some((row) => row.size != null)),
+)
 const columns = computed(() =>
   appColumns(
     showSize.value ? ['name', 'status', 'size', 'purchasedAt'] : ['name', 'status', 'purchasedAt'],

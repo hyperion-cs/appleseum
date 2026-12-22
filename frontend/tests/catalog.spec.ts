@@ -230,6 +230,39 @@ test('catalog shows known sizes and unknown placeholders', async ({ page }) => {
   await expect(size).toHaveAttribute('aria-sort', 'ascending')
 })
 
+test('size column stays visible while sorting by size even when a page has only unknown sizes', async ({
+  page,
+}) => {
+  await fakeApi(page)
+  await page.setViewportSize({ width: 1_440, height: 900 })
+  await page.route('**/api/catalog?**', (route) => {
+    const url = new URL(route.request().url())
+    const delisted = url.searchParams.get('delisted') === 'true'
+    const bySize = url.searchParams.get('sort') === 'size'
+    const visible = delisted
+      ? catalog.filter((item) => item.delisted)
+      : bySize
+        ? [{ ...catalog[0]!, id: '1004', name: 'Only Unknown Size', size: null, delisted: true }]
+        : catalog
+    return route.fulfill({
+      json: { items: visible, total: visible.length, next: false, previous: false },
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ещё', exact: true }).click()
+  await page.getByRole('switch', { name: 'Только скрытые в App Store', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Ещё', exact: true })
+    .getByRole('button', { name: 'Закрыть', exact: true })
+    .click()
+  const size = page.getByRole('columnheader', { name: 'Размер', exact: true })
+  await expect(size).toBeVisible()
+  await size.getByRole('button').click()
+  await expect(page.getByText('Only Unknown Size', { exact: true })).toBeVisible()
+  await expect(size).toBeVisible()
+  await expect(size).toHaveAttribute('aria-sort', 'ascending')
+})
+
 test('cached app artwork falls back when unavailable', async ({ page }) => {
   await fakeApi(page)
   await page.route('**/api/catalog?**', (route) =>

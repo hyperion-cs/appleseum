@@ -36,28 +36,33 @@ func TestCatalogUsesSavedIpaSizesInDisplayAndPaging(t *testing.T) {
 	for _, direction := range []string{"asc", "desc"} {
 		seen := map[string]bool{}
 		cursor := ""
-		last := int64(-1)
-		if direction == "desc" {
-			last = 4_611_686_018_427_387_904
-		}
+		hasLast := false
+		seenNil := false
+		var last int64
+		var pages []wire.CatalogPage
 		for {
 			var page wire.CatalogPage
 			h.request(t, "GET", "/api/catalog?limit=3&sort=size&direction="+direction+cursor, nil, 200, &page)
+			pages = append(pages, page)
 			for _, app := range page.Items {
 				if seen[app.Id] {
 					t.Fatal("size cursor repeated app", app.Id)
 				}
 				seen[app.Id] = true
-				value := int64(-1)
-				if app.Size != nil {
-					value = *app.Size
-				}
-				if direction == "asc" && value < last || direction == "desc" && value > last {
-					t.Fatal("display size and sort/cursor disagree", app.Id, value, last)
-				}
-				last = value
-				if expected, ok := map[string]int64{"1": 100, "2": 400, "3": 3_000_000, "4": 200}[app.Id]; ok && value != expected {
-					t.Fatal("wrong size source", app.Id, value, expected)
+				if app.Size == nil {
+					seenNil = true
+				} else {
+					if seenNil {
+						t.Fatal("unknown size appeared before known size", direction, app.Id)
+					}
+					if hasLast && (direction == "asc" && *app.Size < last || direction == "desc" && *app.Size > last) {
+						t.Fatal("display size and sort/cursor disagree", app.Id, *app.Size, last)
+					}
+					last = *app.Size
+					hasLast = true
+					if expected, ok := map[string]int64{"1": 100, "2": 400, "3": 3_000_000, "4": 200}[app.Id]; ok && *app.Size != expected {
+						t.Fatal("wrong size source", app.Id, *app.Size, expected)
+					}
 				}
 				if app.Id == "6" && app.Size != nil {
 					t.Fatal("invented size for unknown delisted app")
@@ -70,6 +75,34 @@ func TestCatalogUsesSavedIpaSizesInDisplayAndPaging(t *testing.T) {
 		}
 		if len(seen) != 32 {
 			t.Fatal("size paging lost apps", len(seen))
+		}
+		if !seenNil {
+			t.Fatal("expected unknown size rows in fixture", direction)
+		}
+		if direction == "asc" {
+			for i := 1; i < len(pages); i++ {
+				hasNil := false
+				for _, app := range pages[i].Items {
+					if app.Size == nil {
+						hasNil = true
+						break
+					}
+				}
+				if !hasNil {
+					continue
+				}
+				var prev wire.CatalogPage
+				h.request(t, "GET", "/api/catalog?limit=3&sort=size&direction=asc&move=prev&cursor="+url.QueryEscape(pages[i].Items[0].Cursor), nil, 200, &prev)
+				if len(prev.Items) != len(pages[i-1].Items) {
+					t.Fatalf("prev page length mismatch: got %d want %d", len(prev.Items), len(pages[i-1].Items))
+				}
+				for j := range prev.Items {
+					if prev.Items[j].Id != pages[i-1].Items[j].Id {
+						t.Fatalf("prev page item mismatch at %d: got %s want %s", j, prev.Items[j].Id, pages[i-1].Items[j].Id)
+					}
+				}
+				break
+			}
 		}
 	}
 	if _, err = db.Exec("DELETE FROM packages WHERE app_id IN (1,2)"); err != nil {

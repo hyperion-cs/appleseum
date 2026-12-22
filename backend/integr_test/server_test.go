@@ -944,25 +944,28 @@ func TestCatalogSizePaging(t *testing.T) {
 		cursor := ""
 		count := 0
 		seen := map[string]bool{}
-		last := int64(-1)
-		if direction == "desc" {
-			last = 4_611_686_018_427_387_904
-		}
+		hasLast := false
+		seenNil := false
+		var last int64
 		for {
 			h.request(t, "GET", "/api/catalog?limit=10&sort=size&direction="+direction+cursor, nil, 200, &page)
 			for _, app := range page.Items {
-				n := int64(-1)
-				if app.Size != nil {
-					n = *app.Size
-				}
-				if (direction == "asc" && n < last) || (direction == "desc" && n > last) {
-					t.Fatal("size sorting failed")
+				if app.Size == nil {
+					seenNil = true
+				} else {
+					if seenNil {
+						t.Fatal("unknown size appeared before known size")
+					}
+					if hasLast && ((direction == "asc" && *app.Size < last) || (direction == "desc" && *app.Size > last)) {
+						t.Fatal("size sorting failed")
+					}
+					last = *app.Size
+					hasLast = true
 				}
 				if seen[app.Id] {
 					t.Fatal("row repeated")
 				}
 				seen[app.Id] = true
-				last = n
 				count++
 			}
 			if !page.Next {
@@ -972,6 +975,9 @@ func TestCatalogSizePaging(t *testing.T) {
 		}
 		if count != 32 {
 			t.Fatal("size paging lost rows")
+		}
+		if !seenNil {
+			t.Fatal("expected unknown size rows in catalog")
 		}
 	}
 }

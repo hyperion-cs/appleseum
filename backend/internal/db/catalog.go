@@ -11,6 +11,11 @@ import (
 	"appleseum/backend/internal/wire"
 )
 
+const (
+	// Sentinel beyond any real IPA size, exact in JSON float64 cursors (2^50 B).
+	unknownSizeAsc = "1125899906842624"
+)
+
 // ReplaceCatalog stores the account's purchases, keeping each app's row key,
 // and resets this session's catalog sorting to the newest purchases.
 func (d *Db) ReplaceCatalog(ctx context.Context, owner, sessionId string, apps []applekit.CatalogApp) error {
@@ -54,9 +59,13 @@ func (d *Db) ReplaceCatalog(ctx context.Context, owner, sessionId string, apps [
 
 func (s Scope) catalogSorts() map[string]sortKey {
 	return map[string]sortKey{
-		"name":        {expr: "name COLLATE APP_TEXT"},
-		"status":      {expr: "delisted", numeric: true},
-		"size":        {expr: "COALESCE(" + s.catalogSize() + ",-1)", numeric: true},
+		"name":   {expr: "name COLLATE APP_TEXT"},
+		"status": {expr: "delisted", numeric: true},
+		"size": {
+			expr:    "COALESCE(" + s.catalogSize() + ",-1)",
+			ascExpr: "COALESCE(" + s.catalogSize() + "," + unknownSizeAsc + ")",
+			numeric: true,
+		},
 		"purchasedAt": {expr: "purchased_at"},
 	}
 }
