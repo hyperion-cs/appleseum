@@ -81,6 +81,7 @@ var (
 	ErrPasswordRejected            = errors.New("Apple rejected the password")
 	ErrVerificationCodeRejected    = errors.New("Apple rejected the verification code")
 	ErrVerificationCodeUnavailable = errors.New("Apple cannot send a verification code right now")
+	ErrVerificationCodeLimit       = errors.New("Apple sent too many verification codes")
 )
 
 func (e *StatusError) Is(target error) bool {
@@ -90,7 +91,8 @@ func (e *StatusError) Is(target error) bool {
 	return target == ErrPasswordRejected && e.Code == -22_406 ||
 		target == ErrCredentialsRejected && (e.Code == -22_406 || e.Code == -20_970 || e.Code == -20_101) ||
 		target == ErrVerificationCodeRejected && e.Code == -21_669 ||
-		target == ErrVerificationCodeUnavailable && e.Code == -28_248
+		target == ErrVerificationCodeUnavailable && e.Code == -28_248 ||
+		target == ErrVerificationCodeLimit && e.Code == -21_666_001
 }
 
 func (e *StatusError) Error() string {

@@ -1,0 +1,1 @@
+-- Replace stored virtual devices whose hardware model or OS is no longer supported.

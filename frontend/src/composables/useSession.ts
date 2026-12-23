@@ -58,7 +58,9 @@ export function useSession() {
     // Apple asks for the password or the code again: restart the form when what it asks changes.
     if (next.auth.state !== 'ready') {
       const deliveryUnavailable =
-        next.auth.state === 'code' && next.auth.error === 'verification_code_unavailable'
+        next.auth.state === 'code' &&
+        (next.auth.error === 'verification_code_unavailable' ||
+          next.auth.error === 'verification_code_limit')
       if (next.auth.state !== current.value?.auth.state) {
         form.email = next.account?.email ?? ''
         clearSecrets()

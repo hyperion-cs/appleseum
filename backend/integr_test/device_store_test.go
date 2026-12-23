@@ -168,9 +168,6 @@ func TestSqliteDeviceIdentityIsUniqueAndResetRestoresDefaults(t *testing.T) {
 				break
 			}
 		}
-		if settings.OsVersion == first.Settings.OsVersion {
-			t.Fatal("no alternative OS version for model", first.Settings.Model)
-		}
 		var matching wire.DeviceSummary
 		h.request(t, "PUT", "/api/admin/devices/"+first.Id, settings, 200, &matching)
 		if matching.DeviceId != first.DeviceId || matching.Guid != first.Guid {

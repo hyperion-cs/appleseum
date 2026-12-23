@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"net/http"
 	"net/url"
 	"testing"
 	"time"
@@ -28,10 +29,6 @@ func TestMidServiceSyncPreservesIdentityRoutingAndResponseCookies(t *testing.T) 
 			binary.BigEndian.PutUint32(sim, 4)
 			binary.BigEndian.PutUint32(sim[8:], 1)
 			challenge := &grandslam.StatusError{Status: grandslam.Status{Code: -22_421, ServerStatus: 434, DeviceTarget: "native", DeviceData: base64.StdEncoding.EncodeToString(sim)}}
-			lookupResponse := sdkReply(t, map[string]any{"urls": map[string]any{"midSyncMachine": "https://gsa.apple.com/grandslam/MidService/syncMachine"}})
-			lookupResponse.Header.Set("Set-Cookie", "sync-stage=lookup; Path=/; Secure")
-			lookup := midStep(t, state, "https://gsa.apple.com/grandslam/GsService2/lookup", nil, lookupResponse)
-			lookup.Header.Set("X-Apple-Client-App-Name", "Apple Configurator")
 			code, status := 0, 200
 			if !accepted {
 				code, status = -1, 403
@@ -39,17 +36,25 @@ func TestMidServiceSyncPreservesIdentityRoutingAndResponseCookies(t *testing.T) 
 			syncResponse := sdkReply(t, map[string]any{"Response": map[string]any{"Status": map[string]any{"ec": code}, "X-Apple-I-MD-RINFO": 99}})
 			syncResponse.StatusCode = status
 			syncResponse.Header.Set("Set-Cookie", "sync-stage=complete; Path=/; Secure")
-			syncStep := applebackemu.Step{Method: "POST", Url: "https://gsa.apple.com/grandslam/MidService/syncMachine", Response: syncResponse, Header: lookup.Header.Clone()}
-			syncStep.Header.Set("Cookie", "sync-stage=lookup")
-			syncStep.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			backend := applebackemu.NewTest(t, applebackemu.InMemory, lookup, syncStep)
+			syncStep := applebackemu.Step{
+				Method:   http.MethodPost,
+				Url:      "https://gsa.apple.com/grandslam/MidService/syncMachine",
+				Response: syncResponse,
+				Header: http.Header{
+					"User-Agent":              {"akd/1.0 CFNetwork/3860.600.21 Darwin/25.5.0"},
+					"X-Mme-Device-Id":         {state.deviceId()},
+					"X-Apple-Client-App-Name": {"Apple Configurator"},
+					"Content-Type":            {"application/x-www-form-urlencoded"},
+				},
+			}
+			backend := applebackemu.NewTest(t, applebackemu.InMemory, syncStep)
 			observer := &sdkActorObserver{next: backend.Client().Transport}
 			client := storekit.NewSessionHttpClientWithTransport(observer)
 			err := synchronizeIdms(context.Background(), client, state, AuthenticatorOptions{Language: "en-RU"}, challenge, at)
-			if (err == nil) != accepted || len(backend.Requests()) != 2 {
+			if (err == nil) != accepted || len(backend.Requests()) != 1 {
 				t.Fatal("incorrect sync result", err)
 			}
-			observer.checkAuthKit(t, 2)
+			observer.checkAuthKit(t, 1)
 			var wire struct {
 				Request struct {
 					Srm     string `plist:"srm"`
@@ -57,7 +62,7 @@ func TestMidServiceSyncPreservesIdentityRoutingAndResponseCookies(t *testing.T) 
 					Routing uint64 `plist:"X-Apple-I-MD-RINFO"`
 				}
 			}
-			if _, err := plist.Unmarshal(backend.Requests()[1].Body, &wire); err != nil {
+			if _, err := plist.Unmarshal(backend.Requests()[0].Body, &wire); err != nil {
 				t.Fatal(err)
 			}
 			srm, err := base64.StdEncoding.DecodeString(wire.Request.Srm)

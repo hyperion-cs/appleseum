@@ -1,7 +1,10 @@
 package applekit
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,9 +18,12 @@ import (
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/adi"
 	"github.com/hyperion-cs/appleseum/applekit/internal/ams"
+	"github.com/hyperion-cs/appleseum/applekit/internal/applebackemu"
 	"github.com/hyperion-cs/appleseum/applekit/internal/configurator"
 	"github.com/hyperion-cs/appleseum/applekit/internal/grandslam"
+	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 	"github.com/hyperion-cs/appleseum/applekit/internal/storekit"
+	"github.com/hyperion-cs/appleseum/applekit/internal/testfixture"
 )
 
 type fakeLoginFlow struct {
@@ -187,28 +193,43 @@ func TestAuthenticatorReturns2FaOnlyAfterSuccessfulRequest(t *testing.T) {
 }
 
 func TestAuthenticatorRetainsPending2FaWhenCodeDeliveryUnavailable(t *testing.T) {
-	cause := &configurator.StageError{
-		Stage: "verification_request",
-		Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: -28_248, ServerStatus: 500}},
-	}
-	flow := &fakeLoginFlow{t: t, password: "first-password", needsCode: true, requestErr: cause}
-	a := testAuthenticator(t, flow)
-	_, err := a.SignIn(context.Background(), "person@example.invalid", "first-password", "")
-	if !errors.Is(err, ErrVerificationCodeUnavailable) || errors.Is(err, ErrTwoFactorRequired) {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if ClassifyLoginError(err) != LoginVerificationCodeUnavailable || !a.VerificationPending() {
-		t.Fatalf("expected LoginVerificationCodeUnavailable and pending verification; got class=%v pending=%v", ClassifyLoginError(err), a.VerificationPending())
-	}
-	var diagnostic *LoginError
-	if !errors.As(err, &diagnostic) || diagnostic.Stage != "verification_request" || diagnostic.Reason != "verification_code_unavailable" {
-		t.Fatalf("unexpected diagnostic: %v", diagnostic)
-	}
-	if _, err := a.SignIn(context.Background(), "person@example.invalid", "second-password", "123456"); err != nil {
-		t.Fatalf("offline code completion failed: %v", err)
-	}
-	if a.VerificationPending() || !reflect.DeepEqual(flow.calls, []string{"password", "request-code", "verify-code", "native"}) {
-		t.Fatalf("unexpected state/calls: pending=%v calls=%v", a.VerificationPending(), flow.calls)
+	for _, tc := range []struct {
+		name         string
+		code         int64
+		serverStatus int64
+		wantErr      error
+		forbidErr    error
+		wantClass    LoginFailure
+		wantReason   string
+	}{
+		{"unavailable-28248", -28_248, 500, ErrVerificationCodeUnavailable, ErrVerificationCodeLimit, LoginVerificationCodeUnavailable, "verification_code_unavailable"},
+		{"too-many-codes-21666001", -21_666_001, 423, ErrVerificationCodeLimit, ErrVerificationCodeUnavailable, LoginVerificationCodeLimit, "verification_code_limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := &configurator.StageError{
+				Stage: "verification_request",
+				Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: tc.code, ServerStatus: tc.serverStatus}},
+			}
+			flow := &fakeLoginFlow{t: t, password: "first-password", needsCode: true, requestErr: cause}
+			a := testAuthenticator(t, flow)
+			_, err := a.SignIn(context.Background(), "person@example.invalid", "first-password", "")
+			if !errors.Is(err, tc.wantErr) || errors.Is(err, tc.forbidErr) || errors.Is(err, ErrTwoFactorRequired) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if ClassifyLoginError(err) != tc.wantClass || !a.VerificationPending() {
+				t.Fatalf("expected %v and pending verification; got class=%v pending=%v", tc.wantClass, ClassifyLoginError(err), a.VerificationPending())
+			}
+			var diagnostic *LoginError
+			if !errors.As(err, &diagnostic) || diagnostic.Stage != "verification_request" || diagnostic.Reason != tc.wantReason {
+				t.Fatalf("unexpected diagnostic: %v", diagnostic)
+			}
+			if _, err := a.SignIn(context.Background(), "person@example.invalid", "second-password", "123456"); err != nil {
+				t.Fatalf("offline code completion failed: %v", err)
+			}
+			if a.VerificationPending() || !reflect.DeepEqual(flow.calls, []string{"password", "request-code", "verify-code", "native"}) {
+				t.Fatalf("unexpected state/calls: pending=%v calls=%v", a.VerificationPending(), flow.calls)
+			}
+		})
 	}
 }
 
@@ -410,4 +431,392 @@ func TestDefaultStatePathPreservesLegacyIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+type recordingDeviceStore struct {
+	has    bool
+	record DeviceRecord
+	saves  []DeviceRecord
+}
+
+func (s *recordingDeviceStore) Load() (DeviceRecord, error) {
+	if !s.has {
+		return DeviceRecord{}, os.ErrNotExist
+	}
+	rec := s.record
+	rec.Idms = bytes.Clone(rec.Idms)
+	rec.Amd = bytes.Clone(rec.Amd)
+	return rec, nil
+}
+
+func (s *recordingDeviceStore) Save(rec DeviceRecord) error {
+	cp := rec
+	cp.Idms = bytes.Clone(cp.Idms)
+	cp.Amd = bytes.Clone(cp.Amd)
+	s.record = cp
+	s.has = true
+	s.saves = append(s.saves, cp)
+	return nil
+}
+
+func syntheticProvisionedIdms(t *testing.T, fixture testfixture.Device, tag byte) []byte {
+	t.Helper()
+	out := make([]byte, 0, 4+len(fixture.Idms.Record))
+	out = append(out, "IDM1"...)
+	out = append(out, fixture.Idms.Record...)
+	out[len(out)-1] ^= tag
+	return out
+}
+
+func newInitialProvisioningTestAuth(t *testing.T, store *recordingDeviceStore, fixture testfixture.Device, authErrs []error, needsCode bool) (*Authenticator, *int, *[]time.Duration) {
+	t.Helper()
+	a, err := NewAuthenticator(AuthenticatorOptions{Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flowCalls int
+	var slept []time.Duration
+	a.sleep = func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		return nil
+	}
+	a.newFlow = func(_ context.Context, client *http.Client) (loginFlow, error) {
+		flowCalls++
+		attempt := flowCalls
+		if len(a.state.Idms) == 0 {
+			a.state.Idms = syntheticProvisionedIdms(t, fixture, byte(attempt))
+			a.state.IdmsGeneration = idmsProvisioningGeneration
+			a.state.Routing = uint64(1000 + attempt)
+		}
+		var stepErr error
+		if attempt-1 < len(authErrs) {
+			stepErr = authErrs[attempt-1]
+		}
+		amd, err := adi.NewAmd(a.state.Uuid)
+		if err != nil {
+			return nil, err
+		}
+		a.amd = amd
+		return &fakeLoginFlow{
+			t:         t,
+			uuid:      a.state.Uuid,
+			amd:       amd,
+			http:      client,
+			password:  "pw",
+			needsCode: needsCode,
+			authErr:   stepErr,
+		}, nil
+	}
+	return a, &flowCalls, &slept
+}
+
+func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *testing.T) {
+	fixture := testfixture.Load(t)
+	reject := &configurator.StageError{
+		Stage: "grandslam",
+		Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: -29_004, ServerStatus: 433}},
+	}
+
+	t.Run("succeeds on third attempt", func(t *testing.T) {
+		store := &recordingDeviceStore{}
+		a, flowCalls, slept := newInitialProvisioningTestAuth(t, store, fixture, []error{reject, reject}, true)
+		_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		if !errors.Is(err, ErrTwoFactorRequired) {
+			t.Fatalf("expected ErrTwoFactorRequired, got %v", err)
+		}
+		if *flowCalls != 3 {
+			t.Fatalf("flowCalls = %d, want 3", *flowCalls)
+		}
+		if len(*slept) != 2 {
+			t.Fatalf("len(slept) = %d, want 2 (%v)", len(*slept), *slept)
+		}
+		for _, d := range *slept {
+			if d < initialProvisioningRetryMin || d > initialProvisioningRetryMax {
+				t.Fatalf("retry delay %v outside [%v, %v]", d, initialProvisioningRetryMin, initialProvisioningRetryMax)
+			}
+		}
+		wantIdms := syntheticProvisionedIdms(t, fixture, 3)
+		if !bytes.Equal(store.record.Idms, wantIdms) || store.record.IdmsGeneration != idmsProvisioningGeneration || store.record.Routing != 1003 {
+			t.Fatalf("unexpected persisted Idms: gen=%d routing=%d equal=%v", store.record.IdmsGeneration, store.record.Routing, bytes.Equal(store.record.Idms, wantIdms))
+		}
+		for i, s := range store.saves {
+			if len(s.Idms) > 0 && !bytes.Equal(s.Idms, wantIdms) {
+				t.Fatalf("save[%d] persisted rejected Idms", i)
+			}
+		}
+	})
+
+	t.Run("exhausts max attempts without persisting rejected Idms", func(t *testing.T) {
+		store := &recordingDeviceStore{}
+		errs := make([]error, maxInitialProvisioningAttempts)
+		for i := range errs {
+			errs[i] = reject
+		}
+		a, flowCalls, slept := newInitialProvisioningTestAuth(t, store, fixture, errs, false)
+		_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		if ClassifyLoginError(err) != LoginDeviceRejected {
+			t.Fatalf("expected LoginDeviceRejected, got %v (class=%v)", err, ClassifyLoginError(err))
+		}
+		if *flowCalls != maxInitialProvisioningAttempts {
+			t.Fatalf("flowCalls = %d, want %d", *flowCalls, maxInitialProvisioningAttempts)
+		}
+		if len(*slept) != maxInitialProvisioningAttempts-1 {
+			t.Fatalf("len(slept) = %d, want %d (%v)", len(*slept), maxInitialProvisioningAttempts-1, *slept)
+		}
+		for _, d := range *slept {
+			if d < initialProvisioningRetryMin || d > initialProvisioningRetryMax {
+				t.Fatalf("retry delay %v outside [%v, %v]", d, initialProvisioningRetryMin, initialProvisioningRetryMax)
+			}
+		}
+		if len(a.state.Idms) != 0 || a.state.IdmsGeneration != 0 || a.state.Routing != 0 {
+			t.Fatalf("rejected Idms remained in memory: len=%d gen=%d routing=%d", len(a.state.Idms), a.state.IdmsGeneration, a.state.Routing)
+		}
+		if len(store.record.Idms) != 0 || store.record.IdmsGeneration != 0 || store.record.Routing != 0 {
+			t.Fatalf("rejected Idms persisted: len=%d gen=%d routing=%d", len(store.record.Idms), store.record.IdmsGeneration, store.record.Routing)
+		}
+	})
+
+	t.Run("already provisioned device does not retry", func(t *testing.T) {
+		existingIdms := syntheticProvisionedIdms(t, fixture, 99)
+		store := &recordingDeviceStore{
+			has: true,
+			record: DeviceRecord{
+				Uuid:           fixture.Uuid,
+				LocalUser:      strings.Repeat("A", 64),
+				IdmsGeneration: idmsProvisioningGeneration,
+				Idms:           existingIdms,
+				Routing:        7777,
+				Settings:       DefDeviceSettings(),
+			},
+		}
+		a, flowCalls, _ := newInitialProvisioningTestAuth(t, store, fixture, []error{reject}, false)
+		_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		if ClassifyLoginError(err) != LoginDeviceRejected {
+			t.Fatalf("expected LoginDeviceRejected, got %v", err)
+		}
+		if *flowCalls != 1 {
+			t.Fatalf("flowCalls = %d, want 1", *flowCalls)
+		}
+		if !bytes.Equal(a.state.Idms, existingIdms) || a.state.Routing != 7777 {
+			t.Fatalf("existing Idms modified in memory")
+		}
+		if !bytes.Equal(store.record.Idms, existingIdms) || store.record.Routing != 7777 {
+			t.Fatalf("existing Idms modified in store")
+		}
+	})
+
+	t.Run("password and credential rejections persist accepted Idms without retry", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			code int64
+		}{
+			{"password_rejected", -22_406},
+			{"credentials_rejected", -20_101},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				store := &recordingDeviceStore{}
+				authErr := &configurator.StageError{
+					Stage: "grandslam",
+					Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: tc.code}},
+				}
+				a, flowCalls, _ := newInitialProvisioningTestAuth(t, store, fixture, []error{authErr}, false)
+				_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				if *flowCalls != 1 {
+					t.Fatalf("flowCalls = %d, want 1", *flowCalls)
+				}
+				wantIdms := syntheticProvisionedIdms(t, fixture, 1)
+				if !bytes.Equal(store.record.Idms, wantIdms) || store.record.IdmsGeneration != idmsProvisioningGeneration || store.record.Routing != 1001 {
+					t.Fatalf("accepted Idms was not persisted on %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("hsc 434 and transport errors clear fresh Idms without retry", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "hsc_434",
+				err: &configurator.StageError{
+					Stage: "grandslam",
+					Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: -22_421, ServerStatus: 434, DeviceData: "AAAA"}},
+				},
+			},
+			{
+				name: "transport_error",
+				err:  errors.New("network reset"),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				store := &recordingDeviceStore{}
+				a, flowCalls, _ := newInitialProvisioningTestAuth(t, store, fixture, []error{tc.err}, false)
+				_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				if *flowCalls != 1 {
+					t.Fatalf("flowCalls = %d, want 1", *flowCalls)
+				}
+				if len(a.state.Idms) != 0 || a.state.IdmsGeneration != 0 || a.state.Routing != 0 {
+					t.Fatalf("unverified Idms remained in memory for %s", tc.name)
+				}
+				if len(store.record.Idms) != 0 || store.record.IdmsGeneration != 0 || store.record.Routing != 0 {
+					t.Fatalf("unverified Idms persisted for %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("closes idle connections before each unprovisioned attempt only", func(t *testing.T) {
+		spy := &closeIdleSpyTransport{}
+		store := &recordingDeviceStore{}
+		a, flowCalls, _ := newInitialProvisioningTestAuth(t, store, fixture, []error{reject, reject}, true)
+		a.transport = spy
+		if _, err := a.SignIn(context.Background(), "person@example.invalid", "pw", ""); !errors.Is(err, ErrTwoFactorRequired) {
+			t.Fatalf("expected ErrTwoFactorRequired, got %v", err)
+		}
+		if *flowCalls != 3 || spy.closed != 3 {
+			t.Fatalf("unprovisioned retry: flowCalls=%d closed=%d, want 3/3", *flowCalls, spy.closed)
+		}
+
+		spy2 := &closeIdleSpyTransport{}
+		store2 := &recordingDeviceStore{
+			has: true,
+			record: DeviceRecord{
+				Uuid:           fixture.Uuid,
+				LocalUser:      strings.Repeat("A", 64),
+				IdmsGeneration: idmsProvisioningGeneration,
+				Idms:           syntheticProvisionedIdms(t, fixture, 42),
+				Routing:        5555,
+				Settings:       DefDeviceSettings(),
+			},
+		}
+		a2, flowCalls2, _ := newInitialProvisioningTestAuth(t, store2, fixture, []error{reject}, false)
+		a2.transport = spy2
+		_, _ = a2.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		if *flowCalls2 != 1 || spy2.closed != 0 {
+			t.Fatalf("provisioned attempt: flowCalls=%d closed=%d, want 1/0", *flowCalls2, spy2.closed)
+		}
+	})
+
+	t.Run("retries transient 503 during provisioning with backoff and honors cancel", func(t *testing.T) {
+		store := &recordingDeviceStore{}
+		a, err := NewAuthenticator(AuthenticatorOptions{Store: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		spy := &closeIdleSpyTransport{}
+		a.transport = spy
+		var slept []time.Duration
+		a.sleep = func(_ context.Context, d time.Duration) error {
+			slept = append(slept, d)
+			return nil
+		}
+		var calls int
+		a.newFlow = func(_ context.Context, client *http.Client) (loginFlow, error) {
+			calls++
+			if calls == 1 {
+				return nil, storekit.NewLoginError("idms_provisioning", &httpx.HttpError{StatusCode: http.StatusServiceUnavailable})
+			}
+			a.state.Idms = syntheticProvisionedIdms(t, fixture, 2)
+			a.state.IdmsGeneration = idmsProvisioningGeneration
+			a.state.Routing = 2002
+			amd, err := adi.NewAmd(a.state.Uuid)
+			if err != nil {
+				return nil, err
+			}
+			a.amd = amd
+			return &fakeLoginFlow{t: t, uuid: a.state.Uuid, amd: amd, http: client, password: "pw", needsCode: true}, nil
+		}
+		if _, err := a.SignIn(context.Background(), "person@example.invalid", "pw", ""); !errors.Is(err, ErrTwoFactorRequired) {
+			t.Fatalf("expected ErrTwoFactorRequired after 503 retry, got %v", err)
+		}
+		if calls != 2 || spy.closed != 2 || len(slept) != 1 || slept[0] < initialProvisioning503Min || slept[0] > initialProvisioning503Max {
+			t.Fatalf("unexpected retry state: calls=%d closed=%d slept=%v (want [%v, %v])", calls, spy.closed, slept, initialProvisioning503Min, initialProvisioning503Max)
+		}
+
+		// Canceled sleep during -29004 retry stops immediately.
+		cancelRejectStore := &recordingDeviceStore{}
+		aCancelReject, cancelRejectCalls, _ := newInitialProvisioningTestAuth(t, cancelRejectStore, fixture, []error{reject, reject}, false)
+		aCancelReject.sleep = func(_ context.Context, _ time.Duration) error {
+			return context.Canceled
+		}
+		if _, err := aCancelReject.SignIn(context.Background(), "person@example.invalid", "pw", ""); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled during -29004 retry sleep, got %v", err)
+		}
+		if *cancelRejectCalls != 1 {
+			t.Fatalf("cancelRejectCalls = %d, want 1", *cancelRejectCalls)
+		}
+
+		// Canceled sleep stops retrying immediately.
+		cancelStore := &recordingDeviceStore{}
+		aCancel, err := NewAuthenticator(AuthenticatorOptions{Store: cancelStore})
+		if err != nil {
+			t.Fatal(err)
+		}
+		aCancel.sleep = func(_ context.Context, _ time.Duration) error {
+			return context.Canceled
+		}
+		cancelCalls := 0
+		aCancel.newFlow = func(context.Context, *http.Client) (loginFlow, error) {
+			cancelCalls++
+			return nil, storekit.NewLoginError("idms_provisioning", &httpx.HttpError{StatusCode: http.StatusServiceUnavailable})
+		}
+		if _, err := aCancel.SignIn(context.Background(), "person@example.invalid", "pw", ""); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if cancelCalls != 1 {
+			t.Fatalf("cancelCalls = %d, want 1", cancelCalls)
+		}
+	})
+	t.Run("synchronizeDevice persists only when already provisioned", func(t *testing.T) {
+		sim := make([]byte, 32)
+		binary.BigEndian.PutUint32(sim, 4)
+		binary.BigEndian.PutUint32(sim[8:], 1)
+		challenge := &grandslam.StatusError{Status: grandslam.Status{Code: -22_421, ServerStatus: 434, DeviceTarget: "native", DeviceData: base64.StdEncoding.EncodeToString(sim)}}
+		for _, wasProvisioned := range []bool{false, true} {
+			store := &recordingDeviceStore{}
+			a, err := NewAuthenticator(AuthenticatorOptions{Store: store})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.state = &installation{Version: 1, Uuid: fixture.Uuid, LocalUser: fixture.LocalUser, Idms: append([]byte("IDM1"), fixture.Idms.Record...), IdmsGeneration: idmsProvisioningGeneration, Routing: 7}
+			backend := applebackemu.NewTest(t, applebackemu.InMemory, applebackemu.Step{
+				Method:   http.MethodPost,
+				Url:      "https://gsa.apple.com/grandslam/MidService/syncMachine",
+				Response: sdkReply(t, map[string]any{"Response": map[string]any{"Status": map[string]any{"ec": 0}, "X-Apple-I-MD-RINFO": 99}}),
+			})
+			client := storekit.NewSessionHttpClientWithTransport(backend.Client().Transport)
+			if err := a.synchronizeDevice(context.Background(), client, challenge, wasProvisioned); err != nil {
+				t.Fatalf("synchronizeDevice(wasProvisioned=%t): %v", wasProvisioned, err)
+			}
+			if a.state.Routing != 99 {
+				t.Fatalf("routing = %d, want 99", a.state.Routing)
+			}
+			wantSaves := 0
+			if wasProvisioned {
+				wantSaves = 1
+			}
+			if len(store.saves) != wantSaves {
+				t.Fatalf("wasProvisioned=%t: saves=%d, want %d", wasProvisioned, len(store.saves), wantSaves)
+			}
+		}
+	})
+}
+
+type closeIdleSpyTransport struct {
+	closed int
+}
+
+func (t *closeIdleSpyTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("unexpected roundtrip")
+}
+
+func (t *closeIdleSpyTransport) CloseIdleConnections() {
+	t.closed++
 }

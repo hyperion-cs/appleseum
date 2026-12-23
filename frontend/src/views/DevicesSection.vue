@@ -199,9 +199,10 @@ function openAdd() {
   dialog.value = 'add'
 }
 
-function onCreated() {
+function onCreated(created: DeviceSummary) {
   dialog.value = null
   void load()
+  if (created.current) emit('changed')
 }
 
 function onImported(imported: DeviceSummary[]) {

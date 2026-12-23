@@ -201,7 +201,7 @@ func encodeProvisioningPlain(session provisioningSession, padding [12]byte) [160
 	copy(plain[72:132], session.mid[:])
 	binary.BigEndian.PutUint64(plain[132:], uint64(session.environmentId))
 	binary.BigEndian.PutUint32(plain[140:], uint32(session.unixSecond))
-	binary.BigEndian.PutUint32(plain[144:], 1)
+	binary.BigEndian.PutUint32(plain[144:], idmsFlags)
 	copy(plain[148:], padding[:])
 	return plain
 }

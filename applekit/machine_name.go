@@ -1,9 +1,6 @@
 package applekit
 
-import (
-	"crypto/sha256"
-	"strings"
-)
+import "crypto/sha256"
 
 const (
 	machineNameSuffix = "eseum"
@@ -20,21 +17,8 @@ var machineNamePrefixes = [64]string{
 	"Valer", "Cass", "Luc", "Marc", "Jul", "Flav", "Octav", "Astr",
 }
 
-func deviceMachineName(uuid [16]byte, modelId string) string {
+func deviceMachineName(uuid [16]byte) string {
 	digest := sha256.Sum256(uuid[:])
 	prefix := machineNamePrefixes[digest[0]%uint8(len(machineNamePrefixes))]
-	return prefix + machineNameSuffix + "’s " + deviceModelFamily(modelId)
-}
-
-func deviceModelFamily(modelId string) string {
-	for _, model := range deviceModels {
-		if model.Id == modelId {
-			family, _, _ := strings.Cut(model.Name, " (")
-			family = strings.TrimSpace(family)
-			if family != "" {
-				return family
-			}
-		}
-	}
-	return "Mac"
+	return prefix + machineNameSuffix
 }

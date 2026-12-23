@@ -86,6 +86,11 @@ test('unavailable code delivery keeps 2FA open, preserves password, and marks de
 
   receive('verification_code_unavailable')
   assert.equal(form.codeDeliveryFailed, true)
+  receive('verification_code_limit')
+  assert.equal(form.twoFactor, true)
+  assert.equal(form.password, 'correct-password')
+  assert.equal(form.errorCode, 'verification_code_limit')
+  assert.equal(form.codeDeliveryFailed, true)
   receive('verification_expired')
   assert.equal(form.twoFactor, false)
   assert.equal(form.password, '')

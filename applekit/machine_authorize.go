@@ -27,7 +27,7 @@ func (a *Authenticator) prepareMachineAuthorizationWithPayload(ctx context.Conte
 		return nil, nil, emptyPayload, emptyHardware, 0, err
 	}
 	if strings.TrimSpace(machineName) == "" {
-		machineName = deviceMachineName(a.state.Uuid, a.options.Model)
+		machineName = deviceMachineName(a.state.Uuid)
 	}
 	if a.state.guid() != c.s.Account.Guid || len(a.state.Idms) == 0 {
 		return nil, nil, emptyPayload, emptyHardware, 0, errors.New("machine authorization device does not match the Store session")
@@ -97,7 +97,7 @@ func (a *Authenticator) prepareMachineAuthorizationWithPayload(ctx context.Conte
 		headers.Set("X-Apple-AMD", base64.StdEncoding.EncodeToString(amd.Otp))
 		headers.Set("X-Apple-AMD-M", base64.StdEncoding.EncodeToString(amd.MachineId))
 	}
-	request, err := http.NewRequestWithContext(httpx.WithOperation(httpx.WithProfile(ctx, httpx.NativeAuthentication), "authorize_machine"), http.MethodPost, bag.AuthorizeMachineURL, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.NativeAuthentication), a.options.platform()), "authorize_machine"), http.MethodPost, bag.AuthorizeMachineURL, bytes.NewReader(body))
 	if err != nil {
 		clear(body)
 		clear(payload[:])

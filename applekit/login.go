@@ -3,7 +3,9 @@ package applekit
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
+	"math/big"
 	"net/http"
 	"os"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/ams"
 	"github.com/hyperion-cs/appleseum/applekit/internal/configurator"
 	"github.com/hyperion-cs/appleseum/applekit/internal/grandslam"
+	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 	"github.com/hyperion-cs/appleseum/applekit/internal/storekit"
 )
 
@@ -21,8 +24,62 @@ var ErrCredentialsRejected = grandslam.ErrCredentialsRejected
 var ErrPasswordRejected = grandslam.ErrPasswordRejected
 var ErrVerificationCodeRejected = grandslam.ErrVerificationCodeRejected
 var ErrVerificationCodeUnavailable = grandslam.ErrVerificationCodeUnavailable
+var ErrVerificationCodeLimit = grandslam.ErrVerificationCodeLimit
 
 var ErrVerificationExpired = errors.New("verification must be started again")
+
+const (
+	maxInitialProvisioningAttempts = 16
+	initialProvisioningRetryMin    = 128 * time.Millisecond
+	initialProvisioningRetryMax    = 256 * time.Millisecond
+	initialProvisioning503Min      = 1024 * time.Millisecond
+	initialProvisioning503Max      = 2048 * time.Millisecond
+)
+
+func randomBackoff(min, max time.Duration) time.Duration {
+	if max <= min {
+		return min
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(max-min)+1))
+	if err != nil {
+		return min
+	}
+	return min + time.Duration(n.Int64())
+}
+
+func isTransientProvisioningStatus(err error) bool {
+	var httpErr *httpx.HttpError
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusServiceUnavailable {
+		return true
+	}
+	var status *grandslam.StatusError
+	return errors.As(err, &status) && status.HttpStatus == http.StatusServiceUnavailable
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func isInitialProvisioningRejection(err error) bool {
+	var status *grandslam.StatusError
+	if !errors.As(err, &status) {
+		return false
+	}
+	if status.DeviceData != "" || status.ServerStatus == 434 {
+		return false
+	}
+	return status.Code == -29_004 || status.ServerStatus == 433
+}
 
 type loginFlow interface {
 	AuthenticatePassword(context.Context, string, string) (configurator.Authentication, error)
@@ -46,6 +103,7 @@ type Authenticator struct {
 	pending   *pendingLogin
 	amd       *adi.Amd
 	now       func() time.Time
+	sleep     func(context.Context, time.Duration) error
 	newFlow   func(context.Context, *http.Client) (loginFlow, error)
 	transport http.RoundTripper
 }
@@ -72,17 +130,37 @@ func NewAuthenticator(options AuthenticatorOptions) (*Authenticator, error) {
 	if err := (ams.RequestContext{Actor: ams.Configurator, Storefront: options.Storefront, Language: options.Language}).Validate(); err != nil {
 		return nil, err
 	}
-	a := &Authenticator{options: options, now: time.Now, transport: options.Transport}
+	a := &Authenticator{options: options, now: time.Now, sleep: sleepContext, transport: options.Transport}
 	a.newFlow = a.prepareFlow
 	return a, nil
 }
 
-func (a *Authenticator) prepareFlow(ctx context.Context, client *http.Client) (loginFlow, error) {
-	if err := provisionIdms(ctx, client, a.state, a.options, a.now().UTC()); err != nil {
-		return nil, storekit.NewLoginError("idms_provisioning", err)
+func (a *Authenticator) isProvisioned() bool {
+	return a.state != nil && len(a.state.Idms) > 0 && a.state.IdmsGeneration == idmsProvisioningGeneration
+}
+
+func (a *Authenticator) clearFreshIdms() {
+	if a.state == nil {
+		return
 	}
-	if err := saveInstallation(a.options.Store, a.state); err != nil {
-		return nil, storekit.NewLoginError("device_storage", err)
+	clear(a.state.Idms)
+	a.state.Idms, a.state.IdmsGeneration, a.state.Routing, a.state.idms = nil, 0, 0, nil
+}
+
+func (a *Authenticator) synchronizeDevice(ctx context.Context, client *http.Client, status *grandslam.StatusError, wasProvisioned bool) error {
+	if err := synchronizeIdms(ctx, client, a.state, a.options, status, a.now().UTC()); err != nil {
+		return err
+	}
+	if !wasProvisioned {
+		return nil
+	}
+	return saveInstallation(a.options.Store, a.state)
+}
+
+func (a *Authenticator) prepareFlow(ctx context.Context, client *http.Client) (loginFlow, error) {
+	wasProvisioned := a.isProvisioned()
+	if err := provisionIdms(ctx, client, a.state, a.options, a.now); err != nil {
+		return nil, storekit.NewLoginError("idms_provisioning", err)
 	}
 	var err error
 	if a.amd, err = a.state.amdProvider(); err != nil {
@@ -100,12 +178,74 @@ func (a *Authenticator) prepareFlow(ctx context.Context, client *http.Client) (l
 	storefront := cmp.Or(a.state.Storefront, a.options.Storefront)
 	return configurator.New(configurator.Options{Http: client, Context: a.options.requestContext(storefront, a.now()), Device: device, Amd: &ams.AmdController{Provider: a.amd}, RefreshDevice: snapshot,
 		SynchronizeDevice: func(ctx context.Context, status *grandslam.StatusError) error {
-			if err := synchronizeIdms(ctx, client, a.state, a.options, status, a.now().UTC()); err != nil {
-				return err
-			}
-			return saveInstallation(a.options.Store, a.state)
+			return a.synchronizeDevice(ctx, client, status, wasProvisioned)
 		},
 	})
+}
+
+func (a *Authenticator) authenticatePassword(ctx context.Context, appleId, password string) (loginFlow, configurator.Authentication, string, error) {
+	alreadyProvisioned := a.isProvisioned()
+	maxAttempts := 1
+	if !alreadyProvisioned {
+		maxAttempts = maxInitialProvisioningAttempts
+	}
+	sleep := a.sleep
+	if sleep == nil {
+		sleep = sleepContext
+	}
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, configurator.Authentication{}, "idms_provisioning", err
+			}
+		}
+		httpClient := storekit.NewSessionHttpClientWithTransport(a.transport)
+		a.transport = httpClient.Transport
+		if !alreadyProvisioned {
+			httpClient.CloseIdleConnections()
+		}
+		flow, err := a.newFlow(ctx, httpClient)
+		if err != nil {
+			if !alreadyProvisioned {
+				a.clearFreshIdms()
+			}
+			if !alreadyProvisioned && isTransientProvisioningStatus(err) && attempt+1 < maxAttempts {
+				if sleepErr := sleep(ctx, randomBackoff(initialProvisioning503Min, initialProvisioning503Max)); sleepErr != nil {
+					return nil, configurator.Authentication{}, "idms_provisioning", sleepErr
+				}
+				continue
+			}
+			return nil, configurator.Authentication{}, "idms_provisioning", err
+		}
+		result, authErr := flow.AuthenticatePassword(ctx, appleId, password)
+		if !alreadyProvisioned && isInitialProvisioningRejection(authErr) {
+			a.clearFreshIdms()
+			if attempt+1 < maxAttempts {
+				if sleepErr := sleep(ctx, randomBackoff(initialProvisioningRetryMin, initialProvisioningRetryMax)); sleepErr != nil {
+					return nil, configurator.Authentication{}, "grandslam", sleepErr
+				}
+				continue
+			}
+			return nil, configurator.Authentication{}, "grandslam", authErr
+		}
+		if !alreadyProvisioned {
+			if authErr == nil || errors.Is(authErr, ErrPasswordRejected) || errors.Is(authErr, ErrCredentialsRejected) {
+				if a.isProvisioned() {
+					if saveErr := saveInstallation(a.options.Store, a.state); saveErr != nil {
+						a.clearFreshIdms()
+						return nil, configurator.Authentication{}, "device_storage", storekit.NewLoginError("device_storage", saveErr)
+					}
+				}
+			} else {
+				a.clearFreshIdms()
+			}
+		}
+		if authErr != nil {
+			return nil, configurator.Authentication{}, "grandslam", authErr
+		}
+		return flow, result, "grandslam", nil
+	}
+	return nil, configurator.Authentication{}, "idms_provisioning", errors.New("provisioning attempts exhausted")
 }
 
 // An empty code starts sign-in; a code resumes this authenticator's pending 2FA.
@@ -167,16 +307,10 @@ func (a *Authenticator) SignIn(ctx context.Context, appleId, password, code stri
 		if err = a.loadState(); err != nil {
 			return nil, err
 		}
-		client := storekit.NewSessionHttpClientWithTransport(a.transport)
-		a.transport = client.Transport
-		flow, err = a.newFlow(ctx, client)
+		var result configurator.Authentication
+		flow, result, stage, err = a.authenticatePassword(ctx, appleId, password)
 		if err != nil {
 			return nil, err
-		}
-		stage = "grandslam"
-		result, authErr := flow.AuthenticatePassword(ctx, appleId, password)
-		if authErr != nil {
-			return nil, authErr
 		}
 		if result.Identity == nil {
 			if result.Verification == nil {
@@ -184,7 +318,7 @@ func (a *Authenticator) SignIn(ctx context.Context, appleId, password, code stri
 			}
 			stage = "verification_request"
 			err = flow.RequestVerificationCode(ctx, result.Verification)
-			if err != nil && !errors.Is(err, ErrVerificationCodeUnavailable) {
+			if err != nil && !errors.Is(err, ErrVerificationCodeUnavailable) && !errors.Is(err, ErrVerificationCodeLimit) {
 				return nil, err
 			}
 			a.pending = &pendingLogin{flow: flow, verification: result.Verification, appleId: appleId, expires: a.now().Add(10 * time.Minute)}

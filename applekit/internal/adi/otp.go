@@ -14,6 +14,10 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/cryptoutil"
 )
 
+const (
+	idmsFlags = 0x80000001
+)
+
 //go:embed assets
 var formatAssets embed.FS
 
@@ -67,7 +71,7 @@ func (g otpGenerator) generate(counter uint32) []byte {
 	out = binary.BigEndian.AppendUint32(out, aes.BlockSize)
 	out = append(out, value[:]...)
 	if g.header == 5 {
-		out = binary.BigEndian.AppendUint32(out, 1)
+		out = binary.BigEndian.AppendUint32(out, idmsFlags)
 	}
 	return out
 }
@@ -91,7 +95,7 @@ func (g otpGenerator) synchronize(sim []byte, at time.Time, entropy io.Reader) (
 	out = append(out, sim...)
 	out = binary.BigEndian.AppendUint32(out, uint32(at.Unix()))
 	if g.header == 5 {
-		out = binary.BigEndian.AppendUint32(out, 1)
+		out = binary.BigEndian.AppendUint32(out, idmsFlags)
 	}
 	checksum := syncChecksum(out[4:])
 	out = append(out, checksum[:]...)

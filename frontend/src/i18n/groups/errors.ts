@@ -38,11 +38,13 @@ export const ru = {
       'Apple не приняла код подтверждения. Проверьте код и введите его снова.',
     verification_code_unavailable:
       'Apple временно ограничила отправку кодов (возможно, из-за частых попыток).',
+    verification_code_limit:
+      'Отправлено слишком много кодов подтверждения. Введите последний полученный код, получите код вручную на доверенном устройстве или попробуйте позже.',
     verification_expired: 'Проверку входа нужно начать заново. Введите Apple ID и пароль.',
     apple_device_verification_failed:
       'Apple не удалось проверить устройство для входа. Это не означает, что пароль неверный. Повторите попытку позже.',
     apple_device_rejected:
-      'Apple не приняла виртуальное устройство Appleseum. Попробуйте другое в "Настройках": создайте/импортируйте новое или выберите из существующих.',
+      'Apple отклонила устройство для входа (возможно, из-за частых попыток или параметров виртуального профиля). Попробуйте позже и/или используйте другой профиль в "Настройках".',
     apple_response_unexpected:
       'Не удалось завершить вход: неожиданный ответ Apple. Подробности — в журнале сервера.',
     login_processing_failed: 'Не удалось обработать данные входа. Подробности — в журнале сервера.',
@@ -59,7 +61,8 @@ export const ru = {
     download_timeout: 'Скачивание не завершилось за 30 минут.',
     storage_failed: 'Не удалось сохранить данные на сервере.',
     invalid_drm_key: 'Некорректный DRM-ключ. Проверьте его и попробуйте ещё раз.',
-    invalid_device_data: 'Некорректные данные устройства. Проверьте формат и попробуйте ещё раз.',
+    invalid_device_data:
+      'Некорректные или неподдерживаемые данные устройства. Проверьте их и попробуйте ещё раз.',
     device_in_use: 'Текущее устройство нельзя удалить. Сначала переключитесь на другое.',
     drm_slot_limit:
       'Заняты все 5 слотов DRM-авторизации Apple. Освободите один слот на другом Mac (App Store / iTunes) и попробуйте снова — или импортируйте готовый DRM-ключ в Настройках.',
@@ -156,11 +159,13 @@ export const en: typeof ru = {
       'Apple did not accept the verification code. Check it and enter it again.',
     verification_code_unavailable:
       'Apple temporarily limited sending verification codes (possibly due to too many attempts).',
+    verification_code_limit:
+      'Too many verification codes have been sent. Enter the last code you received, get a code manually on a trusted device, or try again later.',
     verification_expired: 'Start sign-in verification again. Enter your Apple ID and password.',
     apple_device_verification_failed:
       'Apple could not verify the device for sign-in. This does not mean the password is incorrect. Try again later.',
     apple_device_rejected:
-      'Apple rejected the Appleseum virtual device. Try another in "Settings": create, import, or pick an existing one.',
+      'Apple rejected the sign-in device (possibly due to too many attempts or the virtual profile settings). Try again later and/or use another profile in "Settings".',
     apple_response_unexpected:
       'Could not complete sign-in: unexpected response from Apple. See the server log for details.',
     login_processing_failed: 'Could not process sign-in data. See the server log for details.',
@@ -176,7 +181,7 @@ export const en: typeof ru = {
     download_timeout: 'The download did not finish within 30 minutes.',
     storage_failed: 'Could not save data on this server.',
     invalid_drm_key: 'Invalid DRM key. Check it and try again.',
-    invalid_device_data: 'Invalid device data. Check the format and try again.',
+    invalid_device_data: 'Invalid or unsupported device data. Check the data and try again.',
     device_in_use: 'The current device cannot be deleted. Switch to another device first.',
     drm_slot_limit:
       'All 5 Apple DRM authorization slots are in use. Deauthorize another Mac (App Store / iTunes) and try again — or import an existing DRM key in Settings.',

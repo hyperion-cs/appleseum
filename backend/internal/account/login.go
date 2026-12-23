@@ -49,6 +49,8 @@ func LoginFailure(err error) fault.Code {
 		return fault.VerificationCodeRejected
 	case applekit.LoginVerificationCodeUnavailable:
 		return fault.VerificationCodeUnavailable
+	case applekit.LoginVerificationCodeLimit:
+		return fault.VerificationCodeLimit
 	case applekit.LoginVerificationExpired:
 		return fault.VerificationExpired
 	case applekit.LoginStorageFailed:

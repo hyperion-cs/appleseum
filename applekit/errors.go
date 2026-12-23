@@ -12,6 +12,7 @@ const (
 	LoginPasswordRejected
 	LoginVerificationCodeRejected
 	LoginVerificationCodeUnavailable
+	LoginVerificationCodeLimit
 	LoginVerificationExpired
 	LoginStorageFailed
 	LoginDeviceVerificationRequired
@@ -50,6 +51,9 @@ func ClassifyLoginError(err error) LoginFailure {
 		if errors.Is(err, ErrVerificationCodeUnavailable) {
 			return LoginVerificationCodeUnavailable
 		}
+		if errors.Is(err, ErrVerificationCodeLimit) {
+			return LoginVerificationCodeLimit
+		}
 		return LoginProcessingFailed
 	case diagnostic.Stage == "device_storage":
 		return LoginStorageFailed
@@ -59,6 +63,8 @@ func ClassifyLoginError(err error) LoginFailure {
 		return LoginVerificationCodeRejected
 	case "verification_code_unavailable":
 		return LoginVerificationCodeUnavailable
+	case "verification_code_limit":
+		return LoginVerificationCodeLimit
 	case "device_verification_required", "device_provisioning_rejected":
 		return LoginDeviceVerificationRequired
 	case "device_rejected":

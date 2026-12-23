@@ -178,7 +178,7 @@ test('virtual hostings, profile, account and device operations stay inside the m
   const modelChanged: DeviceSummary = await request('/admin/devices/' + primary.id, 'PUT', {
     ...updated.settings,
     model: 'MacBookAir10,1',
-    osVersion: '15.7',
+    osVersion: '26.5',
   }).json()
   assert.notEqual(modelChanged.deviceId, primary.deviceId)
   assert.equal(
@@ -218,6 +218,27 @@ test('virtual hostings, profile, account and device operations stay inside the m
   }).json()
   assert.equal(imported.items.length, 1)
   assert.equal(imported.items[0]!.deviceId, created.deviceId)
+
+  const legacyImported = await request('/admin/devices/import', 'POST', {
+    data: JSON.stringify({
+      v: 1,
+      uuid: '22222222-3333-4444-8555-666666666666',
+      localUser: 'appleseum',
+      settings: { model: 'Mac17,8', osVersion: '15.7', locale: 'en-US', timeZone: 'UTC' },
+    }),
+  }).json()
+  assert.equal(legacyImported.items[0]!.settings.model, 'Mac17,8')
+  assert.equal(legacyImported.items[0]!.settings.osVersion, '26.5')
+  const excludedImport = request('/admin/devices/import', 'POST', {
+    data: JSON.stringify({
+      v: 1,
+      uuid: '33333333-4444-4555-8666-777777777777',
+      localUser: 'appleseum',
+      settings: { model: 'Mac18,1', osVersion: '27.3.1', locale: 'en-US', timeZone: 'UTC' },
+    }),
+  })
+  assert.equal(excludedImport.status, 400)
+  await request('/admin/devices/delete', 'POST', { ids: [legacyImported.items[0]!.id] })
 
   const deleteCurrent = request('/admin/devices/delete', 'POST', { ids: [created.id] })
   assert.equal(deleteCurrent.status, 409)

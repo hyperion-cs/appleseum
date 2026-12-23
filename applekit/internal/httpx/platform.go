@@ -8,10 +8,12 @@ import (
 )
 
 type Platform struct {
-	Model   string
-	Version string
-	Build   string
-	Darwin  string `json:",omitempty"`
+	Model     string
+	Version   string
+	Build     string
+	Darwin    string `json:",omitempty"`
+	CfNetwork string `json:",omitempty"`
+	WebKit    string `json:",omitempty"`
 }
 
 var platformTokens = []*regexp.Regexp{
@@ -19,11 +21,13 @@ var platformTokens = []*regexp.Regexp{
 	regexp.MustCompile(`^[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]{1,2})?$`),
 	regexp.MustCompile(`^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?$`),
 	regexp.MustCompile(`^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}$`),
+	regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`),
+	regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`),
 }
 
 func (p Platform) Validate() error {
 	p = p.Defaults()
-	for i, value := range []string{p.Model, p.Version, p.Build, p.Darwin} {
+	for i, value := range []string{p.Model, p.Version, p.Build, p.Darwin, p.CfNetwork, p.WebKit} {
 		if len(value) > 64 || !platformTokens[i].MatchString(value) {
 			return errors.New("invalid client platform")
 		}
@@ -44,6 +48,12 @@ func (p Platform) Defaults() Platform {
 	if p.Darwin == "" {
 		p.Darwin = defDarwinVersion
 	}
+	if p.CfNetwork == "" {
+		p.CfNetwork = defCfNetworkVersion
+	}
+	if p.WebKit == "" {
+		p.WebKit = defWebKitVersion
+	}
 	return p
 }
 
@@ -54,9 +64,9 @@ func (p Platform) DarwinVersion() string {
 func (p Platform) UserAgent(profile Profile) string {
 	p = p.Defaults()
 	if profile == AuthKit || profile == AuthKitPostData {
-		return defAuthKitUserAgentPrefix + p.DarwinVersion()
+		return "akd/1.0 CFNetwork/" + p.CfNetwork + " Darwin/" + p.Darwin
 	}
-	suffix := " (Macintosh; OS X " + p.Version + "; " + p.Build + ") AppleWebKit/1624.2.5.11.4 AMS/1 (dt:1)"
+	suffix := " (Macintosh; OS X " + p.Version + "; " + p.Build + ") AppleWebKit/" + p.WebKit + " AMS/1 (dt:1)"
 	return strings.Replace(profile.UserAgent(), DefMacUserAgentSuffix, suffix, 1)
 }
 

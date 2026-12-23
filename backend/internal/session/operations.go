@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/hyperion-cs/appleseum/applekit"
+
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/catalog"
 	"appleseum/backend/internal/db"
@@ -67,7 +69,7 @@ func (w *Workspace) RefreshCatalog() error {
 		w.mu.Unlock()
 		return fault.SessionKeyRequired
 	}
-	owner, epoch := w.identity.Owner, w.accountCtx
+	owner, epoch, device := w.identity.Owner, w.accountCtx, w.device
 	w.catalog = catalogState{status: wire.CatalogLoading}
 	w.mu.Unlock()
 
@@ -80,6 +82,11 @@ func (w *Workspace) RefreshCatalog() error {
 		var code fault.Code
 		var rawErr error
 		if err := w.apple.Lock(ctx); err == nil {
+			if device != nil {
+				if row, loadErr := w.r.db.ReadSessionDevice(ctx, w.Id, device.Id()); loadErr == nil {
+					ctx = applekit.WithDevicePlatform(ctx, row.Record.Settings)
+				}
+			}
 			err = catalog.Refresh(ctx, w.r.db, w.r.library.Icons, w.call, owner, w.Id, func(value float64) {
 				w.mu.Lock()
 				defer w.mu.Unlock()

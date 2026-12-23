@@ -113,6 +113,7 @@ func TestLoginRejectionsDistinguishPasswordCodeDeviceAndUnknown(t *testing.T) {
 		{"grandslam", -22_406, 433, false, "device_rejected", "hsc_433", "-22406"},
 		{"grandslam", -29_004, 434, true, "device_verification_required", "hsc_434", "-29004"},
 		{"verification", -29_004, 433, false, "unrecognized_result", "hsc_433", "-29004"},
+		{"verification_request", -21_666_001, 423, false, "verification_code_limit", "hsc_423", "-21666001"},
 	} {
 		status := &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: tc.code, ServerStatus: tc.serverStatus, Message: "private-server-text"}}
 		if tc.challenge {

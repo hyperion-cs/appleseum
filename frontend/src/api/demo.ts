@@ -172,13 +172,11 @@ export function createDemo(now: () => number = Date.now) {
     timeZone: 'America/New_York',
   }
   const demoMachinePrefixes = ['Orph', 'Aur', 'Sol', 'Lun', 'Th', 'Cael', 'Orion', 'Delph']
-  function demoMachineName(id: string, modelId: string): string {
-    const model = deviceModels.find((item) => item.id === modelId)
-    const family = model ? model.name.split(' (')[0].trim() : 'Mac'
+  function demoMachineName(id: string): string {
     let hash = 0
-    for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+    for (const char of id.toUpperCase()) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
     const prefix = demoMachinePrefixes[hash % demoMachinePrefixes.length]
-    return `${prefix}eseum’s ${family}`
+    return `${prefix}eseum`
   }
 
   const deviceLocalUsers = new Map<string, string>()
@@ -222,7 +220,7 @@ export function createDemo(now: () => number = Date.now) {
       id,
       deviceId: deviceUuid.toUpperCase(),
       guid: guidOf(deviceUuid),
-      machineName: demoMachineName(deviceUuid, settingsValue.model),
+      machineName: demoMachineName(deviceUuid),
       modelName: deviceModelName(settingsValue.model),
       settings: { ...settingsValue },
       updatedAt: timestamp(),
@@ -523,7 +521,7 @@ export function createDemo(now: () => number = Date.now) {
     const nextUuid = randomId()
     target.deviceId = nextUuid.toUpperCase()
     target.guid = guidOf(nextUuid)
-    target.machineName = demoMachineName(nextUuid, modelId)
+    target.machineName = demoMachineName(nextUuid)
     target.modelName = deviceModelName(modelId)
     if (target.current) state.account = null
   }
@@ -1350,16 +1348,20 @@ export function createDemo(now: () => number = Date.now) {
         for (const item of entries) {
           const uid = (item.uuid ?? '').trim().toUpperCase()
           const localUser = (item.localUser ?? '').trim()
+          const normalized = item.settings
+            ? { ...item.settings, osVersion: defaultDeviceSettings.osVersion }
+            : undefined
+          const settings = validDeviceSettings(item.settings) ? item.settings : normalized
           if (
             !uuidPattern.test(uid) ||
             !localUser ||
-            !validDeviceSettings(item.settings) ||
+            !validDeviceSettings(settings) ||
             seen.has(uid)
           ) {
             return failure('invalid_device_data', 400)
           }
           seen.add(uid)
-          parsed.push({ uuid: uid, localUser, settings: { ...item.settings } })
+          parsed.push({ uuid: uid, localUser, settings: { ...settings } })
         }
         const imported: DeviceSummary[] = []
         for (const entry of parsed) {
@@ -1367,7 +1369,7 @@ export function createDemo(now: () => number = Date.now) {
           if (existing) {
             existing.settings = { ...entry.settings }
             existing.modelName = deviceModelName(entry.settings.model)
-            existing.machineName = demoMachineName(entry.uuid, entry.settings.model)
+            existing.machineName = demoMachineName(entry.uuid)
             existing.updatedAt = timestamp()
             deviceLocalUsers.set(existing.id, entry.localUser)
             if (existing.current) state.account = null

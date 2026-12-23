@@ -26,17 +26,18 @@ const (
 	DefDeviceModel           = "MacBookPro18,1"
 	DefMacOsVersion          = "26.5"
 	DefMacOsBuild            = "25F71"
-	DefMacUserAgentSuffix    = " (Macintosh; OS X " + DefMacOsVersion + "; " + DefMacOsBuild + ") AppleWebKit/1624.2.5.11.4 AMS/1 (dt:1)"
+	DefMacUserAgentSuffix    = " (Macintosh; OS X " + DefMacOsVersion + "; " + DefMacOsBuild + ") AppleWebKit/" + defWebKitVersion + " AMS/1 (dt:1)"
 	DefConfiguratorUserAgent = "Configurator/" + ConfiguratorVersion + " Configurator/" + ConfiguratorVersion + DefMacUserAgentSuffix
 	DefAccountsUserAgent     = "com.apple.accountsd/" + AccountsVersion + DefMacUserAgentSuffix
-	DefAuthKitUserAgent      = defAuthKitUserAgentPrefix + defDarwinVersion
+	DefAuthKitUserAgent      = "akd/1.0 CFNetwork/" + defCfNetworkVersion + " Darwin/" + defDarwinVersion
 	DefAmsAccountsUserAgent  = "com.apple.amsaccountsd/1.0" + DefMacUserAgentSuffix
 	DefMacAppStoreUserAgent  = "MacAppStore/3.0 MacAppStore/3.0" + DefMacUserAgentSuffix
 )
 
 const (
-	defDarwinVersion          = "25.5.0"
-	defAuthKitUserAgentPrefix = "akd/1.0 CFNetwork/3860.600.21 Darwin/"
+	defDarwinVersion    = "25.5.0"
+	defCfNetworkVersion = "3860.600.21"
+	defWebKitVersion    = "1624.2.5.11.4"
 )
 
 // NativeAuthentication uses accountsd's TLS profile on behalf of Configurator.

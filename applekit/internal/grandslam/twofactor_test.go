@@ -123,6 +123,7 @@ func TestTrustedDeviceHeaderDiagnostics(t *testing.T) {
 		forbidErr    error
 	}{
 		{"request-code-unavailable-28248", false, "-28248", "500", -28_248, 500, ErrVerificationCodeUnavailable, nil},
+		{"request-code-limit-21666001", false, "-21666001", "423", -21_666_001, 423, ErrVerificationCodeLimit, ErrVerificationCodeUnavailable},
 		{"request-code-unknown-ercd", false, "-99999", "500", -99_999, 500, nil, ErrVerificationCodeUnavailable},
 		{"request-code-only-rscd-500", false, "", "500", 0, 500, nil, nil},
 		{"request-code-success-rscd-200", false, "", "200", 0, 0, nil, nil},

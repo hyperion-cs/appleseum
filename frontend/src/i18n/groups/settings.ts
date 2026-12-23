@@ -17,7 +17,7 @@ export const ru = {
     'Короткий идентификатор виртуального устройства. Вычисляется из ID устройства и меняется вместе с ним.',
   deviceName: 'Имя устройства',
   deviceNameHelp:
-    'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства и модели и меняется вместе с ними.',
+    'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства и меняется вместе с ним.',
   deviceModelHelp:
     'Поддерживаемые модели ноутбуков, от новых к старым. Смена модели создаёт новые идентификаторы после подтверждения.',
   deviceLocale: 'Локаль',
@@ -113,7 +113,7 @@ export const en: typeof ru = {
     'Short identifier of the virtual device. Derived from the device ID and changes with it.',
   deviceName: 'Device name',
   deviceNameHelp:
-    'Name of the virtual device used during machine authorization. Generated automatically from the device ID and model, and changes with them.',
+    'Name of the virtual device used during machine authorization. Generated automatically from the device ID and changes with it.',
   deviceModelHelp:
     'Supported laptop models, from newest to oldest. Changing the model creates new identifiers after confirmation.',
   deviceLocale: 'Locale',

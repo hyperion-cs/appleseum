@@ -8,17 +8,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/hyperion-cs/appleseum/applekit/internal/adi"
 	"github.com/hyperion-cs/appleseum/applekit/internal/ams"
 	"github.com/hyperion-cs/appleseum/applekit/internal/configurator"
-	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 )
 
 type AuthenticatorOptions struct {
@@ -177,12 +177,14 @@ func validateInstallation(s *installation) (*installation, error) {
 
 func newInstallation() (*installation, error) {
 	s := &installation{Version: 1}
-	if _, err := rand.Read(s.Uuid[:]); err != nil {
+	var seed [32]byte
+	defer clear(seed[:])
+	if _, err := rand.Read(seed[:]); err != nil {
 		return nil, err
 	}
-	s.Uuid[6] = s.Uuid[6]&15 | 64
-	s.Uuid[8] = s.Uuid[8]&63 | 128
+	s.Uuid = uuid.NewSHA1(uuid.NameSpaceOID, seed[:])
 	var local [32]byte
+	defer clear(local[:])
 	if _, err := rand.Read(local[:]); err != nil {
 		return nil, err
 	}
@@ -196,8 +198,7 @@ func saveInstallation(store DeviceStore, s *installation) error {
 }
 
 func (s *installation) deviceId() string {
-	b := s.Uuid
-	return fmt.Sprintf("%X-%X-%X-%X-%X", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+	return strings.ToUpper(uuid.UUID(s.Uuid).String())
 }
 
 func (s *installation) guid() string { return strings.ToUpper(hex.EncodeToString(s.Uuid[:6])) }
@@ -228,7 +229,7 @@ func (s *installation) snapshot(options AuthenticatorOptions, at time.Time) (con
 }
 
 func clientInfo(options AuthenticatorOptions) string {
-	return options.platform().ClientInfo("com.apple.AuthKit/1 (com.apple.configurator.ui/" + httpx.ConfiguratorVersion + ")")
+	return options.platform().ClientInfo("com.apple.AuthKit/1 (com.apple.akd/1.0)")
 }
 
 func (s *installation) idmsRecord() (*adi.Idms, error) {

@@ -49,13 +49,17 @@ func DefDeviceSettings() DeviceSettings {
 	return DeviceSettings{Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId}.withPlatformDefaults()
 }
 
-// ValidDeviceSettings validates metadata without changing the installation.
+// ValidDeviceSettings validates metadata against the catalog without changing the installation.
 func ValidDeviceSettings(d DeviceSettings) bool { return d.validate() == nil }
 
 func (d DeviceSettings) validate() error {
 	if _, err := d.platform(); err != nil {
 		return err
 	}
+	return d.validateMetadata()
+}
+
+func (d DeviceSettings) validateMetadata() error {
 	if err := (ams.RequestContext{Actor: ams.Configurator, Storefront: DefStorefront, Language: d.Language}).Validate(); err != nil {
 		return err
 	}
@@ -113,7 +117,7 @@ func (a *Authenticator) profile() DeviceProfile {
 	return DeviceProfile{
 		Settings: a.options.settings(),
 		Id:       s.deviceId(), Guid: s.guid(),
-		MachineName: deviceMachineName(s.Uuid, a.options.Model),
+		MachineName: deviceMachineName(s.Uuid),
 		Model:       a.options.Model, OsVersion: a.options.OsVersion + " / " + a.options.platform().Build,
 		ClientVersion:   "Configurator " + httpx.ConfiguratorVersion,
 		IdmsProvisioned: len(s.Idms) > 0 && s.IdmsGeneration == idmsProvisioningGeneration,
@@ -133,8 +137,13 @@ func (a *Authenticator) Device() (DeviceProfile, error) {
 // SetDeviceSettings replaces the identity when the model changes.
 // The caller owns invalidation of sessions using the previous identity.
 func (a *Authenticator) SetDeviceSettings(d DeviceSettings) (DeviceProfile, error) {
-	if err := d.validate(); err != nil {
+	if err := d.validateMetadata(); err != nil {
 		return DeviceProfile{}, err
+	}
+	if d.Model != "" && d.OsVersion != "" {
+		if _, err := d.platform(); err != nil {
+			return DeviceProfile{}, err
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -190,8 +199,9 @@ func (a *Authenticator) storeDeviceSettings(settings DeviceSettings, replaceIden
 
 // SetOsVersion preserves identity and authentication. Serialize with other client operations.
 func (c *Client) SetOsVersion(version string) error {
+	cur := c.s.Platform()
 	settings := DefDeviceSettings()
-	settings.Model, settings.OsVersion = c.s.Platform().Model, version
+	settings.Model, settings.OsVersion = cur.Model, version
 	platform, err := settings.platform()
 	if err != nil {
 		return err
@@ -200,10 +210,13 @@ func (c *Client) SetOsVersion(version string) error {
 }
 
 func (c *Client) SetDeviceSettings(settings DeviceSettings) error {
-	if err := settings.validate(); err != nil {
+	if err := settings.validateMetadata(); err != nil {
 		return err
 	}
-	platform, _ := settings.platform()
+	platform, err := settings.platform()
+	if err != nil {
+		return err
+	}
 	return c.s.SetMetadata(platform, settings.Language, utcOffset(settings.TimeZone, time.Now()))
 }
 

@@ -64,8 +64,8 @@ for (const width of [375, 768, 1_280]) {
         id: '00000000-0000-4000-8000-000000000001',
         deviceId: '00000000-0000-4000-8000-000000000001',
         guid: '000000000000',
-        machineName: 'Orpheseum’s MacBook Pro',
-        modelName: 'MacBook Pro (16″, 2021)',
+        machineName: 'Orpheseum',
+        modelName: 'MacBook Pro (16″, M1 Pro, 2021)',
         settings: { ...devicePlatform, ...settings },
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
@@ -154,7 +154,7 @@ for (const width of [375, 1_280]) {
         id: '00000000-0000-4000-8000-000000000001',
         deviceId: `00000000-0000-4000-8000-00000000000${identity}`,
         guid: `00000000000${identity}`,
-        machineName: 'Orpheseum’s MacBook Pro',
+        machineName: 'Orpheseum',
         modelName: model?.name ?? settings.model,
         settings,
         updatedAt: '2026-10-25T10:00:00Z',
@@ -175,21 +175,16 @@ for (const width of [375, 1_280]) {
     await expect(dialog.getByRole('option')).toHaveCount(deviceModels.length)
     const labels = await dialog.innerText()
     expect(deviceModels.some((model: { id: string }) => labels.includes(model.id))).toBe(false)
-    await expect(dialog.getByRole('option').first()).toContainText('2026')
-    await dialog.getByRole('combobox').fill('MacBookAir9,1')
+    await expect(dialog.getByRole('option').first()).toContainText(String(deviceModels[0].year))
+    await dialog.getByRole('combobox').fill('MacBookPro16,1')
     await dialog.getByRole('option').click()
     await expect(dialog).toHaveCount(0)
     const os = details.getByRole('button', { name: 'Версия macOS', exact: true })
-    await expect(os).toHaveText('macOS 15.8.5')
+    await expect(os).toHaveText('macOS 26.5')
     await os.click()
     dialog = page.getByRole('dialog', { name: 'Версия macOS', exact: true })
-    expect(await dialog.getByRole('option').allTextContents()).toEqual([
-      'macOS 15.8.5',
-      'macOS 15.8',
-      'macOS 15.7.9',
-      'macOS 15.7',
-    ])
-    await dialog.getByRole('option', { name: 'macOS 15.7', exact: true }).click()
+    expect(await dialog.getByRole('option').allTextContents()).toEqual(['macOS 26.5'])
+    await dialog.getByRole('option', { name: 'macOS 26.5', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     expect(writes).toBe(0)
     await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
@@ -207,33 +202,23 @@ for (const width of [375, 1_280]) {
     expect(identity).toBe(2)
     await expect(page.locator('.devices-table')).toContainText('000000000002')
     expect(settings).toEqual({
-      model: 'MacBookAir9,1',
-      osVersion: '15.7',
+      model: 'MacBookPro16,1',
+      osVersion: '26.5',
       locale: 'en-US',
       timeZone: 'UTC',
     })
     await page.reload()
     details = await openFirstDeviceDetails(page)
     await expect(details.getByRole('button', { name: 'Версия macOS', exact: true })).toHaveText(
-      'macOS 15.7',
+      'macOS 26.5',
     )
-    await pickOption(page, details, 'Модель', 'MacBook Air (13″, M5, 2026)')
+    await pickOption(page, details, 'Модель', 'MacBook Air (15″, M3, 2024)')
     await expect(details.getByRole('button', { name: 'Версия macOS', exact: true })).toHaveText(
-      'macOS 27.3.1',
+      'macOS 26.5',
     )
     await details.getByRole('button', { name: 'Версия macOS', exact: true }).click()
     dialog = page.getByRole('dialog', { name: 'Версия macOS', exact: true })
-    expect(await dialog.getByRole('option').allTextContents()).toEqual([
-      'macOS 27.3.1',
-      'macOS 27.3',
-      'macOS 27.2.1',
-      'macOS 27.2',
-      'macOS 27.0.1',
-      'macOS 26.7.5',
-      'macOS 26.7',
-      'macOS 26.6.2',
-      'macOS 26.5',
-    ])
+    expect(await dialog.getByRole('option').allTextContents()).toEqual(['macOS 26.5'])
     await dialog.getByRole('option', { name: 'macOS 26.5', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -244,14 +229,21 @@ for (const width of [375, 1_280]) {
       .click()
     await expect(details).toHaveCount(0)
     expect(identity).toBe(3)
-    // An OS-only update keeps the identity and needs no destructive confirmation.
-    details = await openFirstDeviceDetails(page)
-    await pickOption(page, details, 'Версия macOS', '27.2')
-    await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
-    await expect(details).toHaveCount(0)
-    expect(identity).toBe(3)
-    expect(settings.osVersion).toBe('27.2')
-    expect(writes).toBe(3)
+    const alternateOs = deviceVersions.find(
+      (v: { version: string }) => v.version !== settings.osVersion,
+    )?.version
+    if (alternateOs) {
+      // An OS-only update keeps the identity and needs no destructive confirmation.
+      details = await openFirstDeviceDetails(page)
+      await pickOption(page, details, 'Версия macOS', alternateOs)
+      await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await expect(details).toHaveCount(0)
+      expect(identity).toBe(3)
+      expect(settings.osVersion).toBe(alternateOs)
+      expect(writes).toBe(3)
+    } else {
+      expect(writes).toBe(2)
+    }
   })
 }
 
@@ -266,7 +258,7 @@ test('settings failure replaces its confirmation with an acknowledgement', async
   })
   await page.goto('/settings')
   const details = await openFirstDeviceDetails(page)
-  await pickOption(page, details, 'Модель', 'MacBookAir9,1')
+  await pickOption(page, details, 'Модель', 'MacBookPro16,1')
   await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
   const confirm = page.getByRole('dialog').last()
   await expect(confirm).toHaveAccessibleName('Сменить модель устройства?')
@@ -294,7 +286,7 @@ test('settings keep saved values outside the lists and help remains available wh
             id: '00000000-0000-4000-8000-000000000001',
             deviceId: '00000000-0000-4000-8000-000000000001',
             guid: '000000000000',
-            machineName: 'Orpheseum’s MacBook Pro',
+            machineName: 'Orpheseum',
             modelName: deviceModels.find(
               (model: { id: string }) => model.id === devicePlatform.model,
             ).name,
@@ -448,6 +440,12 @@ for (const width of [375, 1_280]) {
     await page.setViewportSize({ width, height: 900 })
     await fakeApi(page, true, false, false, true)
     let settings = { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' }
+    const alternateOs =
+      deviceVersions.find((v: { version: string }) => v.version !== devicePlatform.osVersion)
+        ?.version ?? '26.6.2'
+    const osVersions = deviceVersions.some((v: { version: string }) => v.version === alternateOs)
+      ? deviceVersions
+      : [{ version: alternateOs }, ...deviceVersions]
     let writes = 0
     const actions: string[] = []
     page.on('request', (request) => {
@@ -462,8 +460,8 @@ for (const width of [375, 1_280]) {
         id: '00000000-0000-4000-8000-000000000001',
         deviceId: '00000000-0000-4000-8000-000000000001',
         guid: '000000000001',
-        machineName: 'Orpheseum’s MacBook Pro',
-        modelName: 'MacBook Pro (16″, 2021)',
+        machineName: 'Orpheseum',
+        modelName: 'MacBook Pro (16″, M1 Pro, 2021)',
         settings,
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
@@ -472,24 +470,24 @@ for (const width of [375, 1_280]) {
         json:
           route.request().method() === 'PUT'
             ? device
-            : { items: [device], models: deviceModels, osVersions: deviceVersions },
+            : { items: [device], models: deviceModels, osVersions },
       })
     })
     await page.goto('/settings')
     const details = await openFirstDeviceDetails(page)
     for (const label of ['Модель', 'Локаль', 'Часовой пояс'])
       await expect(details.getByRole('button', { name: label, exact: true })).toBeEnabled()
-    await pickOption(page, details, 'Версия macOS', '27.2')
+    await pickOption(page, details, 'Версия macOS', alternateOs)
     await details.getByRole('button', { name: 'Сохранить', exact: true }).click()
     await expect(details).toHaveCount(0)
     expect(writes).toBe(1)
-    expect(settings.osVersion).toBe('27.2')
+    expect(settings.osVersion).toBe(alternateOs)
     expect(actions).not.toContain('/api/logout')
     expect(actions).not.toContain('/api/login')
     await page.reload()
     const reloaded = await openFirstDeviceDetails(page)
     await expect(reloaded.getByRole('button', { name: 'Версия macOS', exact: true })).toContainText(
-      '27.2',
+      alternateOs,
     )
     await expect(
       reloaded.getByText('00000000-0000-4000-8000-000000000001', { exact: true }),
@@ -516,7 +514,7 @@ for (const width of [320, 375, 1_280]) {
               id: '00000000-0000-4000-8000-000000000001',
               deviceId: '00000000-0000-4000-8000-000000000001',
               guid: '000000000001',
-              machineName: 'Orpheseum’s MacBook Pro',
+              machineName: 'Orpheseum',
               modelName: model.name,
               settings: {
                 model: model.id,

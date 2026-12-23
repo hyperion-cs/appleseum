@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -99,7 +100,11 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 	h.request(t, "PUT", "/api/admin/devices/"+first.Id, d, 400, nil)
 	h.request(t, "PUT", "/api/admin/devices/"+first.Id, map[string]any{"language": "en-us", "locale": "en_US", "timeZone": "UTC", "complianceId": "US", "model": "injected"}, 400, nil)
 	d = first.Settings
-	d.Model, d.OsVersion = "MacBookAir9,1", "15.7"
+	nextModel := "Mac15,13"
+	if first.Settings.Model == nextModel {
+		nextModel = "Mac14,2"
+	}
+	d.Model, d.OsVersion = nextModel, "26.5"
 	d.Locale = "ru-KZ"
 	d.TimeZone = "Asia/Almaty"
 	var updated wire.DeviceSummary
@@ -108,7 +113,7 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 		t.Fatal("model change failed to replace identity")
 	}
 	rawDevice := storedDeviceProfile(t, dir)
-	if rawDevice.Settings != (applekit.DeviceSettings{Model: "MacBookAir9,1", OsVersion: "15.7", Language: "ru-kz", Locale: "ru_KZ", ComplianceId: "KZ", TimeZone: "Asia/Almaty"}) {
+	if rawDevice.Settings != (applekit.DeviceSettings{Model: nextModel, OsVersion: "26.5", Language: "ru-kz", Locale: "ru_KZ", ComplianceId: "KZ", TimeZone: "Asia/Almaty"}) {
 		t.Fatal("unified locale did not reach Apple metadata", rawDevice.Settings)
 	}
 	h.close()
@@ -138,7 +143,7 @@ func TestUnifiedDeviceLocaleValidationAndMetadata(t *testing.T) {
 	for _, locale := range []string{"en", "und-US", "ru_RU", "en-001", "en-ZZ", "en-US-u-ca-gregory", "xx-US", "en-US\r\nInjected: value"} {
 		h.request(t, "PUT", "/api/admin/devices/"+id, wire.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Locale: locale, TimeZone: "UTC"}, 400, nil)
 	}
-	for _, platform := range []struct{ model, version string }{{"MacBookAir8,2", "15.7"}, {"MacBookAir9,1", "26.5"}, {"Mac17,3", "15.7"}, {"MacBookPro18,1", "26.5\r\nInjected: value"}} {
+	for _, platform := range []struct{ model, version string }{{"MacBookAir8,2", "15.7"}, {"MacBookAir9,1", "15.7"}, {"MacBookAir9,1", "26.5"}, {"Mac15,13", "15.7"}, {"Mac15,13", "26.6.2"}, {"Mac17,7", "26.5"}, {"Mac17,3", "15.7"}, {"Mac18,1", "27.3.1"}, {"MacBookPro18,1", "27.2"}, {"MacBookPro18,1", "26.5\r\nInjected: value"}} {
 		h.request(t, "PUT", "/api/admin/devices/"+id, wire.DeviceSettings{Model: platform.model, OsVersion: platform.version, Locale: "en-US", TimeZone: "UTC"}, 400, nil)
 	}
 	for _, tc := range []struct {
@@ -300,7 +305,7 @@ func TestLocalIdentityChangesSignOutAtomically(t *testing.T) {
 			var list wire.DeviceList
 			h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
 			activeId := list.Items[0].Id
-			settings := wire.DeviceSettings{Model: "MacBookAir9,1", OsVersion: "15.7", Locale: "en-US", TimeZone: "UTC"}
+			settings := wire.DeviceSettings{Model: "Mac15,13", OsVersion: "26.5", Locale: "en-US", TimeZone: "UTC"}
 			var before, second, after wire.DeviceSummary
 			h.request(t, "PUT", "/api/admin/devices/"+activeId, settings, 200, &before)
 			if action == "activate" {
@@ -383,8 +388,16 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
 	before := list.Items[0]
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "private", Remember: true}, 200, nil)
+	targetOs := before.Settings.OsVersion
+	for _, version := range applekit.MacOsVersions() {
+		candidate := applekit.DeviceSettings{Model: before.Settings.Model, OsVersion: version.Version, Language: "en-gb", Locale: "en_GB", ComplianceId: "US", TimeZone: "UTC"}
+		if version.Version != before.Settings.OsVersion && applekit.ValidDeviceSettings(candidate) {
+			targetOs = version.Version
+			break
+		}
+	}
 	settings := before.Settings
-	settings.OsVersion = "27.2"
+	settings.OsVersion = targetOs
 	var after wire.DeviceSummary
 	h.request(t, "PUT", "/api/admin/devices/"+before.Id, settings, 200, &after)
 	if after.DeviceId != before.DeviceId || after.Guid != before.Guid || after.Settings != settings || restoredVersion != "" || logins != 1 {
@@ -400,7 +413,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 		t.Fatal("OS update ended the session or changed its sign-in time")
 	}
 	h.refresh(t)
-	if restoredVersion != "27.2" {
+	if restoredVersion != targetOs {
 		t.Fatal("next Apple operation did not use the new OS version")
 	}
 	conn, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
@@ -417,26 +430,31 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 		t.Fatal("OS update removed credentials")
 	}
 	raw := storedDeviceState(t, dir)
-	settings.OsVersion = "15.7"
+	failed := settings
+	if targetOs != before.Settings.OsVersion {
+		failed.OsVersion = before.Settings.OsVersion
+	} else {
+		failed.TimeZone = "Europe/Berlin"
+	}
 	// A failed device write must roll back session metadata too.
 	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON devices BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
 		t.Fatal(err)
 	}
-	h.request(t, "PUT", "/api/admin/devices/"+before.Id, settings, 500, nil)
+	h.request(t, "PUT", "/api/admin/devices/"+before.Id, failed, 500, nil)
 	if _, err := conn.Exec("DROP TRIGGER reject_device"); err != nil {
 		t.Fatal(err)
 	}
 	current := storedDeviceState(t, dir)
 	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
 	after = list.Items[0]
-	if after.Settings.OsVersion != "27.2" {
+	if after.Settings != settings {
 		t.Fatal("failed OS update published draft device settings")
 	}
 	var saved []byte
 	if err := conn.QueryRow("SELECT secrets FROM sessions WHERE id='local'").Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
-	if restoredVersion != "27.2" || !bytes.Equal(raw, current) || !bytes.Equal(session, saved) {
+	if restoredVersion != targetOs || !bytes.Equal(raw, current) || !bytes.Equal(session, saved) {
 		t.Fatal("failed OS update changed device or session")
 	}
 	h.close()
@@ -444,7 +462,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
 	after = list.Items[0]
 	h.request(t, "GET", "/api/state", nil, 200, &state)
-	if state.Account == nil || after.Id != before.Id || after.Settings.OsVersion != "27.2" || restoredVersion != "27.2" || logins != 1 {
+	if state.Account == nil || after.Id != before.Id || after.Settings != settings || restoredVersion != targetOs || logins != 1 {
 		t.Fatal("OS update lost session on restart")
 	}
 }
@@ -541,5 +559,102 @@ func TestDeviceManagerLifecycleExportImportAndDelete(t *testing.T) {
 	h.request(t, "GET", "/api/state", nil, 200, &state)
 	if state.Account != nil {
 		t.Fatal("importing over the active device retained the Apple session")
+	}
+}
+
+func TestTrustedUnsafeDeviceImportUpdateAndExport(t *testing.T) {
+	dir := t.TempDir()
+	h := adminHarness(t, dir, true)
+	defer h.close()
+
+	idms := make([]byte, 0, 4+560)
+	idms = append(idms, "IDM1"...)
+	idms = binary.BigEndian.AppendUint32(idms, 1)
+	idms = binary.BigEndian.AppendUint32(idms, 0x30392033)
+	idms = binary.BigEndian.AppendUint32(idms, 548)
+	appendField := func(tag uint32, body []byte) {
+		idms = binary.BigEndian.AppendUint32(idms, tag)
+		idms = binary.BigEndian.AppendUint32(idms, uint32(len(body)))
+		idms = append(idms, body...)
+	}
+	var accountId [8]byte
+	binary.BigEndian.PutUint64(accountId[:], ^uint64(1))
+	appendField(0x34203837, accountId[:])
+	appendField(0x20356520, make([]byte, 60))
+	appendField(0x63332035, make([]byte, 400))
+	appendField(0x320a3030, make([]byte, 32))
+	appendField(0x8f72b01c, make([]byte, 8))
+
+	rec, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Settings.Model, rec.Settings.OsVersion = "Mac17,8", "27.2"
+	rec.IdmsGeneration = 2
+	rec.Idms = idms
+	rec.Routing = 67_437_824
+
+	// Excluded model backup must be rejected even with trusted state.
+	rawExcluded, _ := json.Marshal(map[string]any{
+		"v":              1,
+		"uuid":           "11111111-2222-4333-8444-555555555555",
+		"localUser":      rec.LocalUser,
+		"settings":       applekit.DeviceSettings{Model: "Mac18,1", OsVersion: "27.3.1", Language: rec.Settings.Language, Locale: rec.Settings.Locale, TimeZone: rec.Settings.TimeZone, ComplianceId: rec.Settings.ComplianceId},
+		"idmsGeneration": 2,
+		"idms":           idms,
+		"routing":        "67437824",
+		"storefront":     "143469",
+	})
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: string(rawExcluded)}, 400, nil)
+
+	// Supported model backup with older/newer OS version imports cleanly and normalizes OS to 26.5.
+	rawLegacy, _ := json.Marshal(map[string]any{
+		"v":              1,
+		"uuid":           "22222222-3333-4444-8555-666666666666",
+		"localUser":      rec.LocalUser,
+		"settings":       applekit.DeviceSettings{Model: "Mac17,8", OsVersion: "27.2", Language: rec.Settings.Language, Locale: rec.Settings.Locale, TimeZone: rec.Settings.TimeZone, ComplianceId: rec.Settings.ComplianceId},
+		"idmsGeneration": 2,
+		"idms":           idms,
+		"routing":        "67437824",
+		"storefront":     "143469",
+	})
+	var imported wire.DeviceImportResult
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: string(rawLegacy)}, 200, &imported)
+	if len(imported.Items) != 1 || imported.Items[0].Settings.Model != "Mac17,8" || imported.Items[0].Settings.OsVersion != "26.5" {
+		t.Fatalf("unexpected imported legacy device: %+v", imported.Items)
+	}
+	legacyDev := imported.Items[0]
+
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Models) != 27 || len(list.OsVersions) != 1 {
+		t.Fatalf("unexpected catalog sizes: %d models, %d versions", len(list.Models), len(list.OsVersions))
+	}
+	if legacyDev.ModelName != "MacBook Pro (16″, M5 Pro, 2026)" {
+		t.Fatalf("model name mismatch: %q", legacyDev.ModelName)
+	}
+
+	// Updating locale/timezone preserves identity and platform.
+	meta := legacyDev.Settings
+	meta.Locale, meta.TimeZone = "ru-RU", "Europe/Moscow"
+	var updated wire.DeviceSummary
+	h.request(t, "PUT", "/api/admin/devices/"+legacyDev.Id, meta, 200, &updated)
+	if updated.DeviceId != legacyDev.DeviceId || updated.Settings != meta {
+		t.Fatalf("metadata update failed: %+v", updated)
+	}
+
+	// Changing OS or model to an excluded value is rejected.
+	badOs := meta
+	badOs.OsVersion = "27.3.1"
+	h.request(t, "PUT", "/api/admin/devices/"+legacyDev.Id, badOs, 400, nil)
+	badModel := meta
+	badModel.Model = "Mac17,7"
+	h.request(t, "PUT", "/api/admin/devices/"+legacyDev.Id, badModel, 400, nil)
+
+	// Re-exporting the normalized device succeeds.
+	var exported wire.DeviceExport
+	h.request(t, "POST", "/api/admin/devices/export", wire.DeviceIdsRequest{Ids: []string{legacyDev.Id}}, 200, &exported)
+	if exported.Token == "" {
+		t.Fatal("failed to re-export normalized device")
 	}
 }

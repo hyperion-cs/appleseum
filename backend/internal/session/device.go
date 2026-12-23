@@ -244,6 +244,9 @@ func (w *Workspace) UpdateDevice(ctx context.Context, id string, input wire.Devi
 		settings = current.Settings
 		settings.OsVersion = input.OsVersion
 	}
+	if !applekit.ValidDeviceSettings(settings) {
+		return none, fault.InvalidDeviceSettings
+	}
 	replaces := settings.Model != current.Settings.Model
 	if replaces {
 		store.ReplacingIdentity(true)

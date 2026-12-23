@@ -22,6 +22,7 @@ const (
 	AccountCredentialsRejected    Code = "account_credentials_rejected"
 	VerificationCodeRejected      Code = "verification_code_rejected"
 	VerificationCodeUnavailable   Code = "verification_code_unavailable"
+	VerificationCodeLimit         Code = "verification_code_limit"
 	VerificationExpired           Code = "verification_expired"
 	ReauthenticationFailed        Code = "reauthentication_failed"
 	PurchaseHistoryAuthentication Code = "purchase_history_authentication_required"

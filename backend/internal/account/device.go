@@ -33,22 +33,6 @@ func MacOsVersions() []wire.MacOsVersion {
 	return out
 }
 
-var deviceModelNames = func() map[string]string {
-	models := applekit.DeviceModels()
-	names := make(map[string]string, len(models))
-	for _, m := range models {
-		names[m.Id] = m.Name
-	}
-	return names
-}()
-
-func deviceModelName(modelId string) string {
-	if name, ok := deviceModelNames[modelId]; ok {
-		return name
-	}
-	return modelId
-}
-
 func DeviceSummary(row db.DeviceRow, current bool) wire.DeviceSummary {
 	prof := applekit.DeviceProfileOf(row.Record)
 	return wire.DeviceSummary{
@@ -56,7 +40,7 @@ func DeviceSummary(row db.DeviceRow, current bool) wire.DeviceSummary {
 		DeviceId:    prof.Id,
 		Guid:        prof.Guid,
 		MachineName: prof.MachineName,
-		ModelName:   deviceModelName(prof.Settings.Model),
+		ModelName:   applekit.DeviceModelName(prof.Settings.Model),
 		Settings:    DeviceSettings(prof.Settings),
 		UpdatedAt:   row.UpdatedAt,
 		Current:     current,

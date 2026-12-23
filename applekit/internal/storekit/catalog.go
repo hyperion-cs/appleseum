@@ -3,6 +3,8 @@ package storekit
 import (
 	"context"
 	"errors"
+
+	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 )
 
 func (s *Session) DelistedIosApps(ctx context.Context) ([]Purchase, error) {
@@ -81,7 +83,8 @@ func (s *Session) CatalogWithOptions(ctx context.Context, options CatalogOptions
 
 	listings := map[int64]storeApp{}
 	if len(candidates) > 0 {
-		listings, err = lookupStoreApps(ctx, s.Client, CountryFromStorefront(s.Account.StoreFront), appIds(candidates), func(value float64) { report(60 + value*0.25) })
+		lookupCtx := httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform())
+		listings, err = lookupStoreApps(lookupCtx, s.Client, CountryFromStorefront(s.Account.StoreFront), appIds(candidates), func(value float64) { report(60 + value*0.25) })
 		if err != nil {
 			return nil, err
 		}

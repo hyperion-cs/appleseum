@@ -41,10 +41,6 @@ func (s *fixedIdmsSession) Finish(ptm, transportKey []byte) (*adi.Idms, error) {
 func midProvisioningSteps(t *testing.T, state *installation, spim []byte, finish applebackemu.Step) []applebackemu.Step {
 	t.Helper()
 	return []applebackemu.Step{
-		midStep(t, state, "https://gsa.apple.com/grandslam/GsService2/lookup", nil, sdkReply(t, map[string]any{"urls": map[string]any{
-			"midStartProvisioning":  "https://gsa.apple.com/grandslam/MidService/startMachineProvisioning",
-			"midFinishProvisioning": "https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning",
-		}})),
 		midStep(t, state, "https://gsa.apple.com/grandslam/MidService/startMachineProvisioning", map[string]any{"Header": map[string]any{}, "Request": map[string]any{}}, sdkReply(t, map[string]any{"Response": map[string]any{"spim": base64.StdEncoding.EncodeToString(spim), "Status": map[string]any{"ec": 0}}})),
 		finish,
 	}
@@ -96,7 +92,7 @@ func TestMidServiceProvisioningUsesVerifiedGoContextAndAuthKit(t *testing.T) {
 		real.Abort()
 		return &fixedIdmsSession{cpim: d.Idms.Cpim, ptm: read("ptm.bin"), tk: read("tk.bin"), state: parsed}, nil
 	}
-	if err := provisionIdmsWith(context.Background(), client, state, options, at, begin); err != nil {
+	if err := provisionIdmsWith(context.Background(), client, state, options, func() time.Time { return at }, begin); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := adi.ParseIdms(state.Idms)
@@ -113,28 +109,27 @@ func TestMidServiceProvisioningUsesVerifiedGoContextAndAuthKit(t *testing.T) {
 	if state.IdmsGeneration != idmsProvisioningGeneration || string(state.Amd) != "preserve-existing-amd" || state.Storefront != "preserve-storefront" || state.LocalUser != d.LocalUser || !bytes.Equal(state.Uuid[:], read("host-uuid.bin")) {
 		t.Fatal("reprovisioning changed installation ownership")
 	}
-	if err := provisionIdms(context.Background(), client, state, options, at.Add(time.Hour)); err != nil || len(backend.Requests()) != 3 {
+	if err := provisionIdms(context.Background(), client, state, options, func() time.Time { return at.Add(time.Hour) }); err != nil || len(backend.Requests()) != 2 {
 		t.Fatal("provisioned installation repeated network", err)
 	}
-	observer.checkAuthKit(t, 3)
+	observer.checkAuthKit(t, 2)
 }
 
 func TestMidServiceRejectsForeignUrlBeforePosting(t *testing.T) {
 	state := &installation{Uuid: [16]byte{1}}
-	response := sdkReply(t, map[string]any{"urls": map[string]any{"midStartProvisioning": "https://foreign.invalid/start"}})
-	backend := applebackemu.NewTest(t, applebackemu.InMemory, midStep(t, state, "https://gsa.apple.com/grandslam/GsService2/lookup", nil, response))
+	backend := applebackemu.NewTest(t, applebackemu.InMemory)
 	client := storekit.NewSessionHttpClientWithTransport(backend.Client().Transport)
-	err := provisionIdms(context.Background(), client, state, AuthenticatorOptions{}, time.Now())
-	if err == nil || errors.Is(err, context.Canceled) || len(backend.Requests()) != 1 {
+	_, err := midServiceExchange(context.Background(), client, state, AuthenticatorOptions{}, time.Now(), "idms_provision_start", "https://foreign.invalid/start", map[string]any{}, false)
+	if err == nil || errors.Is(err, context.Canceled) || len(backend.Requests()) != 0 {
 		t.Fatal("foreign provisioning accepted")
 	}
 }
 
 func TestMidServiceFailedMigrationPreservesExistingState(t *testing.T) {
 	state := &installation{Uuid: [16]byte{1}, Idms: []byte("old-record"), Routing: 42, Amd: []byte("old-amd")}
-	backend := applebackemu.NewTest(t, applebackemu.InMemory, midStep(t, state, "https://gsa.apple.com/grandslam/GsService2/lookup", nil, applebackemu.Response{StatusCode: 403}))
+	backend := applebackemu.NewTest(t, applebackemu.InMemory, midStep(t, state, "https://gsa.apple.com/grandslam/MidService/startMachineProvisioning", map[string]any{"Header": map[string]any{}, "Request": map[string]any{}}, applebackemu.Response{StatusCode: 403}))
 	client := storekit.NewSessionHttpClientWithTransport(backend.Client().Transport)
-	if err := provisionIdms(context.Background(), client, state, AuthenticatorOptions{}, time.Now()); err == nil {
+	if err := provisionIdms(context.Background(), client, state, AuthenticatorOptions{}, time.Now); err == nil {
 		t.Fatal("failed provisioning accepted")
 	}
 	if string(state.Idms) != "old-record" || state.Routing != 42 || string(state.Amd) != "old-amd" || state.IdmsGeneration != 0 {
@@ -152,11 +147,11 @@ func TestMidServiceProvisioningRandomizesCpim(t *testing.T) {
 			applebackemu.Step{Method: http.MethodPost, Url: "https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning", Response: applebackemu.Response{StatusCode: 433}},
 		)...)
 		client := storekit.NewSessionHttpClientWithTransport(backend.Client().Transport)
-		if err := provisionIdms(context.Background(), client, state, AuthenticatorOptions{Language: "en-us"}, at); err == nil {
+		if err := provisionIdms(context.Background(), client, state, AuthenticatorOptions{Language: "en-us"}, func() time.Time { return at }); err == nil {
 			t.Fatal("expected finish failure")
 		}
 		reqs := backend.Requests()
-		if len(reqs) != 3 {
+		if len(reqs) != 2 {
 			t.Fatalf("unexpected request count: %d", len(reqs))
 		}
 		var payload struct {
@@ -164,7 +159,7 @@ func TestMidServiceProvisioningRandomizesCpim(t *testing.T) {
 				Cpim string `plist:"cpim"`
 			}
 		}
-		if _, err := plist.Unmarshal(reqs[2].Body, &payload); err != nil {
+		if _, err := plist.Unmarshal(reqs[1].Body, &payload); err != nil {
 			t.Fatal(err)
 		}
 		rawCpim, err := base64.StdEncoding.DecodeString(payload.Request.Cpim)
@@ -233,7 +228,7 @@ func TestMidServicePreservesStructuredStatusOnHttp433AndHttp200(t *testing.T) {
 				applebackemu.Step{Method: http.MethodPost, Url: "https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning", Response: tc.response},
 			)...)
 			client := storekit.NewSessionHttpClientWithTransport(backend.Client().Transport)
-			err := provisionIdms(context.Background(), client, state, AuthenticatorOptions{Language: "en-us"}, at)
+			err := provisionIdms(context.Background(), client, state, AuthenticatorOptions{Language: "en-us"}, func() time.Time { return at })
 			if err == nil {
 				t.Fatal("expected provisioning failure")
 			}
@@ -260,5 +255,51 @@ func TestMidServicePreservesStructuredStatusOnHttp433AndHttp200(t *testing.T) {
 				t.Fatalf("classification=%v, want %v", got, LoginDeviceVerificationRequired)
 			}
 		})
+	}
+}
+
+func TestMidServiceProvisioningSamplesFreshClientTime(t *testing.T) {
+	d := testfixture.Load(t)
+	state := &installation{Version: 1, Uuid: d.Uuid, LocalUser: d.LocalUser}
+	parsed, err := adi.ParseIdms(append([]byte("IDM1"), d.Idms.Record...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Unix(d.Time, 0).UTC()
+	t2 := t1.Add(2 * time.Second)
+	calls := 0
+	now := func() time.Time {
+		calls++
+		if calls == 1 {
+			return t1
+		}
+		return t2
+	}
+	backend := applebackemu.NewTest(t, applebackemu.InMemory, midProvisioningSteps(t, state, d.Idms.Spim,
+		midStep(t, state, "https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning", map[string]any{"Header": map[string]any{}, "Request": map[string]any{"cpim": base64.StdEncoding.EncodeToString(d.Idms.Cpim)}}, sdkReply(t, map[string]any{"Response": map[string]any{
+			"ptm": base64.StdEncoding.EncodeToString(d.Idms.Ptm), "tk": base64.StdEncoding.EncodeToString(d.Idms.TrustKey), "X-Apple-I-MD-RINFO": uint64(17_106_176), "Status": map[string]any{"ec": 0},
+		}})),
+	)...)
+	client := storekit.NewSessionHttpClientWithTransport(backend.Client().Transport)
+	var beginAt time.Time
+	begin := func(_ [16]byte, _ []byte, when time.Time) (idmsProvisioningSession, error) {
+		beginAt = when
+		return &fixedIdmsSession{cpim: d.Idms.Cpim, ptm: d.Idms.Ptm, tk: d.Idms.TrustKey, state: parsed}, nil
+	}
+	if err := provisionIdmsWith(context.Background(), client, state, AuthenticatorOptions{Language: "en-us"}, now, begin); err != nil {
+		t.Fatal(err)
+	}
+	reqs := backend.Requests()
+	if len(reqs) != 2 {
+		t.Fatalf("requests = %d, want 2", len(reqs))
+	}
+	if got, want := reqs[0].Header.Get("X-Apple-I-Client-Time"), t1.Format(time.RFC3339); got != want {
+		t.Fatalf("start X-Apple-I-Client-Time = %q, want %q", got, want)
+	}
+	if !beginAt.Equal(t2) {
+		t.Fatalf("begin time = %s, want %s", beginAt, t2)
+	}
+	if got, want := reqs[1].Header.Get("X-Apple-I-Client-Time"), t2.Format(time.RFC3339); got != want {
+		t.Fatalf("finish X-Apple-I-Client-Time = %q, want %q", got, want)
 	}
 }

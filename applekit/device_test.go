@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/hyperion-cs/appleseum/applekit/internal/adi"
 	"github.com/hyperion-cs/appleseum/applekit/internal/testfixture"
 )
@@ -44,7 +46,8 @@ func TestDeviceIdentityPersistsAndIsIndependent(t *testing.T) {
 	if err != nil || other.Id == first.Id || other.Guid == first.Guid {
 		t.Fatal("installations shared identity", err)
 	}
-	if a.state.Uuid[6]>>4 != 4 || a.state.Uuid[8]>>6 != 2 || first.Guid != strings.ToUpper(hex.EncodeToString(a.state.Uuid[:6])) {
+	id := uuid.UUID(a.state.Uuid)
+	if id.Version() != 5 || id.Variant() != uuid.RFC4122 || first.Id != strings.ToUpper(id.String()) || first.Guid != strings.ToUpper(hex.EncodeToString(a.state.Uuid[:6])) {
 		t.Fatal("UUID/GUID relation changed")
 	}
 	info, _ := os.Stat(path)
@@ -56,12 +59,7 @@ func TestDeviceIdentityPersistsAndIsIndependent(t *testing.T) {
 func TestInitialDeviceProfileUsesRecentCompatibleVersions(t *testing.T) {
 	var versions []string
 	for _, version := range MacOsVersions() {
-		if len(versions) == 0 || versionParts(version.Version)[0] != versionParts(versions[len(versions)-1])[0] {
-			versions = append(versions, version.Version)
-		}
-		if len(versions) == 2 {
-			break
-		}
+		versions = append(versions, version.Version)
 	}
 	for range 32 {
 		input := DefDeviceSettings()
@@ -80,7 +78,7 @@ func TestInitialDeviceProfileUsesRecentCompatibleVersions(t *testing.T) {
 func TestInitialDeviceProfilePreservesExplicitAndLegacySettings(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		path := filepath.Join(t.TempDir(), "device.json")
-		options := AuthenticatorOptions{StatePath: path, Model: "MacBookAir9,1", OsVersion: "15.7"}
+		options := AuthenticatorOptions{StatePath: path, Model: "Mac15,13", OsVersion: "26.5"}
 		want := DefDeviceSettings()
 		if legacy {
 			old, err := newInstallation()
@@ -155,7 +153,7 @@ func TestDeviceSettingsPreserveLegacyProvisioningAndReachSnapshot(t *testing.T) 
 		t.Fatal(err)
 	}
 	a, _ := NewAuthenticator(AuthenticatorOptions{StatePath: path})
-	d := DeviceSettings{Model: DefDeviceSettings().Model, OsVersion: "15.7", Language: "ru-ru", Locale: "ru_RU", TimeZone: "Asia/Almaty", ComplianceId: "KZ"}
+	d := DeviceSettings{Model: DefDeviceSettings().Model, OsVersion: "26.5", Language: "ru-ru", Locale: "ru_RU", TimeZone: "Asia/Almaty", ComplianceId: "KZ"}
 	profile, err := a.SetDeviceSettings(d)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +173,7 @@ func TestDeviceSettingsPreserveLegacyProvisioningAndReachSnapshot(t *testing.T) 
 	if snap.Language != d.Language || snap.Locale != d.Locale || snap.TimeZone != d.TimeZone || snap.ComplianceId != d.ComplianceId || snap.Guid != profile.Guid || snap.Cpd["X-Mme-Device-Id"] != profile.Id {
 		t.Fatal("protocol snapshot ignored persisted settings")
 	}
-	if snap.ClientInfo != "<MacBookPro18,1> <macOS;15.7;24G222> <com.apple.AuthKit/1 (com.apple.configurator.ui/2.21)>" {
+	if snap.ClientInfo != "<MacBookPro18,1> <macOS;26.5;25F71> <com.apple.AuthKit/1 (com.apple.akd/1.0)>" {
 		t.Fatal("platform not applied to ClientInfo", snap.ClientInfo)
 	}
 	raw, _ := json.Marshal(profile)
@@ -188,7 +186,7 @@ func TestDeviceSettingsPreserveLegacyProvisioningAndReachSnapshot(t *testing.T) 
 	if err != nil || defaults.Id != profile.Id || defaults.Settings != DefDeviceSettings() || !bytes.Equal(old.Idms, b.state.Idms) {
 		t.Fatal("defaults reset identity", err)
 	}
-	d.Model = "MacBookAir9,1"
+	d.Model = "Mac15,13"
 	changed, err := b.SetDeviceSettings(d)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +258,7 @@ func TestInvalidDeviceSettingsNeverChangeState(t *testing.T) {
 	}
 	a.options.Store = fileDeviceStore(t.TempDir()) // Atomic rename over a directory fails.
 	d := DefDeviceSettings()
-	d.Model, d.OsVersion = "MacBookAir9,1", "15.7"
+	d.Model, d.OsVersion = "Mac15,13", "26.5"
 	if _, err := a.SetDeviceSettings(d); err == nil {
 		t.Fatal("expected storage failure")
 	}
@@ -305,9 +303,6 @@ func TestSessionOsUpdateKeepsAuthenticationAndTransport(t *testing.T) {
 			settings = candidate
 			break
 		}
-	}
-	if settings.OsVersion == profile.Settings.OsVersion {
-		t.Fatal("no alternative compatible OS version")
 	}
 	if err = client.SetOsVersion(settings.OsVersion); err != nil {
 		t.Fatal(err)
@@ -435,6 +430,9 @@ func TestNewDeviceRecordAndProfileOf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := uuid.UUID(rec.Uuid); got.Version() != 5 || got.Variant() != uuid.RFC4122 {
+		t.Fatalf("NewDeviceRecord generated UUID version=%d variant=%v, want v5 RFC4122", got.Version(), got.Variant())
+	}
 	if err := ValidateDeviceRecord(rec); err != nil {
 		t.Fatalf("NewDeviceRecord produced invalid record: %v", err)
 	}
@@ -442,9 +440,61 @@ func TestNewDeviceRecordAndProfileOf(t *testing.T) {
 	if prof.Id == "" || prof.Guid == "" || prof.MachineName == "" || prof.Settings.Model == "" || prof.Settings.OsVersion == "" {
 		t.Fatalf("incomplete profile: %+v", prof)
 	}
+	// Legacy stored/imported UUID v4 devices must stay accepted.
+	legacyV4 := rec
+	legacyId := uuid.New()
+	legacyV4.Uuid = legacyId
+	if err := ValidateDeviceRecord(legacyV4); err != nil {
+		t.Fatalf("ValidateDeviceRecord rejected legacy UUID v4: %v", err)
+	}
+	auth, err := NewAuthenticator(AuthenticatorOptions{Store: &stubDeviceStore{record: legacyV4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := auth.Device()
+	if err != nil || loaded.Id != strings.ToUpper(legacyId.String()) {
+		t.Fatalf("failed to load legacy UUID v4 device: %+v err=%v", loaded, err)
+	}
 	bad := rec
 	bad.Uuid = [16]byte{}
 	if err := ValidateDeviceRecord(bad); err == nil {
 		t.Fatal("accepted zero UUID")
+	}
+}
+
+func TestUnsupportedDeviceRecordsRejectedEvenWithTrustedState(t *testing.T) {
+	fixture := testfixture.Load(t)
+	idms := append([]byte("IDM1"), fixture.Idms.Record...)
+	amd, err := adi.NewAmd(fixture.Uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	amdBytes, err := amd.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		model, osVersion string
+	}{
+		{"Mac18,1", "26.5"},
+		{"Mac18,1", "27.3.1"},
+		{"Mac17,7", "26.5"},
+		{"MacBookAir9,1", "15.7"},
+		{"Mac17,8", "27.2"},
+		{"Mac15,13", "15.7"},
+		{"Mac99,1", "99.9"},
+	} {
+		rec := DeviceRecord{
+			Uuid:           fixture.Uuid,
+			LocalUser:      strings.Repeat("A", 64),
+			IdmsGeneration: idmsProvisioningGeneration,
+			Idms:           idms,
+			Amd:            amdBytes,
+			Storefront:     "143469",
+			Settings:       DeviceSettings{Model: tc.model, OsVersion: tc.osVersion, Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId},
+		}
+		if err := ValidateDeviceRecord(rec); err == nil {
+			t.Fatalf("ValidateDeviceRecord unexpectedly accepted %+v even with trusted state", tc)
+		}
 	}
 }

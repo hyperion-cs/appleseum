@@ -12,8 +12,11 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/testfixture"
 )
 
-func TestDeviceMachineNamePrefixesAndFamilies(t *testing.T) {
+func TestDeviceMachineNameFromUuid(t *testing.T) {
 	seen := make(map[string]bool, len(machineNamePrefixes))
+	if 256%len(machineNamePrefixes) != 0 {
+		t.Fatalf("prefix count %d does not divide 256 evenly", len(machineNamePrefixes))
+	}
 	for i, prefix := range machineNamePrefixes {
 		if strings.TrimSpace(prefix) == "" || strings.TrimSpace(prefix) != prefix {
 			t.Fatalf("invalid prefix at %d: %q", i, prefix)
@@ -31,28 +34,15 @@ func TestDeviceMachineNamePrefixesAndFamilies(t *testing.T) {
 	uuidA := [16]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0x4c, 0xde, 0x8f, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66}
 	uuidB := [16]byte{0xff, 0x23, 0x45, 0x67, 0x89, 0xab, 0x4c, 0xde, 0x8f, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66}
 
-	got := deviceMachineName(uuidA, "Mac16,13")
-	if got != deviceMachineName(uuidA, "Mac16,13") {
+	got := deviceMachineName(uuidA)
+	if got != deviceMachineName(uuidA) {
 		t.Fatalf("machine name is not deterministic: %q", got)
 	}
-	owner, model, ok := strings.Cut(got, "’s ")
-	if !ok || !strings.HasSuffix(owner, machineNameSuffix) || model != "MacBook Air" {
+	if !strings.HasSuffix(got, machineNameSuffix) || strings.Contains(got, " ") || strings.Contains(got, "’s") {
 		t.Fatalf("unexpected machine name %q", got)
 	}
-	if other := deviceMachineName(uuidB, "Mac16,13"); other == got {
+	if other := deviceMachineName(uuidB); other == got {
 		t.Fatalf("distinct UUIDs produced identical machine name %q", got)
-	}
-
-	for modelId, wantFamily := range map[string]string{
-		"MacBookPro18,1": "MacBook Pro",
-		"Mac16,13":       "MacBook Air",
-		"Mac17,5":        "MacBook Neo",
-		"UnknownModel,1": "Mac",
-		"":               "Mac",
-	} {
-		if family := deviceModelFamily(modelId); family != wantFamily {
-			t.Fatalf("deviceModelFamily(%q) = %q, want %q", modelId, family, wantFamily)
-		}
 	}
 }
 
@@ -68,7 +58,7 @@ func TestPrepareMachineAuthorizationUsesDeviceMachineName(t *testing.T) {
 		IdmsGeneration: idmsProvisioningGeneration,
 		Idms:           append([]byte("IDM1"), d.Idms.Record...),
 		Routing:        17_106_176,
-		Settings:       DeviceSettings{Model: "Mac16,13", OsVersion: "26.5", Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId},
+		Settings:       DeviceSettings{Model: "Mac15,13", OsVersion: "26.5", Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId},
 	}
 	store := &stubDeviceStore{record: record}
 	auth, err := NewAuthenticator(AuthenticatorOptions{Store: store})
@@ -94,7 +84,7 @@ func TestPrepareMachineAuthorizationUsesDeviceMachineName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := deviceMachineName(d.Uuid, "Mac16,13")
+	want := deviceMachineName(d.Uuid)
 	if profile.MachineName != want {
 		t.Fatalf("Device().MachineName = %q, want %q", profile.MachineName, want)
 	}
@@ -137,8 +127,7 @@ func TestPrepareMachineAuthorizationUsesDeviceMachineName(t *testing.T) {
 	if reset.Settings != DefDeviceSettings() {
 		t.Fatalf("ResetDevice().Settings = %+v, want %+v", reset.Settings, DefDeviceSettings())
 	}
-	owner, model, ok := strings.Cut(reset.MachineName, "’s ")
-	if !ok || !strings.HasSuffix(owner, machineNameSuffix) || model != "MacBook Pro" {
+	if reset.MachineName != deviceMachineName(store.record.Uuid) || !strings.HasSuffix(reset.MachineName, machineNameSuffix) || strings.Contains(reset.MachineName, " ") {
 		t.Fatalf("ResetDevice().MachineName = %q", reset.MachineName)
 	}
 }

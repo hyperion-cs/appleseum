@@ -26,6 +26,17 @@ func TestSyntheticProvisioning(t *testing.T) {
 			if !bytes.Equal(cpim, p.Cpim) {
 				t.Fatal("CPIM changed")
 			}
+			if name == "idms" {
+				block, err := aes.NewCipher(session.contextKey[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				decrypted := make([]byte, 160)
+				cipher.NewCBCDecrypter(block, cpim[4:20]).CryptBlocks(decrypted, cpim[24:184])
+				if got := binary.BigEndian.Uint32(decrypted[144:148]); got != idmsFlags {
+					t.Fatalf("IdMS CPIM flags = %#x, want %#x", got, idmsFlags)
+				}
+			}
 			plain, err := decodeProvisioningEnd(session, p.Ptm, [16]byte(p.TrustKey))
 			if err != nil {
 				t.Fatal(err)
@@ -206,6 +217,16 @@ func TestSyntheticSync(t *testing.T) {
 			got, err := record.otp.synchronize(p.Sim, time.Unix(d.Time, 0), bytes.NewReader(bytes.Repeat([]byte{0x35}, 13)))
 			if err != nil || !bytes.Equal(got, p.Srm) {
 				t.Fatal("Sync regression", err)
+			}
+			if name == "idms" {
+				if len(got) != 121 {
+					t.Fatalf("IdMS SRM length = %d, want 121", len(got))
+				}
+				if flags := binary.BigEndian.Uint32(got[84:88]); flags != idmsFlags {
+					t.Fatalf("IdMS SRM flags = %#x, want %#x", flags, idmsFlags)
+				}
+			} else if len(got) != 117 {
+				t.Fatalf("AMD SRM length = %d, want 117", len(got))
 			}
 			if _, err := record.otp.synchronize(p.Sim, time.Unix(d.Time, 0), bytes.NewReader(nil)); err == nil {
 				t.Fatal("missing entropy accepted")

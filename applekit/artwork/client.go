@@ -58,11 +58,11 @@ func (c *Client) Fetch(ctx context.Context, raw string) ([]byte, error) {
 		return nil
 	}
 
-	req, err := http.NewRequestWithContext(httpx.WithOperation(ctx, "artwork"), http.MethodGet, raw, nil)
+	req, err := http.NewRequestWithContext(httpx.WithOperation(httpx.WithProfile(ctx, httpx.Configurator), "artwork"), http.MethodGet, raw, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", httpx.DefConfiguratorUserAgent)
+	req.Header.Set("User-Agent", httpx.UserAgentFor(req.Context()))
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("artwork request failed")

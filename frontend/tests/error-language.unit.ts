@@ -79,6 +79,17 @@ test('password rejection asks for a corrected password in both languages', () =>
       message.value,
       'Apple временно ограничила отправку кодов (возможно, из-за частых попыток).',
     )
+    code.value = 'verification_code_limit'
+    assert.equal(
+      message.value,
+      'Отправлено слишком много кодов подтверждения. Введите последний полученный код, получите код вручную на доверенном устройстве или попробуйте позже.',
+    )
+    language.value = 'en'
+    assert.equal(
+      message.value,
+      'Too many verification codes have been sent. Enter the last code you received, get a code manually on a trusted device, or try again later.',
+    )
+    language.value = 'ru'
     code.value = 'drm_no_account_keys'
     assert.equal(
       message.value,
@@ -102,12 +113,12 @@ test('rejected virtual device points users to Settings in both languages', () =>
     language.value = 'ru'
     assert.equal(
       message.value,
-      'Apple не приняла виртуальное устройство Appleseum. Попробуйте другое в "Настройках": создайте/импортируйте новое или выберите из существующих.',
+      'Apple отклонила устройство для входа (возможно, из-за частых попыток или параметров виртуального профиля). Попробуйте позже и/или используйте другой профиль в "Настройках".',
     )
     language.value = 'en'
     assert.equal(
       message.value,
-      'Apple rejected the Appleseum virtual device. Try another in "Settings": create, import, or pick an existing one.',
+      'Apple rejected the sign-in device (possibly due to too many attempts or the virtual profile settings). Try again later and/or use another profile in "Settings".',
     )
   } finally {
     language.value = previous

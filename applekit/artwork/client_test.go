@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/applebackemu"
+	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 )
 
 func pixel() []byte {
@@ -113,6 +114,40 @@ func TestArtworkFetchBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchUsesContextPlatformUserAgent(t *testing.T) {
+	platform := httpx.Platform{Model: "Mac15,13", Version: "26.6.2", Build: "25G83", Darwin: "25.6.0", CfNetwork: "3860.700.1", WebKit: "1624.5.1.11.3"}
+	for _, tc := range []struct {
+		name      string
+		ctx       context.Context
+		wantAgent string
+	}{
+		{"platform", httpx.WithPlatform(context.Background(), platform), platform.UserAgent(httpx.Configurator)},
+		{"overrides_parent_profile", httpx.WithProfile(httpx.WithPlatform(context.Background(), platform), httpx.AuthKit), platform.UserAgent(httpx.Configurator)},
+		{"default", context.Background(), httpx.DefConfiguratorUserAgent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := applebackemu.Artwork("https://is1-ssl.mzstatic.com/ua-check", applebackemu.Response{Body: pixel()})
+			step.Header.Set("User-Agent", tc.wantAgent)
+			backend := applebackemu.NewTest(t, applebackemu.InMemory, step)
+			var gotAgent string
+			rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				gotAgent = req.Header.Get("User-Agent")
+				return backend.Client().Transport.RoundTrip(req)
+			})
+			if _, err := fetch(tc.ctx, "https://is1-ssl.mzstatic.com/ua-check", rt); err != nil {
+				t.Fatal(err)
+			}
+			if gotAgent != tc.wantAgent {
+				t.Fatalf("artwork User-Agent = %q, want %q", gotAgent, tc.wantAgent)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func fetch(ctx context.Context, raw string, transport http.RoundTripper) ([]byte, error) {
 	client := NewClient(transport)

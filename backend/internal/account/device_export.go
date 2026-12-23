@@ -88,6 +88,13 @@ func fromPortableDeviceItem(item portableDeviceItem) (applekit.DeviceRecord, err
 		Storefront:     strings.TrimSpace(item.Storefront),
 		Settings:       item.Settings,
 	}
+	if !applekit.ValidDeviceSettings(rec.Settings) {
+		normalized := rec.Settings
+		normalized.OsVersion = applekit.DefDeviceSettings().OsVersion
+		if applekit.ValidDeviceSettings(normalized) {
+			rec.Settings = normalized
+		}
+	}
 	if err := applekit.ValidateDeviceRecord(rec); err != nil {
 		return applekit.DeviceRecord{}, fault.InvalidDeviceData
 	}

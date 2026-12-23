@@ -35,6 +35,8 @@ func TestLoginHttpSeparatesCredentialsCodeDeviceAndServiceFailures(t *testing.T)
 		{"verification", &applekit.LoginError{Stage: "verification", Reason: "verification_code_rejected", Status: 200, Failure: "-21669"}, 401, "verification_code_rejected"},
 		{"verification unavailable", &applekit.LoginError{Stage: "verification_request", Reason: "verification_code_unavailable", Status: 200, Failure: "-28248", Message: "hsc_500"}, 502, "verification_code_unavailable"},
 		{"verification unavailable sentinel", applekit.ErrVerificationCodeUnavailable, 502, "verification_code_unavailable"},
+		{"verification limit", &applekit.LoginError{Stage: "verification_request", Reason: "verification_code_limit", Status: 200, Failure: "-21666001", Message: "hsc_423"}, 502, "verification_code_limit"},
+		{"verification limit sentinel", applekit.ErrVerificationCodeLimit, 502, "verification_code_limit"},
 		{"device", &applekit.LoginError{Stage: "grandslam", Reason: "device_verification_required", Status: 200, Failure: "-22421"}, 502, "apple_device_verification_failed"},
 		{"provisioning", &applekit.LoginError{Stage: "idms_provisioning", Reason: "device_provisioning_rejected", Status: 433, Failure: "-29002"}, 502, "apple_device_verification_failed"},
 		{"device rejected", &applekit.LoginError{Stage: "grandslam", Reason: "device_rejected", Status: 200, Failure: "-29004", Message: "hsc_433"}, 502, "apple_device_rejected"},

@@ -29,7 +29,7 @@ func TestIdmsStateRoundTripAndFreshHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mid) != 60 || len(otp) != 28 || binary.BigEndian.Uint32(otp) != 5 {
+	if len(mid) != 60 || len(otp) != 28 || binary.BigEndian.Uint32(otp) != 5 || binary.BigEndian.Uint32(otp[24:28]) != idmsFlags {
 		t.Fatal("invalid type-1 wrapper")
 	}
 	want := d.Idms.Otp

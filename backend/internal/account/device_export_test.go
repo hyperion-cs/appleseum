@@ -1,14 +1,39 @@
 package account
 
 import (
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/hyperion-cs/appleseum/applekit"
 
 	"appleseum/backend/internal/fault"
 )
+
+func syntheticIdmsRecord() []byte {
+	out := make([]byte, 0, 4+560)
+	out = append(out, "IDM1"...)
+	out = binary.BigEndian.AppendUint32(out, 1)
+	out = binary.BigEndian.AppendUint32(out, 0x30392033)
+	out = binary.BigEndian.AppendUint32(out, 548)
+	appendField := func(tag uint32, body []byte) {
+		out = binary.BigEndian.AppendUint32(out, tag)
+		out = binary.BigEndian.AppendUint32(out, uint32(len(body)))
+		out = append(out, body...)
+	}
+	var accountId [8]byte
+	binary.BigEndian.PutUint64(accountId[:], ^uint64(1)) // -2
+	appendField(0x34203837, accountId[:])
+	appendField(0x20356520, make([]byte, 60))
+	appendField(0x63332035, make([]byte, 400))
+	appendField(0x320a3030, make([]byte, 32))
+	appendField(0x8f72b01c, make([]byte, 8))
+	return out
+}
 
 func TestEncodeAndDecodePortableDevices(t *testing.T) {
 	one, err := applekit.NewDeviceRecord()
@@ -51,6 +76,69 @@ func TestEncodeAndDecodePortableDevices(t *testing.T) {
 	for _, invalid := range []string{"", "not-base64!!!", `{"v":2,"uuid":"bad"}`, `{"v":1}`} {
 		if _, err := DecodePortableDevices(invalid); !errors.Is(err, fault.InvalidDeviceData) {
 			t.Fatalf("DecodePortableDevices(%q) = %v, want InvalidDeviceData", invalid, err)
+		}
+	}
+}
+
+func TestDecodePortableDevicesNormalizesOsAndRejectsExcludedModels(t *testing.T) {
+	base, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.IdmsGeneration = 2
+	base.Idms = syntheticIdmsRecord()
+	base.Routing = 67_437_824
+	base.Storefront = "143469"
+
+	for _, tc := range []struct {
+		model, osVersion string
+	}{
+		{"Mac17,8", "27.2"},
+		{"Mac15,13", "15.7"},
+		{"Mac15,13", "26.6.2"},
+	} {
+		settings := base.Settings
+		settings.Model, settings.OsVersion = tc.model, tc.osVersion
+		raw, _ := json.Marshal(map[string]any{
+			"v":              1,
+			"uuid":           strings.ToUpper(uuid.UUID(base.Uuid).String()),
+			"localUser":      base.LocalUser,
+			"settings":       settings,
+			"idmsGeneration": base.IdmsGeneration,
+			"idms":           base.Idms,
+			"routing":        "67437824",
+			"storefront":     base.Storefront,
+		})
+		decoded, err := DecodePortableDevices(string(raw))
+		if err != nil || len(decoded) != 1 {
+			t.Fatalf("DecodePortableDevices(%+v) failed: decoded=%+v err=%v", tc, decoded, err)
+		}
+		if decoded[0].Settings.Model != tc.model || decoded[0].Settings.OsVersion != "26.5" {
+			t.Fatalf("DecodePortableDevices(%+v) did not normalize OS to 26.5: %+v", tc, decoded[0].Settings)
+		}
+	}
+
+	for _, tc := range []struct {
+		model, osVersion string
+	}{
+		{"Mac18,1", "27.3.1"},
+		{"Mac17,7", "26.5"},
+		{"MacBookAir9,1", "15.7"},
+	} {
+		settings := base.Settings
+		settings.Model, settings.OsVersion = tc.model, tc.osVersion
+		raw, _ := json.Marshal(map[string]any{
+			"v":              1,
+			"uuid":           strings.ToUpper(uuid.UUID(base.Uuid).String()),
+			"localUser":      base.LocalUser,
+			"settings":       settings,
+			"idmsGeneration": base.IdmsGeneration,
+			"idms":           base.Idms,
+			"routing":        "67437824",
+			"storefront":     base.Storefront,
+		})
+		if _, err := DecodePortableDevices(string(raw)); !errors.Is(err, fault.InvalidDeviceData) {
+			t.Fatalf("expected InvalidDeviceData for excluded model %+v, got %v", tc, err)
 		}
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 )
 
@@ -44,20 +46,12 @@ func ValidateWebrtcHost(host string) (string, bool) {
 		return "", false
 	}
 	id, ok := strings.CutSuffix(normalized, ".local")
-	if !ok || len(id) != 36 {
+	if !ok {
 		return "", false
 	}
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if c != '-' {
-				return "", false
-			}
-			continue
-		}
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return "", false
-		}
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed.String() != id {
+		return "", false
 	}
 	return normalized, true
 }

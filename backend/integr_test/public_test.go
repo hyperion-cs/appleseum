@@ -373,7 +373,7 @@ func TestPublicDevicesAreIsolatedPerBrowserSession(t *testing.T) {
 	one.request("GET", "/api/admin/devices", nil, 200, &firstList)
 	two.request("GET", "/api/admin/devices", nil, 200, &secondList)
 	first, second := firstList.Items[0], secondList.Items[0]
-	second.Settings.Model, second.Settings.OsVersion = "MacBookAir9,1", "15.7"
+	second.Settings.Model, second.Settings.OsVersion = "Mac15,13", "26.5"
 	two.request("PUT", "/api/admin/devices/"+second.Id, second.Settings, 200, &second)
 	two.login("79990000000", "fixture")
 	three.login("person@example.test", "fixture")

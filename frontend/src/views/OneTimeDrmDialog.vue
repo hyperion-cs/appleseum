@@ -62,7 +62,9 @@ async function submitLogin() {
       const failureCode = apiErrorCode(e)
       if (
         alive() &&
-        (failureCode === 'two_factor_required' || failureCode === 'verification_code_unavailable')
+        (failureCode === 'two_factor_required' ||
+          failureCode === 'verification_code_unavailable' ||
+          failureCode === 'verification_code_limit')
       ) {
         twoFactor.value = true
       }
