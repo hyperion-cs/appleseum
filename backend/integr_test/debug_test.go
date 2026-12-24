@@ -17,7 +17,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -65,7 +64,7 @@ func TestDebugHostingUsesHttpEvents(t *testing.T) {
 	cfg := server.Config{DataDir: dir, Debug: true, DebugLogDir: filepath.Join(dir, "logs"),
 		Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
 			return &fakeApple{owner: "hosting-log"}, nil
-		}, open: func(db.Identity) (account.Session, error) { return &fakeApple{owner: "hosting-log"}, nil }},
+		}, open: func(account.Identity) (account.Session, error) { return &fakeApple{owner: "hosting-log"}, nil }},
 	}
 
 	open := func() *harness {

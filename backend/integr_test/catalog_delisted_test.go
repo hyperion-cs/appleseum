@@ -15,7 +15,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -53,7 +52,7 @@ func TestCatalogRefreshClearsDelistedFilterWhenNoDelistedApps(t *testing.T) {
 		DataDir: dir,
 		Apple: &testApple{
 			signIn: func(context.Context, string, string, string) (account.Session, error) { return client, nil },
-			open:   func(db.Identity) (account.Session, error) { return client, nil },
+			open:   func(account.Identity) (account.Session, error) { return client, nil },
 		},
 	}
 	app, err := newTestServer(cfg)
@@ -147,7 +146,7 @@ func TestLoginClearsDelistedFilterForCachedCatalogWithNoDelistedApps(t *testing.
 		Public:  true,
 		Apple: &testApple{
 			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) { return pick(login), nil },
-			open:   func(record db.Identity) (account.Session, error) { return pick(record.Owner), nil },
+			open:   func(record account.Identity) (account.Session, error) { return pick(record.Dsid), nil },
 		},
 	})
 	if err != nil {

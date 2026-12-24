@@ -5,32 +5,28 @@ export const ru = {
   deviceDescription:
     'Профили виртуальных устройств для запросов к Apple. Можно перенести на другое физическое устройство, чтобы не создавать лишние устройства в аккаунте и избежать повторной 2FA.',
   deviceIdentity: 'Идентификаторы и совместимость',
-  deviceSessionsEnd: 'Текущая сессия аккаунта будет завершена.',
   deviceModel: 'Модель',
   deviceOs: 'Версия macOS',
   deviceOsHelp:
     'Список зависит от модели; номер сборки подставляется автоматически. Можно менять без потери сессии: идентификаторы устройства сохраняются.',
   deviceId: 'ID устройства',
   deviceIdHelp:
-    'Уникальный идентификатор виртуального устройства. Создаётся автоматически и сохраняется между запусками; меняется при смене модели.',
+    'Уникальный идентификатор виртуального устройства. Создаётся автоматически и не меняется после создания.',
   deviceGuidHelp:
-    'Короткий идентификатор виртуального устройства. Вычисляется из ID устройства и меняется вместе с ним.',
+    'Короткий идентификатор виртуального устройства. Вычисляется из ID устройства и не меняется.',
   deviceName: 'Имя устройства',
   deviceNameHelp:
-    'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства и меняется вместе с ним.',
+    'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства.',
   deviceModelHelp:
-    'Поддерживаемые модели ноутбуков, от новых к старым. Смена модели создаёт новые идентификаторы после подтверждения.',
+    'Аппаратная модель виртуального устройства. Выбирается случайно при создании; можно изменить только до первого входа с этим устройством.',
   deviceLocale: 'Локаль',
   deviceLocaleHelp:
     'Язык и регион виртуального устройства в формате BCP 47. Не меняет регион App Store вашего аккаунта.',
   deviceTimeZone: 'Часовой пояс',
   deviceTimeZoneHelp: 'Часовой пояс виртуального устройства.',
   saveSettings: 'Сохранить',
-  deviceModelChange: 'Сменить модель устройства?',
-  deviceChange: 'Изменить',
-  deviceModelChangeConfirm:
-    'Смена модели создаст новые идентификаторы устройства и удалит данные проверки запросов. При следующем входе Apple может повторно запросить код двухфакторной аутентификации.',
   devicesEmpty: 'Виртуальных устройств пока нет.',
+  devicesEmptyPublicGuest: 'Войдите в аккаунт или добавьте устройство заранее.',
   devicesSearch: 'Поиск устройств',
   devicesCurrentBadge: 'Текущее',
   devicesUpdatedAt: 'Обновлён',
@@ -61,6 +57,7 @@ export const ru = {
     count === 1 ? 'Удалить устройство?' : `Удалить выбранные устройства (${count} шт.)?`,
   devicesDeleteConfirmText:
     'Выбранные профили виртуальных устройств будут удалены с сервера. Активное устройство защищено от удаления.',
+  devicesDeleteConfirmGuestText: 'Выбранные профили виртуальных устройств будут удалены с сервера.',
   drmKeyringTitle: 'Связка DRM-ключей',
   drmKeyringDescription:
     'Сохранённые DRM-ключи аккаунтов (FairPlay). Позволяют проверять и переупаковывать приложения под нужный аккаунт.',
@@ -101,32 +98,28 @@ export const en: typeof ru = {
   deviceDescription:
     'Virtual device profiles for Apple requests. You can transfer a profile to another physical device to avoid adding extra devices to your account and extra 2FA prompts.',
   deviceIdentity: 'Identifiers and compatibility',
-  deviceSessionsEnd: 'Your current account session will be signed out.',
   deviceModel: 'Model',
   deviceOs: 'macOS version',
   deviceOsHelp:
     'Available versions depend on the model; the build number is filled in automatically. Editable without losing the session: device identifiers are kept.',
   deviceId: 'Device ID',
   deviceIdHelp:
-    'Unique identifier of the virtual device. Generated automatically and kept across restarts; replaced when changing the model.',
+    'Unique identifier of the virtual device. Generated automatically and kept unchanged after creation.',
   deviceGuidHelp:
-    'Short identifier of the virtual device. Derived from the device ID and changes with it.',
+    'Short identifier of the virtual device. Derived from the device ID and does not change.',
   deviceName: 'Device name',
   deviceNameHelp:
-    'Name of the virtual device used during machine authorization. Generated automatically from the device ID and changes with it.',
+    'Name of the virtual device used during machine authorization. Generated automatically from the device ID.',
   deviceModelHelp:
-    'Supported laptop models, from newest to oldest. Changing the model creates new identifiers after confirmation.',
+    'Hardware model of the virtual device. Chosen randomly on creation; editable only before the first sign-in with this device.',
   deviceLocale: 'Locale',
   deviceLocaleHelp:
     'Language and region of the virtual device in BCP 47 format. Does not change your account’s App Store region.',
   deviceTimeZone: 'Time zone',
   deviceTimeZoneHelp: 'Time zone of the virtual device.',
   saveSettings: 'Save',
-  deviceModelChange: 'Change the device model?',
-  deviceChange: 'Change',
-  deviceModelChangeConfirm:
-    'Changing the model will create new device identifiers and delete request verification data. Apple may request a two-factor authentication code again at your next sign-in.',
   devicesEmpty: 'No virtual devices saved yet.',
+  devicesEmptyPublicGuest: 'Sign in to your account or add a device in advance.',
   devicesSearch: 'Search devices',
   devicesCurrentBadge: 'Current',
   devicesUpdatedAt: 'Updated',
@@ -155,6 +148,8 @@ export const en: typeof ru = {
     count === 1 ? 'Delete device?' : `Delete selected devices (${count})?`,
   devicesDeleteConfirmText:
     'The selected virtual device profiles will be removed from the server. The active device cannot be deleted.',
+  devicesDeleteConfirmGuestText:
+    'The selected virtual device profiles will be removed from the server.',
   drmKeyringTitle: 'DRM keyring',
   drmKeyringDescription:
     'Saved account DRM keys (FairPlay). Used to verify and prepare apps for target accounts.',

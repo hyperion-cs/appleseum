@@ -28,7 +28,7 @@ func TestReplaceCatalogKeepsKeysAndRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	var key string
-	if err := db.QueryRow("SELECT id FROM catalog WHERE account_id='owner' AND app_id=1").Scan(&key); err != nil {
+	if err := db.QueryRow("SELECT id FROM catalog WHERE account_anch='owner' AND app_id=1").Scan(&key); err != nil {
 		t.Fatal(err)
 	}
 	apps := []applekit.CatalogApp{{Id: 1, Name: "Updated", Delisted: true}, {Id: 3, Name: "New"}}
@@ -37,7 +37,7 @@ func TestReplaceCatalogKeepsKeysAndRollsBack(t *testing.T) {
 	}
 	var after, name string
 	var count int
-	if err := db.QueryRow("SELECT id,name FROM catalog WHERE account_id='owner' AND app_id=1").Scan(&after, &name); err != nil {
+	if err := db.QueryRow("SELECT id,name FROM catalog WHERE account_anch='owner' AND app_id=1").Scan(&after, &name); err != nil {
 		t.Fatal(err)
 	}
 	if after != key || name != "Updated" {

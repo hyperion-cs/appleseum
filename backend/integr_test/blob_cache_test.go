@@ -25,7 +25,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/storeclient"
 	"appleseum/backend/internal/storeindex"
@@ -212,8 +211,8 @@ func startBlobCacheServer(t *testing.T, apple account.Apple, upstream *httptest.
 			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
 				return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
 			},
-			open: func(record db.Identity) (account.Session, error) {
-				return &fakeApple{owner: record.Owner}, nil
+			open: func(record account.Identity) (account.Session, error) {
+				return &fakeApple{owner: record.Dsid}, nil
 			},
 		}
 	}
@@ -349,8 +348,8 @@ type blobCacheAppSpec struct {
 	macho                        []byte
 }
 
-func (b *blobCacheAppleBackend) Open(_ *applekit.Authenticator, identity db.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
-	return &blobCacheAppleSession{fakeApple: fakeApple{owner: identity.Owner}, backend: b}, nil
+func (b *blobCacheAppleBackend) Open(_ *applekit.Authenticator, identity account.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
+	return &blobCacheAppleSession{fakeApple: fakeApple{owner: identity.Dsid}, backend: b}, nil
 }
 
 func (b *blobCacheAppleBackend) SignIn(_ context.Context, _ *applekit.Authenticator, login, _, _ string) (account.Session, error) {

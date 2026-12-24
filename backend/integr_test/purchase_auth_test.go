@@ -14,7 +14,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -47,8 +46,8 @@ func TestPurchaseAuthenticationRejectionKeepsSessionCatalogAndDownloads(t *testi
 				t.Fatal(err)
 			}
 			client := &historyRejection{fakeApple: fakeApple{owner: "history-scope"}, status: status}
-			cfg := server.Config{DataDir: dir, Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) { return client, nil }, open: func(saved db.Identity) (account.Session, error) {
-				if saved.Owner != "history-scope" {
+			cfg := server.Config{DataDir: dir, Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) { return client, nil }, open: func(saved account.Identity) (account.Session, error) {
+				if saved.Dsid != "history-scope" {
 					t.Fatal("response cookie was not persisted")
 				}
 				return client, nil

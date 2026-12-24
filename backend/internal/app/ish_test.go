@@ -56,8 +56,8 @@ func TestIshLocalInstallationHttpFlow(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, query := range []string{
-				"INSERT INTO accounts(id) VALUES('fixture')",
-				fmt.Sprintf("INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,size) VALUES('%s','fixture',1,'Synthetic app','2026-01-01','test.example.app','1',%d)", file, len(payload)),
+				"INSERT INTO accounts(anch,vault) VALUES('fixture',X'')",
+				fmt.Sprintf("INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version,size) VALUES('%s','fixture',1,'Synthetic app','2026-01-01','test.example.app','1',%d)", file, len(payload)),
 				fmt.Sprintf("INSERT INTO hostings(id,created_at) VALUES('%s','2026-01-01')", hostingId),
 				fmt.Sprintf("INSERT INTO hosting_packages(hosting_id,package_id) VALUES('%s','%s')", hostingId, file),
 			} {
@@ -301,8 +301,8 @@ func TestWebrtcPrepareManifestAndCsp(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, query := range []string{
-		"INSERT INTO accounts(id) VALUES('fixture')",
-		fmt.Sprintf("INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,size) VALUES('%s','fixture',1,'Synthetic app','2026-01-01','test.example.app','1',%d)", fileId, len(payload)),
+		"INSERT INTO accounts(anch,vault) VALUES('fixture',X'')",
+		fmt.Sprintf("INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version,size) VALUES('%s','fixture',1,'Synthetic app','2026-01-01','test.example.app','1',%d)", fileId, len(payload)),
 		fmt.Sprintf("INSERT INTO hostings(id,created_at) VALUES('%s','2026-01-01')", hostingId),
 		fmt.Sprintf("INSERT INTO hosting_packages(hosting_id,package_id) VALUES('%s','%s')", hostingId, fileId),
 	} {

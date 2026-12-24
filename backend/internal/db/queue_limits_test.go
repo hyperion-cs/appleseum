@@ -14,7 +14,7 @@ func TestQueueQuotaIsAtomicAfterDeduplicationAndAcrossSessions(t *testing.T) {
 		t.Run(fmt.Sprint(public), func(t *testing.T) {
 			s := testStore(t)
 			ctx := context.Background()
-			if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner'); INSERT INTO sessions(id,scope,csrf) VALUES('one','public','x'),('two','public','y')"); err != nil {
+			if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('owner',X''); INSERT INTO sessions(id,csrf) VALUES('one','x'),('two','y')"); err != nil {
 				t.Fatal(err)
 			}
 			limit := 512
@@ -23,7 +23,7 @@ func TestQueueQuotaIsAtomicAfterDeduplicationAndAcrossSessions(t *testing.T) {
 			}
 			var ids []int64
 			for i := 1; i <= limit+2; i++ {
-				if _, err := s.conn.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES(?,'owner',?,'Fixture',0)", NewId(), i); err != nil {
+				if _, err := s.conn.Exec("INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES(?,'owner',?,'Fixture',0)", NewId(), i); err != nil {
 					t.Fatal(err)
 				}
 				ids = append(ids, int64(i))
@@ -59,7 +59,7 @@ func TestQueueQuotaIsAtomicAfterDeduplicationAndAcrossSessions(t *testing.T) {
 func TestServerQueueQuotaCoversOtherAccounts(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner'),('other'); INSERT INTO sessions(id,scope,csrf) VALUES('one','public','x'); INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES('app','owner',1,'App',0)"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('owner',X''),('other',X''); INSERT INTO sessions(id,csrf) VALUES('one','x'); INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES('app','owner',1,'App',0)"); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.conn.Begin()
@@ -68,7 +68,7 @@ func TestServerQueueQuotaCoversOtherAccounts(t *testing.T) {
 	}
 	for i := 0; i < 4_096; i++ {
 		id := fmt.Sprint(i)
-		if _, err = tx.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at) VALUES(?,'other',?,'Queued','')", id, i+1); err != nil {
+		if _, err = tx.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at) VALUES(?,'other',?,'Queued','')", id, i+1); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = tx.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES(?,'one','queued')", id); err != nil {
@@ -86,7 +86,7 @@ func TestServerQueueQuotaCoversOtherAccounts(t *testing.T) {
 func TestTerminalStateSurvivesFailedDatabaseWrite(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	id := NewId()

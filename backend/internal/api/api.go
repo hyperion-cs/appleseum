@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"io/fs"
 	"net"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 
 	applehosting "github.com/hyperion-cs/appleseum/applekit/hosting"
 
-	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/debuglog"
 	"appleseum/backend/internal/fault"
@@ -29,6 +27,8 @@ import (
 	"appleseum/backend/internal/storeadmin"
 	"appleseum/backend/internal/storeclient"
 	"appleseum/backend/internal/updatecheck"
+	"appleseum/backend/internal/vault"
+	"appleseum/backend/internal/wire"
 )
 
 const (
@@ -312,8 +312,10 @@ func (a *Server) Activity() (int, time.Time) {
 
 // visit is one admitted request: its workspace and who makes it.
 type visit struct {
-	space *session.Workspace
-	actor session.Actor
+	space  *session.Workspace
+	actor  session.Actor
+	locked bool
+	token  string
 }
 
 // refusal is a transport-level rejection whose status differs from its code's usual one.
@@ -335,21 +337,38 @@ var (
 // serve runs a route for one request: admission to a workspace, the session
 // key, the rate limit, the CSRF check, access, and only then the handler.
 func (a *Server) serve(w http.ResponseWriter, r *http.Request, rt route) {
-	space, err := a.admit(w, r)
+	if rt.pattern == "GET /api/health" {
+		if !a.limiter.Allow(rt.class, addressIdentity(r)) {
+			a.fail(w, fault.RateLimited)
+			return
+		}
+		writeJson(w, http.StatusOK, wire.Health{Ok: true})
+		return
+	}
+	space, kept, fresh, err := a.admit(w, r)
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
 	defer space.Finish()
-	if rt.key != noKey {
-		release, err := a.unlock(space, r)
-		if err != nil {
-			a.fail(w, err)
-			return
-		}
-		defer release()
+	release, locked, err := a.unlock(space, r)
+	if err != nil {
+		a.fail(w, err)
+		return
 	}
-	v := visit{space: space, actor: space.Actor()}
+	defer release()
+	actor := space.Actor()
+	if a.cfg.Public && rt.pattern != "POST /api/logout" && rt.pattern != "POST /api/login" {
+		if !locked {
+			SetSessionCookieForPrefix(w, a.cfg.UrlPrefix, kept, time.Now(), session.Lifetime, !actor.Ephemeral)
+		}
+		if fresh {
+			w.Header().Set(sessionResetHeader, "1")
+		}
+	} else if a.cfg.Public && fresh && rt.pattern != "POST /api/logout" {
+		w.Header().Set(sessionResetHeader, "1")
+	}
+	v := visit{space: space, actor: actor, locked: locked, token: kept}
 	if err = a.check(r, rt, v); err == nil {
 		err = rt.handle(w, r, v)
 	}
@@ -359,40 +378,32 @@ func (a *Server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	}
 }
 
-func (a *Server) admit(w http.ResponseWriter, r *http.Request) (*session.Workspace, error) {
+func (a *Server) admit(_ http.ResponseWriter, r *http.Request) (*session.Workspace, string, bool, error) {
 	token := ""
 	if cookie, err := r.Cookie(SessionCookieName(a.cfg.UrlPrefix)); a.cfg.Public && err == nil {
 		token = cookie.Value
 	}
-	space, kept, fresh, err := a.registry.Admit(r.Context(), token)
-	if err != nil {
-		return nil, err
-	}
-	if a.cfg.Public {
-		SetSessionCookieForPrefix(w, a.cfg.UrlPrefix, kept, time.Now(), session.Lifetime)
-		if fresh {
-			// The browser's saved session key belongs to the session that ended.
-			w.Header().Set(sessionResetHeader, "1")
-		}
-	}
-	return space, nil
+	return a.registry.Admit(r.Context(), token)
 }
 
-// unlock leases the saved Apple session to the request, with the browser's key in public mode.
-func (a *Server) unlock(space *session.Workspace, r *http.Request) (func(), error) {
+// unlock leases the saved sessionVault to the request, with the browser's key in public mode.
+func (a *Server) unlock(space *session.Workspace, r *http.Request) (func(), bool, error) {
 	var key []byte
 	if value := r.Header.Get(sessionKeyHeader); a.cfg.Public && value != "" {
 		var err error
-		if key, err = base64.RawURLEncoding.DecodeString(value); err != nil || len(key) != account.KeySize {
-			return nil, fault.InvalidRequest
+		if key, err = base64.RawURLEncoding.DecodeString(value); err != nil || len(key) != vault.KeySize {
+			return nil, false, fault.InvalidRequest
 		}
 		defer clear(key)
 	}
-	release, err := space.Acquire(r.Context(), key)
-	if a.cfg.Public && errors.Is(err, account.ErrKey) {
-		return nil, fault.SessionKeyRequired
+	release, locked, err := space.Acquire(r.Context(), key)
+	if err != nil {
+		return nil, false, err
 	}
-	return release, err
+	if release == nil {
+		release = func() {}
+	}
+	return release, locked, nil
 }
 
 func (a *Server) check(r *http.Request, rt route, v visit) error {
@@ -414,7 +425,9 @@ func (a *Server) check(r *http.Request, rt route, v visit) error {
 			return errForbidden
 		}
 	}
-	if rt.key == keyRequired && a.cfg.Public && !v.actor.Service && !v.space.Unlocked() {
+	// Browser-native resource loads (icons, file exports) carry the session cookie without X-Session-Key;
+	// they use the already-hydrated workspace in memory, while cold/unauthenticated requests stay hidden (404).
+	if v.locked && a.cfg.Public && !v.actor.Service && rt.access != hiddenReader && rt.pattern != "GET /api/state" && rt.pattern != "POST /api/logout" {
 		return fault.SessionKeyRequired
 	}
 	return rt.access.allows(v.actor)

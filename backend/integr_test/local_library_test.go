@@ -11,7 +11,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -47,7 +46,7 @@ func TestLocalLibraryWithoutAppleSession(t *testing.T) {
 	app, err := server.New(server.Config{DataDir: dir,
 		Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
 			return nil, offline()
-		}, open: func(db.Identity) (account.Session, error) { return nil, offline() }},
+		}, open: func(account.Identity) (account.Session, error) { return nil, offline() }},
 		Artwork: func(context.Context, string) ([]byte, error) { return nil, offline() },
 	})
 	if err != nil {

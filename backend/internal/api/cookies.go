@@ -18,24 +18,27 @@ func SessionCookieName(urlPrefix string) string {
 }
 
 func SetSessionCookie(w http.ResponseWriter, token string, now time.Time, lifetime time.Duration) {
-	SetSessionCookieForPrefix(w, "", token, now, lifetime)
+	SetSessionCookieForPrefix(w, "", token, now, lifetime, true)
 }
 
-func SetSessionCookieForPrefix(w http.ResponseWriter, urlPrefix, token string, now time.Time, lifetime time.Duration) {
+func SetSessionCookieForPrefix(w http.ResponseWriter, urlPrefix, token string, now time.Time, lifetime time.Duration, persistent bool) {
 	path := "/"
 	if urlPrefix != "" {
 		path = urlPrefix
 	}
-	http.SetCookie(w, &http.Cookie{
+	cookie := &http.Cookie{
 		Name:     SessionCookieName(urlPrefix),
 		Value:    token,
 		Path:     path,
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(lifetime.Seconds()),
-		Expires:  now.Add(lifetime),
-	})
+	}
+	if persistent {
+		cookie.MaxAge = int(lifetime.Seconds())
+		cookie.Expires = now.Add(lifetime)
+	}
+	http.SetCookie(w, cookie)
 }
 
 func ClearSessionCookie(w http.ResponseWriter) {

@@ -16,6 +16,7 @@ import (
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/hosting"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -24,11 +25,7 @@ const (
 )
 
 // Workspace is the server side of one browser session: its Apple account,
-// the state of sign-in and catalog refresh, and its download worker.
-//
-// mu guards the fields below it and is never held across storage, disk or
-// network. Operations that must not interleave hold a lock instead: apple for
-// this workspace's Apple operations, the registry's device lock for a device.
+// pending sign-in stage, catalog refresh state, DRM fetch state, and download worker.
 type Workspace struct {
 	r      *Registry
 	Id     string
@@ -38,43 +35,39 @@ type Workspace struct {
 	// Admitted requests and background work; release waits for both.
 	wg sync.WaitGroup
 	// One Apple operation at a time: sign-in, refresh, versions, download licensing, device changes.
-	apple        lock
-	oneTimeLock  lock
-	drmWriteMu   sync.Mutex
-	wake         chan struct{}
-	Exports      library.Exports
+	// Strict lock order: apple (or oneTimeLock) -> dsidLock -> accountLock -> sessionVaultMu -> mu.
+	apple          lock
+	oneTimeLock    lock
+	sessionVaultMu sync.Mutex
+	wake           chan struct{}
+	Exports        library.Exports
 
 	mu            sync.Mutex
 	service       bool
-	manualDevice  bool
-	// identity is the signed-in account; nil when signed out.
-	identity *db.Identity
-	// accountCtx ends when the account leaves: sign-out, another sign-in, expiry or a replaced device.
+	identity      *account.Identity
 	accountCtx    context.Context
 	accountCancel context.CancelFunc
 	login         loginState
+	stage         *loginStage
 	catalog       catalogState
 	drm           drmState
 	oneTime       oneTimeDrmState
 	oneTimeEpoch  uint64
 	oneTimeCancel context.CancelFunc
-	device        *db.Device
-	auth          *applekit.Authenticator
-	// key unlocks the sealed session while a request or background work leases it.
-	key         []byte
-	leases      int
-	workerLease bool
+	// key holds sessionKey (or local.key) while requests or background work lease it.
+	key          []byte
+	leases       int
+	vaultChecked bool
+	workerLease  bool
 	transport   *http.Client
 	requests    int
 	lastRequest time.Time
 }
 
 type loginState struct {
-	// busy: a sign-in is in progress. required: Apple wants the user's input again.
 	busy, required, verification bool
 	err                          fault.Code
-	// Automatic sign-in is not repeated before this moment.
-	retryAfter time.Time
+	retryAfter                   time.Time
 }
 
 type catalogState struct {
@@ -84,13 +77,16 @@ type catalogState struct {
 }
 
 // Actor is who makes a request, read once when the request starts.
+// Owner is the opaque accountAnch (used for SQL ownership/scoping).
 type Actor struct {
-	Owner    string // Apple account id; "" when nobody is signed in
-	Email    string
-	SignedIn bool
-	Service  bool
-	Public   bool
-	Shared   bool
+	Owner     string
+	Dsid      string
+	Login     string
+	SignedIn  bool
+	Service   bool
+	Public    bool
+	Shared    bool
+	Ephemeral bool
 }
 
 func (w *Workspace) Csrf() string { return w.csrf }
@@ -100,7 +96,11 @@ func (w *Workspace) Actor() Actor {
 	defer w.mu.Unlock()
 	actor := Actor{Service: w.service, Public: w.r.cfg.Public, Shared: w.r.cfg.SharedLibrary}
 	if w.identity != nil {
-		actor.Owner, actor.Email, actor.SignedIn = w.identity.Owner, w.identity.Account.Email, true
+		actor.Owner = w.identity.Anch
+		actor.Dsid = w.identity.Dsid
+		actor.Login = w.identity.Login
+		actor.SignedIn = true
+		actor.Ephemeral = w.identity.Ephemeral
 	}
 	return actor
 }
@@ -109,31 +109,26 @@ func (a Actor) Scope() db.Scope {
 	return db.Scope{Owner: a.Owner, Public: a.Public, Service: a.Service, SharedLibrary: a.Shared}
 }
 
-// Library reports whether the library is open to the actor: to anyone
-// locally, to a signed-in or the service account publicly.
 func (a Actor) Library() bool { return !a.Public || a.SignedIn || a.Service }
 
-// HostingOwner is who the actor's hosting sessions belong to; it survives sign-out and session expiry.
 func (a Actor) HostingOwner() hosting.Owner {
 	switch {
 	case !a.Public:
-		return hosting.Owner{Id: "local"}
+		return hosting.Owner{Id: db.LocalOwnerId}
 	case a.Service:
-		return hosting.Owner{Id: "service", Name: ServiceLogin}
+		return hosting.Owner{Id: db.ServiceOwnerId, Name: ServiceLogin}
 	case !a.SignedIn:
 		return hosting.Owner{}
 	}
-	return hosting.Owner{Id: "account:" + a.Owner, Name: a.Email}
+	return hosting.Owner{Id: db.AccountOwner(a.Owner), Name: a.Login}
 }
 
-// HostingScope is the visibility of hosting sessions: by hosting owner rather than by library owner.
 func (a Actor) HostingScope() db.Scope {
 	scope := a.Scope()
 	scope.Owner = a.HostingOwner().Id
 	return scope
 }
 
-// begin admits a request unless the workspace has stopped.
 func (w *Workspace) begin() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -146,7 +141,6 @@ func (w *Workspace) begin() bool {
 	return true
 }
 
-// Finish ends a request admitted by the registry.
 func (w *Workspace) Finish() {
 	w.mu.Lock()
 	w.requests--
@@ -155,7 +149,6 @@ func (w *Workspace) Finish() {
 	w.wg.Done()
 }
 
-// Context ends when the workspace stops.
 func (w *Workspace) Context() context.Context { return w.ctx }
 
 func (w *Workspace) busy() bool {
@@ -164,13 +157,12 @@ func (w *Workspace) busy() bool {
 	return w.requests > 0 || w.login.busy || w.catalog.status == wire.CatalogLoading || w.drm.running || w.workerLease
 }
 
-// evictIfIdle stops a workspace nobody uses and reports whether it did.
 func (w *Workspace) evictIfIdle(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	stagePending := w.stage != nil && w.stage.auth != nil && w.stage.auth.VerificationPending()
 	idle := !w.service && w.requests == 0 && w.leases == 0 && !w.login.busy && !w.lastRequest.IsZero() &&
-		now.Sub(w.lastRequest) >= workspaceIdleTimeout && !w.auth.VerificationPending() && !w.oneTimePending()
-	// Leave the registry in the same step, so no request is admitted in between.
+		now.Sub(w.lastRequest) >= workspaceIdleTimeout && !stagePending && !w.oneTimePending()
 	if idle && w.r.remove(w) {
 		w.cancel()
 		w.accountCancel()
@@ -186,126 +178,281 @@ func (w *Workspace) stop() {
 	w.mu.Unlock()
 }
 
-// release waits for the stopped workspace's work and wipes what it kept in memory.
 func (w *Workspace) release() {
 	w.wg.Wait()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.identity != nil {
+		w.identity.Clear()
+		w.identity = nil
+	}
 	w.forgetSecrets()
 	if w.transport != nil {
 		w.transport.CloseIdleConnections()
 	}
-	w.auth.CancelVerification()
+	w.clearLoginStageLocked()
 	w.cancelOneTimeLocked()
 }
 
-// clearAccountStateLocked resets signed-in account state while mu is held.
+// Requires mu.
 func (w *Workspace) clearAccountStateLocked() {
-	w.identity = nil
+	if w.identity != nil {
+		w.identity.Clear()
+		w.identity = nil
+	}
 	w.login = loginState{busy: w.login.busy}
 	w.catalog = catalogState{status: catalogIdle}
 	w.drm.running = false
-	w.drm.owner = ""
+	w.drm.dsid = ""
 	w.drm.done = nil
-	w.drm.autoCheckedOwner = ""
-	w.auth.CancelVerification()
+	w.drm.autoCheckedDsid = ""
+	w.drm.lastStatus = ""
+	w.drm.lastError = ""
+	w.clearLoginStageLocked()
 	w.cancelOneTimeLocked()
 }
 
-// renewAuthenticator replaces the device's sign-in state, dropping a pending verification.
-func (w *Workspace) renewAuthenticator() error {
-	var transport http.RoundTripper
-	if w.transport != nil {
-		transport = w.transport.Transport
+// innerKeyFor returns avInnerKey for an account: stored in identity for public mode, local.key in local mode.
+func (w *Workspace) innerKeyFor(authKey []byte) []byte {
+	if !w.r.cfg.Public {
+		return append([]byte(nil), w.r.localKey...)
 	}
-	auth, err := applekit.NewAuthenticator(applekit.AuthenticatorOptions{Store: w.device, Transport: transport})
-	if err == nil {
-		w.auth = auth
-	}
-	return err
+	return append([]byte(nil), authKey...)
 }
 
-// Acquire unlocks the saved session for one request: with the browser's key
-// in public mode, with local.key otherwise. Without a key the request simply
-// runs without secrets. Release when the request ends.
-func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), err error) {
+func (w *Workspace) openSessionVault(ctx context.Context, key []byte) (vault.SessionVault, bool, error) {
+	raw, err := w.r.db.ReadSessionVault(ctx, w.Id)
+	if err != nil {
+		return vault.SessionVault{}, false, err
+	}
+	if len(raw) == 0 {
+		return vault.SessionVault{}, false, nil
+	}
+	sv, err := vault.OpenSessionVault(key, w.Id, raw)
+	if err != nil {
+		return vault.SessionVault{}, true, err
+	}
+	return sv, true, nil
+}
+
+func (w *Workspace) saveSessionVault(ctx context.Context, key []byte, sv vault.SessionVault) error {
+	sealed, err := vault.SealSessionVault(key, w.Id, sv)
+	if err != nil {
+		return err
+	}
+	return w.r.db.WriteSessionVault(ctx, w.Id, sealed)
+}
+
+func (w *Workspace) editSessionVault(ctx context.Context, key []byte, fn func(*vault.SessionVault) (save bool, err error)) error {
+	w.sessionVaultMu.Lock()
+	defer w.sessionVaultMu.Unlock()
+	sv, _, err := w.openSessionVault(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer sv.Clear()
+	save, err := fn(&sv)
+	if err != nil || !save {
+		return err
+	}
+	return w.saveSessionVault(ctx, key, sv)
+}
+
+// viewSessionVault opens sessionVault with the workspace's current key, runs fn,
+// and clears both key and vault before returning.
+// Returns (false, false, nil) when no session key is loaded, and (true, false, nil) when no vault exists yet.
+func (w *Workspace) viewSessionVault(ctx context.Context, fn func(*vault.SessionVault) error) (hasKey, hasVault bool, err error) {
+	sessionKey := w.sessionKey()
+	defer clear(sessionKey)
+	if len(sessionKey) != vault.KeySize {
+		return false, false, nil
+	}
+	sv, exists, err := w.openSessionVault(ctx, sessionKey)
+	if err != nil {
+		return true, exists, err
+	}
+	if !exists {
+		return true, false, nil
+	}
+	defer sv.Clear()
+	return true, true, fn(&sv)
+}
+
+func (w *Workspace) UploadContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	w.mu.Lock()
+	present := w.ctx
+	if w.identity != nil {
+		present = w.accountCtx
+	}
+	w.mu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(present, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
+func (w *Workspace) openAccountVault(ctx context.Context, anch string, innerKey []byte) (vault.AccountVault, error) {
+	raw, err := w.r.db.ReadAccountVault(ctx, anch)
+	if err != nil {
+		return vault.AccountVault{}, err
+	}
+	if len(raw) == 0 {
+		return vault.AccountVault{}, nil
+	}
+	return vault.OpenAccountVault(innerKey, anch, raw)
+}
+
+func (w *Workspace) saveAccountVault(ctx context.Context, anch string, innerKey []byte, av vault.AccountVault) error {
+	sealed, err := vault.SealAccountVault(innerKey, anch, av)
+	if err != nil {
+		return err
+	}
+	return w.r.db.WriteAccountVault(ctx, anch, sealed)
+}
+
+// Acquire unlocks the saved sessionVault for one request.
+// It returns locked=true when a vault exists but key is missing or does not decrypt it.
+func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), locked bool, err error) {
 	if !w.r.cfg.Public {
 		key = w.r.localKey
 	}
 	w.mu.Lock()
-	service, leased := w.service, w.leases > 0
+	service := w.service
+	leased := w.leases > 0
+	vaultChecked := w.vaultChecked
+	var leasedKey []byte
+	if leased {
+		leasedKey = w.key
+	}
 	w.mu.Unlock()
-	if service || len(key) == 0 {
-		return func() {}, nil
+	if service {
+		return func() {}, false, nil
 	}
-	if len(key) != account.KeySize {
-		return nil, errors.New("invalid session key")
+	if len(key) == 0 {
+		hasVault, err := w.r.db.HasSessionVault(ctx, w.Id)
+		if err != nil {
+			return nil, false, err
+		}
+		if hasVault {
+			return nil, true, nil
+		}
+		return func() {}, false, nil
 	}
+	if len(key) != vault.KeySize {
+		return nil, true, nil
+	}
+	if leased && subtle.ConstantTimeCompare(key, leasedKey) != 1 {
+		return nil, true, nil
+	}
+
 	var queued bool
 	if !leased {
-		if err = w.verifyKey(ctx, key); err != nil {
-			return nil, err
-		}
 		queued, err = w.r.db.Queued(ctx, w.Id)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
+
+	var hydrated *account.Identity
+	needVault := !leased || !vaultChecked
+	if needVault {
+		w.sessionVaultMu.Lock()
+		sv, hasVault, openErr := w.openSessionVault(ctx, key)
+		if openErr != nil {
+			w.sessionVaultMu.Unlock()
+			if errors.Is(openErr, vault.ErrKey) {
+				return nil, true, nil
+			}
+			return nil, false, openErr
+		}
+		if hasVault && sv.Auth != nil {
+			innerKey := w.innerKeyFor(sv.Auth.AvInnerKey)
+			av, avErr := w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey)
+			deviceExists := avErr == nil && hasDevice(av.Devices, sv.DeviceId)
+			av.Clear()
+			if !deviceExists && (avErr == nil || fault.Is(avErr, fault.NotFound)) {
+				clear(innerKey)
+				sv.ClearAuth(w.r.cfg.Public)
+				saveErr := w.saveSessionVault(ctx, key, sv)
+				sv.Clear()
+				if saveErr != nil {
+					w.sessionVaultMu.Unlock()
+					return nil, false, saveErr
+				}
+			} else if avErr != nil {
+				clear(innerKey)
+				sv.Clear()
+				w.sessionVaultMu.Unlock()
+				return nil, false, avErr
+			} else {
+				hydrated = &account.Identity{
+					Anch:          sv.Auth.AccountAnch,
+					Dsid:          sv.Auth.Dsid,
+					Login:         sv.Auth.Login,
+					Name:          sv.Auth.Name,
+					Parameters:    sv.Auth.Parameters,
+					DeviceId:      sv.DeviceId,
+					PasswordSaved: sv.Auth.Password != "",
+					Ephemeral:     sv.Auth.Ephemeral,
+					AvInnerKey:    innerKey,
+				}
+			}
+		}
+		sv.Clear()
+	}
+
 	w.mu.Lock()
 	if w.leases > 0 && subtle.ConstantTimeCompare(key, w.key) != 1 {
 		w.mu.Unlock()
-		return nil, account.ErrKey
+		if needVault {
+			w.sessionVaultMu.Unlock()
+		}
+		if hydrated != nil {
+			hydrated.Clear()
+		}
+		return nil, true, nil
 	}
 	if w.leases == 0 {
 		w.key = append([]byte(nil), key...)
 	}
+	if hydrated != nil {
+		if w.identity == nil {
+			w.identity = hydrated
+		} else {
+			hydrated.Clear()
+		}
+	}
+	if needVault {
+		w.vaultChecked = true
+	}
 	w.leases++
-	var autoOwner, autoLabel string
+	var autoDsid, autoLabel string
 	if w.identity != nil && !w.login.required {
 		if queued {
 			w.wakeWorker()
 		}
-		if !w.drm.running && w.drm.autoCheckedOwner != w.identity.Owner {
-			autoOwner = w.identity.Owner
-			autoLabel = cmp.Or(w.identity.Account.Email, w.identity.Account.Name)
-			w.drm.autoCheckedOwner = autoOwner
+		if !w.drm.running && w.drm.autoCheckedDsid != w.identity.Dsid {
+			autoDsid = w.identity.Dsid
+			autoLabel = cmp.Or(w.identity.Login, w.identity.Name)
+			w.drm.autoCheckedDsid = autoDsid
 		}
 	}
 	w.mu.Unlock()
-	if autoOwner != "" {
-		w.maybeStartAutoDrmFetch(ctx, autoOwner, autoLabel)
+	if needVault {
+		w.sessionVaultMu.Unlock()
 	}
-	return w.releaseSecrets, nil
+	if autoDsid != "" {
+		w.maybeStartAutoDrmFetch(ctx, autoDsid, autoLabel)
+	}
+	return w.releaseSecrets, false, nil
 }
 
-// verifyKey checks a key against the saved session, or against stored DRM keys when unsigned.
-func (w *Workspace) verifyKey(ctx context.Context, key []byte) error {
-	sealed, err := w.r.db.SealedSession(ctx, w.Id)
-	if err != nil {
-		return err
-	}
-	if len(sealed) > 0 {
-		secrets, err := account.Open(key, w.Id, sealed)
-		secrets.Clear()
-		return err
-	}
-	rows, err := w.r.db.ListDrmKeys(ctx, w.Id)
-	if err != nil || len(rows) == 0 {
-		return err
-	}
-	secret, err := account.OpenDrmKey(key, w.Id, rows[0].Dsid, rows[0].Secrets)
-	secret.Clear()
-	return err
-}
-
-// Unlocked reports whether a request or background work holds the session key.
 func (w *Workspace) Unlocked() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return len(w.key) == account.KeySize
+	return len(w.key) == vault.KeySize
 }
 
-// retainSecrets extends the lease to background work; requires mu.
+// Requires mu.
 func (w *Workspace) retainSecrets() bool {
 	if w.leases == 0 {
 		return false
@@ -331,6 +478,7 @@ func (w *Workspace) releaseSecretsLocked() {
 func (w *Workspace) forgetSecrets() {
 	clear(w.key)
 	w.key = nil
+	w.vaultChecked = false
 }
 
 func (w *Workspace) sessionKey() []byte {
@@ -339,19 +487,22 @@ func (w *Workspace) sessionKey() []byte {
 	return append([]byte(nil), w.key...)
 }
 
-// State is what the interface polls: modes, the account, sign-in and catalog progress.
-func (w *Workspace) State(ctx context.Context) (wire.State, error) {
+func (w *Workspace) State(ctx context.Context, locked bool) (wire.State, error) {
 	cfg := w.r.cfg
 	w.mu.Lock()
 	identity := w.identity
 	state := wire.State{
-		Csrf:    w.csrf,
-		Mode:    wire.Mode{Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, StoreAdmin: cfg.StoreAdmin && !cfg.Public, Debug: cfg.Debug, Ish: cfg.Ish},
-		Auth:    wire.Auth{State: w.login.state(), Busy: w.login.busy || identity != nil && w.auth.VerificationPending(), Error: w.login.err},
-		Catalog: wire.Catalog{Status: w.catalog.status, Progress: w.catalog.progress, Error: w.catalog.err},
+		Csrf:          w.csrf,
+		SessionLocked: locked,
+		Mode:          wire.Mode{Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, StoreAdmin: cfg.StoreAdmin && !cfg.Public, Debug: cfg.Debug, Ish: cfg.Ish},
+		Auth:          wire.Auth{State: wire.AuthReady},
+		Catalog:       wire.Catalog{Status: catalogIdle},
+	}
+	if !locked {
+		state.Auth = wire.Auth{State: w.login.state(), Busy: w.login.busy || w.stagePending(), Error: w.login.err}
+		state.Catalog = wire.Catalog{Status: w.catalog.status, Progress: w.catalog.progress, Error: w.catalog.err}
 	}
 	w.mu.Unlock()
-	actor := Actor{Service: state.Mode.Service, Public: cfg.Public, Shared: cfg.SharedLibrary}
 	var err error
 	if state.Tables, err = w.r.db.Tables(ctx, w.Id); err != nil {
 		return state, err
@@ -359,11 +510,19 @@ func (w *Workspace) State(ctx context.Context) (wire.State, error) {
 	if state.Preferences, err = w.r.db.Preferences(ctx, w.Id); err != nil {
 		return state, err
 	}
+	state.StorageError = w.r.library.StorageError()
+	if locked {
+		return state, nil
+	}
+	actor := Actor{Service: state.Mode.Service, Public: cfg.Public, Shared: cfg.SharedLibrary}
 	if identity != nil {
-		actor.Owner, actor.Email, actor.SignedIn = identity.Owner, identity.Account.Email, true
+		actor.Owner = identity.Anch
+		actor.Dsid = identity.Dsid
+		actor.Login = identity.Login
+		actor.SignedIn = true
 		summary := AccountSummary(*identity)
 		state.Account = &summary
-		if state.Catalog.Cached, err = w.r.db.HasCatalog(ctx, identity.Owner); err != nil {
+		if state.Catalog.Cached, err = w.r.db.HasCatalog(ctx, identity.Anch); err != nil {
 			return state, err
 		}
 	}
@@ -372,12 +531,10 @@ func (w *Workspace) State(ctx context.Context) (wire.State, error) {
 			return state, err
 		}
 	}
-	state.StorageError = w.r.library.StorageError()
 	state.HostingCount, err = w.r.db.HostingCount(ctx, actor.HostingScope())
 	return state, err
 }
 
-// state names what signing in waits for; a verification code implies the sign-in itself.
 func (l loginState) state() wire.AuthState {
 	switch {
 	case l.verification:
@@ -388,13 +545,13 @@ func (l loginState) state() wire.AuthState {
 	return wire.AuthReady
 }
 
-func AccountSummary(identity db.Identity) wire.Account {
+func AccountSummary(identity account.Identity) wire.Account {
 	return wire.Account{
-		Email:      identity.Account.Email,
-		Name:       identity.Account.Name,
-		Id:         identity.Owner,
-		Country:    identity.Account.Country,
-		Storefront: identity.Account.StoreFront,
+		Email:      identity.Login,
+		Name:       identity.Name,
+		Id:         identity.Dsid,
+		Country:    applekit.CountryFromStorefront(identity.Parameters.Storefront),
+		Storefront: identity.Parameters.Storefront,
 		SignedInAt: account.SignedInAt(identity),
 	}
 }

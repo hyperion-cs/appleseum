@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	schemaVersion = 12
+	schemaVersion = 13
 	// The driver runs these on every connection it opens. database/sql replaces
 	// a connection after some failures, such as a canceled query, and a PRAGMA
 	// run once at startup would not reach the new one: SQLite would then stop
@@ -31,12 +31,22 @@ const (
 	connectionPragmas = "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=secure_delete(1)"
 )
 
+// OpenOptions configures schema initialization and KDF mode.
+type OpenOptions struct {
+	Public bool
+}
+
 //go:embed migrations/*.sql
 var migrations embed.FS
 
 // Open applies migrations and recovers what an interrupted run left behind:
 // unfinished transfers, partial files and icons nothing refers to.
 func Open(dir string) (*Db, error) {
+	return OpenWith(dir, OpenOptions{})
+}
+
+// OpenWith opens the database with explicit local/public KDF mode selection.
+func OpenWith(dir string, opts OpenOptions) (*Db, error) {
 	if info, err := os.Stat(filepath.Join(dir, "packages")); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("package storage directory is unavailable: %s", dir)
 	}
@@ -47,6 +57,7 @@ func Open(dir string) (*Db, error) {
 	// SQLite allows one writer; one connection also orders every transaction.
 	db.SetMaxOpenConns(1)
 	s := New(db, dir)
+	s.public = opts.Public
 	if err = s.prepare(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -76,6 +87,9 @@ func (d *Db) prepare(ctx context.Context) error {
 		}
 	}
 	if err := d.migrate(ctx, version); err != nil {
+		return err
+	}
+	if err := d.loadKdfMeta(ctx); err != nil {
 		return err
 	}
 	if err := os.Chmod(filepath.Join(d.dir, "metadata.db"), 0o600); err != nil {
@@ -117,6 +131,36 @@ func (d *Db) migrate(ctx context.Context, version int) error {
 			end()
 			rawlog.Log("sqlite migration %d error=%s", next, rawlog.Error(err))
 			return err
+		}
+		if next == 13 {
+			if _, err := d.conn.ExecContext(ctx, "PRAGMA foreign_keys=0"); err != nil {
+				end()
+				return fmt.Errorf("migration %d disable fk: %w", next, err)
+			}
+			migErr := d.tx(ctx, func(tx *sql.Tx) error {
+				return d.migrateV13Tx(ctx, tx, string(script), version > 0)
+			})
+			_, fkErr := d.conn.ExecContext(ctx, "PRAGMA foreign_keys=1")
+			end()
+			if migErr != nil {
+				rawlog.Log("sqlite migration %d error=%s", next, rawlog.Error(migErr))
+				return fmt.Errorf("migration %d: %w", next, migErr)
+			}
+			if fkErr != nil {
+				return fmt.Errorf("migration %d enable fk: %w", next, fkErr)
+			}
+			if err := d.verifyForeignKeys(ctx); err != nil {
+				return fmt.Errorf("migration %d: %w", next, err)
+			}
+			if version > 0 {
+				if _, err := d.conn.ExecContext(ctx, "VACUUM"); err != nil {
+					return fmt.Errorf("migration %d vacuum: %w", next, err)
+				}
+				if _, err := d.conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+					return fmt.Errorf("migration %d checkpoint: %w", next, err)
+				}
+			}
+			continue
 		}
 		if err = d.tx(ctx, func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, string(script)); err != nil {

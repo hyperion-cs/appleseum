@@ -37,38 +37,38 @@ func (d *Db) libraryGroupedCte(scope Scope, mine bool, search string) (string, [
 	displayName, nameArgs := d.packageDisplayNameExpr("", metaRef)
 	prodId, prodArgs := d.storeProductIdExpr("")
 	cte := `WITH visible_ready AS (
-  SELECT id,account_id,app_id,(` + displayName + `) AS name,name AS bundle_name,shown_version,minimum_os,released_at,size,created_at,version_id,source,source_store,bundle,blob_sha256,
+  SELECT id,account_anch,app_id,(` + displayName + `) AS name,name AS bundle_name,shown_version,minimum_os,released_at,size,created_at,version_id,source,source_store,bundle,blob_sha256,
    (` + blobDedupKeySql + `) AS dedup_key,
    (` + prodId + `) AS product_id,
    (` + groupKey + `) AS group_key,
-   (? OR account_id=?) AS can_manage
+   (? OR account_anch=?) AS can_manage
   FROM ready_packages ` + readyWhere + `
  ),
  deduped_ready AS (
-  SELECT id,account_id,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,version_id,source,source_store,bundle,blob_sha256,product_id,group_key,
+  SELECT id,account_anch,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,version_id,source,source_store,bundle,blob_sha256,product_id,group_key,
    MAX(created_at) OVER (PARTITION BY group_key, dedup_key) AS max_created_at,
    MAX(can_manage) OVER (PARTITION BY group_key, dedup_key) AS max_can_manage,
-   ROW_NUMBER() OVER (PARTITION BY group_key, dedup_key ORDER BY (account_id=?) DESC, ` + versionOrderSql + `) AS blob_rn
+   ROW_NUMBER() OVER (PARTITION BY group_key, dedup_key ORDER BY (account_anch=?) DESC, ` + versionOrderSql + `) AS blob_rn
   FROM visible_ready
  ),
  ranked_ready AS (
-  SELECT id,account_id,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,source,source_store,bundle,blob_sha256,product_id,
+  SELECT id,account_anch,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,source,source_store,bundle,blob_sha256,product_id,
    MAX(created_at) OVER (PARTITION BY group_key) AS created_at,
    MAX(can_manage) OVER (PARTITION BY group_key) AS can_manage,
    COUNT(*) OVER (PARTITION BY group_key) AS version_count,
    group_key,
    ROW_NUMBER() OVER (PARTITION BY group_key ORDER BY ` + versionOrderSql + `) AS rn
-  FROM (SELECT id,account_id,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,version_id,source,source_store,bundle,blob_sha256,product_id,group_key,max_created_at AS created_at,max_can_manage AS can_manage FROM deduped_ready WHERE blob_rn=1)
+  FROM (SELECT id,account_anch,app_id,name,bundle_name,shown_version,minimum_os,released_at,size,version_id,source,source_store,bundle,blob_sha256,product_id,group_key,max_created_at AS created_at,max_can_manage AS can_manage FROM deduped_ready WHERE blob_rn=1)
  ),
  grouped_library AS (
-  SELECT id,account_id,app_id,name,bundle_name,shown_version AS version,minimum_os,released_at,size,created_at,
+  SELECT id,account_anch,app_id,name,bundle_name,shown_version AS version,minimum_os,released_at,size,created_at,
    'done' AS status,size AS received,size AS total,0 AS speed,'' AS error,
    can_manage,version_count,group_key,source,source_store,bundle,blob_sha256,product_id
   FROM ranked_ready WHERE rn=1
   UNION ALL
-  SELECT id,account_id,app_id,(` + displayName + `) AS name,name AS bundle_name,'','','',total,created_at,
+  SELECT id,account_anch,app_id,(` + displayName + `) AS name,name AS bundle_name,'','','',total,created_at,
    status,received,total,speed,error,
-   (? OR account_id=?) AS can_manage,1 AS version_count,'t:'||id AS group_key,source,source_store,bundle,'' AS blob_sha256,(` + prodId + `) AS product_id
+   (? OR account_anch=?) AS can_manage,1 AS version_count,'t:'||id AS group_key,source,source_store,bundle,'' AS blob_sha256,(` + prodId + `) AS product_id
   FROM transfers ` + transferWhere + `
  )`
 	args := slices.Concat(
@@ -141,7 +141,7 @@ func (d *Db) LibrarySelection(ctx context.Context, scope Scope, input wire.Selec
 		args = append(args, jsonArray[string](input.Ids))
 	}
 	groupSql, groupArgs := d.groupKeyExpr("r")
-	query := "SELECT id,app_id,status,account_id,source," +
+	query := "SELECT id,app_id,status,account_anch,source," +
 		"CASE WHEN status='done' THEN COALESCE((SELECT " + groupSql + " FROM ready_packages r WHERE r.id=library.id),'') ELSE '' END," +
 		"blob_sha256 " +
 		"FROM library " + where + " ORDER BY id"
@@ -195,7 +195,7 @@ func (d *Db) collectGroupedSelection(ctx context.Context, query string, args []a
 func (d *Db) LibraryGroupedSelection(ctx context.Context, scope Scope, input wire.Selection, bounded bool) ([]GroupedLibraryEntry, error) {
 	if f := input.Filter; f != nil {
 		cte, cteArgs := d.libraryGroupedCte(scope, f.Mine, f.Query)
-		query := cte + " SELECT id,app_id,status,account_id,source,group_key,blob_sha256,can_manage,version_count FROM grouped_library ORDER BY id"
+		query := cte + " SELECT id,app_id,status,account_anch,source,group_key,blob_sha256,can_manage,version_count FROM grouped_library ORDER BY id"
 		return d.collectGroupedSelection(ctx, query, cteArgs, bounded, -1)
 	}
 
@@ -205,21 +205,21 @@ func (d *Db) LibraryGroupedSelection(ctx context.Context, scope Scope, input wir
 	args = append(args, jsonArray[string](input.Ids))
 	groupSql, groupArgs := d.groupKeyExpr("")
 	cte := `WITH selected AS (
-  SELECT id,app_id,status,account_id,source FROM library ` + where + `
+  SELECT id,app_id,status,account_anch,source FROM library ` + where + `
  ),
  selected_groups AS (
   SELECT DISTINCT (` + groupSql + `) AS group_key FROM ready_packages ` + readyWhere + ` AND id IN (SELECT id FROM selected)
  ),
  visible_ready AS (
-  SELECT id,account_id,blob_sha256,(` + blobDedupKeySql + `) AS dedup_key,(` + groupSql + `) AS group_key,(? OR account_id=?) AS can_manage
+  SELECT id,account_anch,blob_sha256,(` + blobDedupKeySql + `) AS dedup_key,(` + groupSql + `) AS group_key,(? OR account_anch=?) AS can_manage
   FROM ready_packages ` + readyWhere + ` AND (` + groupSql + `) IN (SELECT group_key FROM selected_groups)
  ),
  group_stats AS (
   SELECT group_key,COUNT(DISTINCT dedup_key) AS version_count,MAX(can_manage) AS can_manage
   FROM visible_ready GROUP BY group_key
  )`
-	query := cte + ` SELECT s.id,s.app_id,s.status,s.account_id,s.source,COALESCE(vr.group_key,''),COALESCE(vr.blob_sha256,''),
-  CASE WHEN s.status='done' THEN COALESCE(gs.can_manage,0) ELSE (? OR s.account_id=?) END,
+	query := cte + ` SELECT s.id,s.app_id,s.status,s.account_anch,s.source,COALESCE(vr.group_key,''),COALESCE(vr.blob_sha256,''),
+  CASE WHEN s.status='done' THEN COALESCE(gs.can_manage,0) ELSE (? OR s.account_anch=?) END,
   CASE WHEN s.status='done' THEN COALESCE(gs.version_count,1) ELSE 1 END
  FROM selected s
  LEFT JOIN visible_ready vr ON vr.id=s.id
@@ -262,18 +262,18 @@ func (d *Db) PackageVersions(ctx context.Context, scope Scope, mine bool, id str
 		listWhere, listArgs := scope.readyFilter(onlyMine)
 		query := `WITH matched AS (
   SELECT id,name,bundle,shown_version,minimum_os,released_at,size,created_at,version_id,source,source_store,
-   ` + scope.packageIconSql("ready_packages") + ` AS icon,account_id,
+   ` + scope.packageIconSql("ready_packages") + ` AS icon,account_anch,
    (` + blobDedupKeySql + `) AS dedup_key
   FROM ready_packages ` + listWhere + ` AND (` + groupSql + `)=?
  ),
  deduped AS (
-  SELECT id,name,bundle,shown_version,minimum_os,released_at,size,version_id,source,source_store,icon,account_id,
+  SELECT id,name,bundle,shown_version,minimum_os,released_at,size,version_id,source,source_store,icon,account_anch,
    MAX(created_at) OVER (PARTITION BY dedup_key) AS max_created_at,
-   ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY (id=?) DESC, (account_id=?) DESC, ` + versionOrderSql + `) AS blob_rn
+   ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY (id=?) DESC, (account_anch=?) DESC, ` + versionOrderSql + `) AS blob_rn
   FROM matched
  )
- SELECT id,name,bundle,shown_version,minimum_os,released_at,size,created_at,source,source_store,icon,account_id
- FROM (SELECT id,name,bundle,shown_version,minimum_os,released_at,size,version_id,max_created_at AS created_at,source,source_store,icon,account_id FROM deduped WHERE blob_rn=1)
+ SELECT id,name,bundle,shown_version,minimum_os,released_at,size,created_at,source,source_store,icon,account_anch
+ FROM (SELECT id,name,bundle,shown_version,minimum_os,released_at,size,version_id,max_created_at AS created_at,source,source_store,icon,account_anch FROM deduped WHERE blob_rn=1)
  ORDER BY ` + versionOrderSql
 		allArgs := slices.Concat(listArgs, groupArgs, []any{groupKey, id, scope.Owner})
 		return collect(ctx, d.conn, func(row scanner) (wire.LibraryVersion, error) {
@@ -339,18 +339,18 @@ func (d *Db) LibraryVersionGroups(ctx context.Context, scope Scope, mine bool, i
 	loadRows := func(onlyMine bool, keys []string) error {
 		listWhere, listArgs := scope.readyFilter(onlyMine)
 		query := `WITH matched AS (
-  SELECT id,(` + displayNameSql + `) AS display_name,name,bundle,shown_version,minimum_os,released_at,size,created_at,version_id,account_id,source,source_store,(` + prodIdSql + `) AS product_id,(` + groupSql + `) AS group_key,
+  SELECT id,(` + displayNameSql + `) AS display_name,name,bundle,shown_version,minimum_os,released_at,size,created_at,version_id,account_anch,source,source_store,(` + prodIdSql + `) AS product_id,(` + groupSql + `) AS group_key,
    ` + scope.packageIconSql("ready_packages") + ` AS icon,(` + blobDedupKeySql + `) AS dedup_key
   FROM ready_packages ` + listWhere + ` AND (` + groupSql + `) IN (SELECT value FROM json_each(?))
  ),
  deduped AS (
-  SELECT id,display_name,name,bundle,shown_version,minimum_os,released_at,size,version_id,account_id,source,source_store,product_id,group_key,icon,
+  SELECT id,display_name,name,bundle,shown_version,minimum_os,released_at,size,version_id,account_anch,source,source_store,product_id,group_key,icon,
    MAX(created_at) OVER (PARTITION BY group_key, dedup_key) AS max_created_at,
-   ROW_NUMBER() OVER (PARTITION BY group_key, dedup_key ORDER BY (account_id=?) DESC, (id IN (SELECT value FROM json_each(?))) DESC, ` + versionOrderSql + `) AS blob_rn
+   ROW_NUMBER() OVER (PARTITION BY group_key, dedup_key ORDER BY (account_anch=?) DESC, (id IN (SELECT value FROM json_each(?))) DESC, ` + versionOrderSql + `) AS blob_rn
   FROM matched
  )
- SELECT id,display_name,name,bundle,shown_version,minimum_os,released_at,size,created_at,account_id,source,source_store,product_id,group_key,icon
- FROM (SELECT id,display_name,name,bundle,shown_version,minimum_os,released_at,size,version_id,max_created_at AS created_at,account_id,source,source_store,product_id,group_key,icon FROM deduped WHERE blob_rn=1)
+ SELECT id,display_name,name,bundle,shown_version,minimum_os,released_at,size,created_at,account_anch,source,source_store,product_id,group_key,icon
+ FROM (SELECT id,display_name,name,bundle,shown_version,minimum_os,released_at,size,version_id,max_created_at AS created_at,account_anch,source,source_store,product_id,group_key,icon FROM deduped WHERE blob_rn=1)
  ORDER BY ` + versionOrderSql
 		allArgs := slices.Concat(nameArgs, prodArgs, groupArgs, listArgs, groupArgs, []any{jsonArray[string](keys), scope.Owner, idsJson})
 
@@ -434,7 +434,7 @@ func (d *Db) ExportRecords(ctx context.Context, scope Scope, ids []string) ([]Ex
 	sub, subArgs := storeBundleSubquery("ready_packages", "sb", "CASE WHEN sb.product_id!='' AND sb.display_name!='' THEN sb.display_name ELSE '' END", d.fallbackStore())
 	customExpr, customArgs := d.bundleCustomNameExpr("ready_packages", scopeBundleMeta(scope))
 	query := "SELECT id,app_id,name,shown_version,source,source_store,bundle,blob_sha256," +
-		"COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=ready_packages.account_id AND a.app_id=ready_packages.app_id),'')," +
+		"COALESCE((SELECT icon FROM app_assets a WHERE a.account_anch=ready_packages.account_anch AND a.app_id=ready_packages.app_id),'')," +
 		"CASE WHEN bundle!='' THEN COALESCE(" + sub + ",'') ELSE '' END," +
 		customExpr + " " +
 		"FROM ready_packages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
@@ -508,7 +508,7 @@ func (d *Db) ExpandReadyBlobDuplicates(ctx context.Context, scope Scope, ids []s
 	ownerWhere := "WHERE 1=1"
 	var ownerArgs []any
 	if !scope.ManagesAll() {
-		ownerWhere = "WHERE r.account_id=?"
+		ownerWhere = "WHERE r.account_anch=?"
 		ownerArgs = []any{scope.Owner}
 	}
 	query := `WITH targets AS (
@@ -534,7 +534,7 @@ func (d *Db) DeletePackages(ctx context.Context, hostingScope Scope, ids []strin
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		if stopHostings {
 			if hostingScope.Public && !hostingScope.Service {
-				foreign, err := exists(ctx, tx, "SELECT 1 FROM hosting_packages hp JOIN hostings h ON h.id=hp.hosting_id WHERE hp.package_id IN (SELECT value FROM json_each(?)) AND h.owner_id!=?", idsJson, hostingScope.Owner)
+				foreign, err := exists(ctx, tx, "SELECT 1 FROM hosting_packages hp JOIN hostings h ON h.id=hp.hosting_id WHERE hp.package_id IN (SELECT value FROM json_each(?)) AND h.owner_anch!=?", idsJson, hostingScope.Owner)
 				if err != nil {
 					return err
 				}
@@ -614,7 +614,7 @@ func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (P
 	customExpr, customArgs := d.bundleCustomNameFor("COALESCE(r.source_store,'')", "r.bundle", scopeBundleMeta(scope))
 	var row PackageDetailRow
 	err := d.conn.QueryRowContext(ctx,
-		`SELECT l.id,l.account_id,l.app_id,l.source,
+		`SELECT l.id,l.account_anch,l.app_id,l.source,
   COALESCE(r.source_store,''),
   l.name,
   COALESCE(r.bundle,''),
@@ -624,7 +624,7 @@ func (d *Db) PackageDetailRecord(ctx context.Context, scope Scope, id string) (P
   COALESCE(l.size,0),l.created_at,l.status,
   `+prodExpr+`,
   `+customExpr+`
- FROM (SELECT id,account_id,app_id,source,name,version,minimum_os,size,created_at,status,blob_sha256 FROM library `+where+`) l
+ FROM (SELECT id,account_anch,app_id,source,name,version,minimum_os,size,created_at,status,blob_sha256 FROM library `+where+`) l
  LEFT JOIN ready_packages r ON r.id=l.id`, slices.Concat(prodArgs, customArgs, args)...).Scan(
 		&row.Id, &row.Owner, &row.AppId, &row.Source, &row.SourceStore, &row.Name, &row.Bundle,
 		&row.Version, &row.MinimumOs, &row.ReleasedAt, &row.BlobSha256, &row.Size, &row.CreatedAt, &row.Status, &row.ProductId, &row.CustomName,

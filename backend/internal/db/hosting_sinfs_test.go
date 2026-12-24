@@ -42,14 +42,14 @@ func TestCollapsedMigrationUpgradesExistingLibrary(t *testing.T) {
 			t.Fatal(err)
 		}
 		var version int
-		var name string
 		if err := s.conn.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
 			t.Fatal("schema version", version, err)
 		}
-		if err := s.conn.QueryRow("SELECT name FROM accounts WHERE id='existing'").Scan(&name); err != nil || name != "Saved account" {
-			t.Fatal("existing account was lost", name, err)
+		var migrated int
+		if err := s.conn.QueryRow("SELECT count(*) FROM accounts").Scan(&migrated); err != nil || migrated != 1 {
+			t.Fatal("existing account was lost", migrated, err)
 		}
-		for _, table := range []string{"drm_keys", "hosting_package_sinfs", "app_platforms"} {
+		for _, table := range []string{"accounts", "account_logins", "meta", "sessions", "hosting_package_sinfs", "app_platforms"} {
 			var found int
 			if err := s.conn.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&found); err != nil || found != 1 {
 				t.Fatalf("missing table %s after migration: %d %v", table, found, err)
@@ -64,7 +64,7 @@ func TestCollapsedMigrationUpgradesExistingLibrary(t *testing.T) {
 func TestHostingPackageSinfsPersistAndCascadeOnStop(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	pkgId := NewId()
@@ -83,12 +83,11 @@ func TestHostingPackageSinfsPersistAndCascadeOnStop(t *testing.T) {
 	sinfBlob := bytes.Repeat([]byte{0x42}, 128)
 	hostingId := NewId()
 	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{
-		Id:        hostingId,
-		SessionId: "local",
-		Owner:     "local",
-		Packages:  []string{pkgId},
-		Limit:     8,
-		Sinfs:     map[string]map[string][]byte{pkgId: {sinfPath: sinfBlob}},
+		Id:       hostingId,
+		Owner:    "local",
+		Packages: []string{pkgId},
+		Limit:    8,
+		Sinfs:    map[string]map[string][]byte{pkgId: {sinfPath: sinfBlob}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +201,7 @@ func TestMigrationV5ToV6RenamesShareSchemaToHosting(t *testing.T) {
 func TestHostingAutoStopReuseReplaceAndExpire(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('s1','local','csrf')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('s1','csrf')"); err != nil {
 		t.Fatal(err)
 	}
 	pkg1 := NewId()
@@ -222,14 +221,14 @@ func TestHostingAutoStopReuseReplaceAndExpire(t *testing.T) {
 
 	h1 := NewId()
 	gotId, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
-		Id: h1, SessionId: "s1", Owner: "account:1", TargetDsid: "111", AutoStop: true, Packages: []string{pkg1}, Limit: 1,
+		Id: h1, Owner: "account:1", TargetDsid: "111", AutoStop: true, Packages: []string{pkg1}, Limit: 1,
 	})
 	if err != nil || gotId != h1 {
 		t.Fatalf("CreateHosting = (%q, %v)", gotId, err)
 	}
 	// Duplicate reuses existing hosting id.
 	dupId, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
-		Id: NewId(), SessionId: "s1", Owner: "account:1", TargetDsid: "111", AutoStop: true, Packages: []string{pkg1}, Limit: 1,
+		Id: NewId(), Owner: "account:1", TargetDsid: "111", AutoStop: true, Packages: []string{pkg1}, Limit: 1,
 	})
 	if err != nil || dupId != h1 {
 		t.Fatalf("duplicate CreateHosting = (%q, %v), want (%q, nil)", dupId, err, h1)
@@ -237,7 +236,7 @@ func TestHostingAutoStopReuseReplaceAndExpire(t *testing.T) {
 	// CreateHosting with ReplaceId works even when owner is at hosting limit (Limit: 1).
 	h2 := NewId()
 	replacedId, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
-		Id: h2, ReplaceId: h1, SessionId: "s1", Owner: "account:1", TargetDsid: "222", AutoStop: false, Packages: []string{pkg1}, Limit: 1,
+		Id: h2, ReplaceId: h1, Owner: "account:1", TargetDsid: "222", AutoStop: false, Packages: []string{pkg1}, Limit: 1,
 	})
 	if err != nil || replacedId != h2 {
 		t.Fatalf("CreateHosting(ReplaceId) = (%q, %v)", replacedId, err)
@@ -269,7 +268,7 @@ func TestHostingAutoStopReuseReplaceAndExpire(t *testing.T) {
 	// ExpireHostings respects autoStopOnly when false vs true.
 	h3 := NewId()
 	if _, err := s.CreateHosting(ctx, Scope{Owner: "account:1", Public: true}, NewHosting{
-		Id: h3, SessionId: "s1", Owner: "account:1", TargetDsid: "111", AutoStop: false, Packages: []string{pkg2}, Limit: 2,
+		Id: h3, Owner: "account:1", TargetDsid: "111", AutoStop: false, Packages: []string{pkg2}, Limit: 2,
 	}); err != nil {
 		t.Fatal(err)
 	}

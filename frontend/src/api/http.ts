@@ -44,7 +44,7 @@ export async function request<T = unknown>(
   path: string,
   { body, headers, ...options }: RequestOptions = {},
 ) {
-  const sent = { ...headers, ...credentials.headers(path, method) }
+  const sent = { ...headers, ...credentials.headers(path) }
   let malformed = false
   const response = await axios
     .request<T>({

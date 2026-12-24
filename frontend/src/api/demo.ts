@@ -133,6 +133,7 @@ export function createDemo(now: () => number = Date.now) {
     storageError: '',
     downloadsActive: library.some((file) => file.status === 'downloading'),
     hostingCount: 0,
+    sessionLocked: false,
     tables: {
       hosting: { value: { sort: 'createdAt', direction: 'desc' }, revision: 1 },
       catalog: { value: { sort: 'purchasedAt', direction: 'desc', delisted: true }, revision: 1 },
@@ -213,6 +214,7 @@ export function createDemo(now: () => number = Date.now) {
     current: boolean,
     deviceUuid = '7fc8d2ea-6b49-45c3-91df-8b351e92a407',
     localUser = 'appleseum',
+    modelLocked = false,
   ): DeviceSummary {
     const id = randomId()
     deviceLocalUsers.set(id, localUser)
@@ -225,11 +227,20 @@ export function createDemo(now: () => number = Date.now) {
       settings: { ...settingsValue },
       updatedAt: timestamp(),
       current,
+      modelLocked,
     }
   }
 
   const defaultDeviceSettings = { ...settings }
-  let devices: DeviceSummary[] = [createDemoDevice(defaultDeviceSettings, true)]
+  let devices: DeviceSummary[] = [
+    createDemoDevice(
+      defaultDeviceSettings,
+      true,
+      '7fc8d2ea-6b49-45c3-91df-8b351e92a407',
+      'appleseum',
+      true,
+    ),
+  ]
 
   const transfers = new Map<string, { file: LibraryItem; startedAt: number }>()
   let hostings: Hosting[] = []
@@ -515,15 +526,6 @@ export function createDemo(now: () => number = Date.now) {
         prepared,
       ),
     )
-  }
-
-  function rotateDeviceIdentity(target: DeviceSummary, modelId: string) {
-    const nextUuid = randomId()
-    target.deviceId = nextUuid.toUpperCase()
-    target.guid = guidOf(nextUuid)
-    target.machineName = demoMachineName(nextUuid)
-    target.modelName = deviceModelName(modelId)
-    if (target.current) state.account = null
   }
 
   function versionsFor(app: (typeof apps)[number]) {
@@ -1306,6 +1308,8 @@ export function createDemo(now: () => number = Date.now) {
         state.account = account
         account!.signedInAt = timestamp()
         profile.passwordSaved = Boolean(value.remember)
+        const currentDevice = devices.find((item) => item.current)
+        if (currentDevice) currentDevice.modelLocked = true
         return json(account)
       }
       case 'POST /admin/devices': {
@@ -1446,9 +1450,14 @@ export function createDemo(now: () => number = Date.now) {
       const target = devices.find((item) => item.id === id)
       if (!target) return failure('not_found', 404)
       const value = body as DeviceSettings
-      if (!validDeviceSettings(value)) return failure('invalid_device_settings', 400)
-      if (target.settings.model !== value.model) rotateDeviceIdentity(target, value.model)
-      else target.modelName = deviceModelName(value.model)
+      if (
+        !validDeviceSettings(value) ||
+        (target.modelLocked && target.settings.model !== value.model)
+      )
+        return failure('invalid_device_settings', 400)
+      if (target.settings.model !== value.model) {
+        target.modelName = deviceModelName(value.model)
+      }
       target.settings = { ...value }
       target.updatedAt = timestamp()
       return json(target)

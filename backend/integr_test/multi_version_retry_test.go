@@ -361,6 +361,7 @@ func TestSharedLibraryMixedOwnershipGroupingAndCreatedAtBump(t *testing.T) {
 		r := importRequest(t, ts.URL, b.csrf, name, raw)
 		r.Host = publicHost
 		r.Header.Set("Origin", "https://"+publicHost)
+		r.Header.Set("X-Session-Key", b.key)
 		return doImport(t, b.client, r, 201)
 	}
 

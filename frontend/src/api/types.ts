@@ -115,6 +115,7 @@ export interface State {
   storageError: string
   downloadsActive: boolean
   hostingCount: number
+  sessionLocked: boolean
   tables: Tables
   preferences: Preferences
 }
@@ -674,6 +675,7 @@ export interface DeviceSummary {
   settings: DeviceSettings
   updatedAt: string
   current: boolean
+  modelLocked: boolean
 }
 export interface DeviceModel {
   id: string

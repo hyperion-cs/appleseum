@@ -55,8 +55,12 @@ func TestMigration009To010AddsVersionPlatformsBitmask(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	scope := Scope{Owner: "owner"}
-	list, err := s.VersionList(ctx, "owner", 100)
+	var anch string
+	if err := s.conn.QueryRow("SELECT account_anch FROM app_version_lists WHERE app_id=100").Scan(&anch); err != nil {
+		t.Fatal(err)
+	}
+	scope := Scope{Owner: anch}
+	list, err := s.VersionList(ctx, anch, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,11 +69,11 @@ func TestMigration009To010AddsVersionPlatformsBitmask(t *testing.T) {
 		t.Fatalf("legacy row platforms = %#v (err=%v), want empty non-nil slice", page.Items, err)
 	}
 
-	list, err = s.SaveVersionList(ctx, "owner", 100, "2", []string{"1", "2"})
+	list, err = s.SaveVersionList(ctx, anch, 100, "2", []string{"1", "2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveVersionMetadata(ctx, "owner", 100, "1", applekit.VersionMetadata{
+	if err := s.SaveVersionMetadata(ctx, anch, 100, "1", applekit.VersionMetadata{
 		Version:   "1.0",
 		Build:     "10",
 		MinimumOs: "15.6",
@@ -77,7 +81,7 @@ func TestMigration009To010AddsVersionPlatformsBitmask(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveVersionMetadata(ctx, "owner", 100, "2", applekit.VersionMetadata{
+	if err := s.SaveVersionMetadata(ctx, anch, 100, "2", applekit.VersionMetadata{
 		Version:   "2.0",
 		Build:     "20",
 		MinimumOs: "17.0",

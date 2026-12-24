@@ -31,7 +31,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -48,14 +47,14 @@ func signedInAt(state wire.State) string {
 // testApple stands in for Apple: signIn plays a sign-in, open reopens a saved session.
 type testApple struct {
 	signIn func(ctx context.Context, login, password, code string) (account.Session, error)
-	open   func(db.Identity) (account.Session, error)
+	open   func(account.Identity) (account.Session, error)
 }
 
 func (f *testApple) SignIn(ctx context.Context, _ *applekit.Authenticator, login, password, code string) (account.Session, error) {
 	return f.signIn(ctx, login, password, code)
 }
 
-func (f *testApple) Open(_ *applekit.Authenticator, identity db.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
+func (f *testApple) Open(_ *applekit.Authenticator, identity account.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
 	return f.open(identity)
 }
 
@@ -73,10 +72,10 @@ func newTestServer(cfg server.Config) (*server.App, error) {
 				mu.Unlock()
 			}
 			return session, err
-		}, open: func(identity db.Identity) (account.Session, error) {
+		}, open: func(identity account.Identity) (account.Session, error) {
 			mu.Lock()
 			defer mu.Unlock()
-			if session := sessions[identity.Owner]; session != nil {
+			if session := sessions[identity.Dsid]; session != nil {
 				return session, nil
 			}
 			return nil, fmt.Errorf("synthetic session not registered")
@@ -252,8 +251,8 @@ func launch(t *testing.T, dir string, client *http.Client, artwork ...func(conte
 			return nil, applekit.ErrTwoFactorRequired
 		}
 		return &fakeApple{strings.Split(email, "@")[0]}, nil
-	}, open: func(record db.Identity) (account.Session, error) {
-		return &fakeApple{record.Owner}, nil
+	}, open: func(record account.Identity) (account.Session, error) {
+		return &fakeApple{record.Dsid}, nil
 	}}}
 	app, err := newTestServer(cfg)
 	if err != nil {
@@ -618,10 +617,10 @@ func TestDeleteAllExceedsSelectionLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("INSERT INTO accounts(id) VALUES('bulk')"); err != nil {
+	if _, err = tx.Exec("INSERT INTO accounts(anch,vault) VALUES('bulk',X'')"); err != nil {
 		t.Fatal(err)
 	}
-	insert, err := tx.Prepare("INSERT INTO packages(id,app_id,name,account_id,bundle,version,size,created_at) VALUES(?,?,?,?,?,?,?,?)")
+	insert, err := tx.Prepare("INSERT INTO packages(id,app_id,name,account_anch,bundle,version,size,created_at) VALUES(?,?,?,?,?,?,?,?)")
 	if err != nil {
 		t.Fatal(err)
 	}

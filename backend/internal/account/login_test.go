@@ -2,6 +2,8 @@ package account
 
 import (
 	"testing"
+
+	"appleseum/backend/internal/vault"
 )
 
 func TestNormalizeLogin(t *testing.T) {
@@ -24,7 +26,7 @@ func TestNormalizeLogin(t *testing.T) {
 		"7+0000000000":                             "7+0000000000",
 		"  ":                                       "",
 	} {
-		if got := NormalizeLogin(input); got != want {
+		if got := vault.NormalizeLogin(input); got != want {
 			t.Errorf("NormalizeLogin(%q) = %q; want %q", input, got, want)
 		}
 	}

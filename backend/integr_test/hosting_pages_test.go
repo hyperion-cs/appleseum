@@ -113,7 +113,7 @@ func TestHostingPagesSearchScopeAndStableCursors(t *testing.T) {
 	db := deviceDb(t, dir)
 	for i := 0; i < 23; i++ {
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
-		if _, err := db.Exec("INSERT INTO hostings(id,created_at,owner_id,owner_name) VALUES(?,'2026-11-10T12:00:00Z',?,?)", id, fmt.Sprintf("account:user%d", i/8), fmt.Sprintf("user%d@example.test", i/8)); err != nil {
+		if _, err := db.Exec("INSERT INTO hostings(id,created_at,owner_anch,owner_name) VALUES(?,'2026-11-10T12:00:00Z',?,?)", id, fmt.Sprintf("account:user%d", i/8), fmt.Sprintf("user%d@example.test", i/8)); err != nil {
 			t.Fatal(err)
 		}
 		for _, file := range []string{first.Id, second.Id} {

@@ -1,7 +1,6 @@
 package account
 
 import (
-	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
@@ -9,38 +8,14 @@ import (
 	"appleseum/backend/internal/fault"
 )
 
-func TestDrmKeySealOpenAndPortableFormat(t *testing.T) {
-	sessionKey := make([]byte, KeySize)
-	if _, err := rand.Read(sessionKey); err != nil {
-		t.Fatal(err)
-	}
+func TestDrmKeyPortableFormat(t *testing.T) {
 	secret := DrmKeySecret{
 		Dsid: 1_000_000_001,
 		User: 0x12345678,
-		Keys: []DrmKeyEntry{
+		Keys: []DrmKeyModel{
 			{KeyId: 2, ModelKey: [16]byte{2, 2, 2}},
 			{KeyId: 1, ModelKey: [16]byte{1, 1, 1}},
 		},
-	}
-
-	sealed, err := SealDrmKey(sessionKey, "local", "1000000001", secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opened, err := OpenDrmKey(sessionKey, "local", "1000000001", sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if opened.Dsid != secret.Dsid || opened.User != secret.User || len(opened.Keys) != 2 {
-		t.Fatalf("unexpected opened secret: %+v", opened)
-	}
-
-	wrongKey := make([]byte, KeySize)
-	if _, err := OpenDrmKey(wrongKey, "local", "1000000001", sealed); !errors.Is(err, ErrKey) {
-		t.Fatalf("expected ErrKey for wrong key, got %v", err)
-	}
-	if _, err := OpenDrmKey(sessionKey, "other-session", "1000000001", sealed); !errors.Is(err, ErrKey) {
-		t.Fatalf("expected ErrKey for wrong session AAD, got %v", err)
 	}
 
 	token, prettyJson, err := EncodePortableDrmKey(secret, "test@example.test")

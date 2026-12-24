@@ -8,6 +8,7 @@ import (
 	"crypto/cipher"
 	"crypto/md5"
 	"database/sql"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,7 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -152,14 +153,14 @@ func strconvParseTestOwner(owner string) (uint64, error) {
 	return n, nil
 }
 
-func (b *drmAppleBackend) Open(_ *applekit.Authenticator, identity db.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
+func (b *drmAppleBackend) Open(_ *applekit.Authenticator, identity account.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if s := b.sessions[identity.Owner]; s != nil {
+	if s := b.sessions[identity.Dsid]; s != nil {
 		return s, nil
 	}
-	s := &drmAppleSession{fakeApple: fakeApple{owner: identity.Owner}, backend: b}
-	b.sessions[identity.Owner] = s
+	s := &drmAppleSession{fakeApple: fakeApple{owner: identity.Dsid}, backend: b}
+	b.sessions[identity.Dsid] = s
 	return s, nil
 }
 
@@ -371,7 +372,7 @@ func TestDrmImportExportDeleteAndLivePrivVerification(t *testing.T) {
 	secretWrong := account.DrmKeySecret{
 		Dsid: 400_001,
 		User: 0x12345678,
-		Keys: []account.DrmKeyEntry{{KeyId: 5, ModelKey: [16]byte{0xff, 0xee, 0xdd}}},
+		Keys: []account.DrmKeyModel{{KeyId: 5, ModelKey: [16]byte{0xff, 0xee, 0xdd}}},
 	}
 	_, wrongJson, err := account.EncodePortableDrmKey(secretWrong, "Wrong Key")
 	if err != nil {
@@ -393,7 +394,7 @@ func TestDrmPublicSessionIsolationAndLogoutCleanup(t *testing.T) {
 	secret := account.DrmKeySecret{
 		Dsid: 500_001,
 		User: 0x11223344,
-		Keys: []account.DrmKeyEntry{{KeyId: 9, ModelKey: testModelKey()}},
+		Keys: []account.DrmKeyModel{{KeyId: 9, ModelKey: testModelKey()}},
 	}
 	token, _, err := account.EncodePortableDrmKey(secret, "Session A")
 	if err != nil {
@@ -444,7 +445,16 @@ func TestDrmPublicSessionIsolationAndLogoutCleanup(t *testing.T) {
 	var stateB wire.State
 	hB.request(t, "GET", "/api/state", nil, 200, &stateB)
 	hB.csrf = stateB.Csrf
-	hB.request(t, "GET", "/api/drm-keys", nil, 401, nil)
+	reqDrmB, _ := http.NewRequest("GET", h1.http.URL+"/api/drm-keys", nil)
+	reqDrmB.Header.Set("X-Session-Key", sessionKeyB)
+	respDrmB, err := clientB.Do(reqDrmB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respDrmB.Body.Close()
+	if respDrmB.StatusCode != 401 {
+		t.Fatalf("signed-out B GET /api/drm-keys = %d, want 401", respDrmB.StatusCode)
+	}
 	for _, codeVal := range []string{"", "123456"} {
 		wantStatus := 401
 		if codeVal != "" {
@@ -465,7 +475,19 @@ func TestDrmPublicSessionIsolationAndLogoutCleanup(t *testing.T) {
 		}
 	}
 	var listB wire.DrmKeyList
-	hB.request(t, "GET", "/api/drm-keys", nil, 200, &listB)
+	reqListB, _ := http.NewRequest("GET", h1.http.URL+"/api/drm-keys", nil)
+	reqListB.Header.Set("X-Session-Key", sessionKeyB)
+	respListB, err := clientB.Do(reqListB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer respListB.Body.Close()
+	if respListB.StatusCode != 200 {
+		t.Fatalf("GET /api/drm-keys B: got %d want 200", respListB.StatusCode)
+	}
+	if err := json.NewDecoder(respListB.Body).Decode(&listB); err != nil {
+		t.Fatal(err)
+	}
 	for _, item := range listB.Items {
 		if item.Dsid == "500001" {
 			t.Fatalf("public session B saw session A DRM key: %+v", listB.Items)
@@ -479,9 +501,13 @@ func TestDrmPublicSessionIsolationAndLogoutCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	var count int
-	if err := conn.QueryRow("SELECT count(*) FROM drm_keys WHERE dsid='500001'").Scan(&count); err != nil || count != 0 {
-		t.Fatalf("expected 0 drm_keys for 500001 after public logout, got %d (%v)", count, err)
+	var remaining []byte
+	if err := conn.QueryRow("SELECT vault FROM sessions WHERE vault IS NOT NULL AND id IN (SELECT id FROM sessions WHERE id!='local')").Scan(&remaining); err != nil && err != sql.ErrNoRows {
+		t.Fatal(err)
+	}
+	var nullCount int
+	if err := conn.QueryRow("SELECT count(*) FROM sessions WHERE id!='local' AND vault IS NULL AND expires_at=0").Scan(&nullCount); err != nil || nullCount != 1 {
+		t.Fatalf("expected 1 logged-out public session with vault=NULL, got %d (%v)", nullCount, err)
 	}
 }
 
@@ -496,12 +522,29 @@ func TestDrmUpgradeAutoFetchOnLocalStartupAndManualDeleteTombstone(t *testing.T)
 	}
 	h1.close()
 
-	// Simulate upgrading from a pre-DRM build: session exists, drm_keys row does not.
+	// Simulate upgrading from a pre-DRM build: session exists, DrmKeys slice is empty.
 	conn, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec("DELETE FROM drm_keys WHERE dsid='600001'"); err != nil {
+	var sealedSv []byte
+	if err := conn.QueryRow("SELECT vault FROM sessions WHERE id='local'").Scan(&sealedSv); err != nil {
+		t.Fatal(err)
+	}
+	localKey, err := vault.LoadLocalKey(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv, err := vault.OpenSessionVault(localKey, "local", sealedSv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv.DrmKeys = nil
+	updatedSv, err := vault.SealSessionVault(localKey, "local", sv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE sessions SET vault=? WHERE id='local'", updatedSv); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close()
@@ -587,7 +630,18 @@ func TestDrmUpgradeAutoFetchOnPublicUnlock(t *testing.T) {
 	h1 := launchDrmHarness(t, dir, true, backend)
 	doWithKey(h1.client, h1.http.URL, h1.csrf, "POST", "/api/login", wire.LoginRequest{Email: "700001@example.test", Password: "password-marker"}, 401, nil)
 	doWithKey(h1.client, h1.http.URL, h1.csrf, "POST", "/api/login", wire.LoginRequest{Email: "700001@example.test", Password: "password-marker", Code: "123456"}, 200, nil)
-	waitDrmStatus(t, h1, wire.DrmReady)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var p wire.ProfileSummary
+		doWithKey(h1.client, h1.http.URL, h1.csrf, "GET", "/api/profile", nil, 200, &p)
+		if p.Drm.Status == wire.DrmReady {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for DRM ready: %+v", p.Drm)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if backend.fetches.Load() != 1 {
 		t.Fatalf("expected 1 fetch after public login, got %d", backend.fetches.Load())
 	}
@@ -599,7 +653,25 @@ func TestDrmUpgradeAutoFetchOnPublicUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec("DELETE FROM drm_keys WHERE dsid='700001'"); err != nil {
+	var pubId string
+	var pubSealed []byte
+	if err := conn.QueryRow("SELECT id,vault FROM sessions WHERE id!='local' AND vault IS NOT NULL LIMIT 1").Scan(&pubId, &pubSealed); err != nil {
+		t.Fatal(err)
+	}
+	keyBytes, err := base64.RawURLEncoding.DecodeString(sessionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubSv, err := vault.OpenSessionVault(keyBytes, pubId, pubSealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubSv.DrmKeys = nil
+	newPubSealed, err := vault.SealSessionVault(keyBytes, pubId, pubSv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE sessions SET vault=? WHERE id=?", newPubSealed, pubId); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close()
@@ -608,36 +680,45 @@ func TestDrmUpgradeAutoFetchOnPublicUnlock(t *testing.T) {
 	if backend.fetches.Load() != 1 {
 		t.Fatalf("public mode should not fetch before client unlock, got %d", backend.fetches.Load())
 	}
-	// Passive noKey request keeps fetches at 1.
-	var profile wire.ProfileSummary
+	// Keyless GET /api/profile is rejected with 401 session_key_required and does not trigger fetch.
 	reqProfile, _ := http.NewRequest("GET", h2.http.URL+"/api/profile", nil)
 	resp, err := clientA.Do(reqProfile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 200 || backend.fetches.Load() != 1 {
-		t.Fatalf("passive profile status=%d fetches=%d", resp.StatusCode, backend.fetches.Load())
+	if resp.StatusCode != 401 || backend.fetches.Load() != 1 {
+		t.Fatalf("keyless profile status=%d fetches=%d, want 401 and 1", resp.StatusCode, backend.fetches.Load())
 	}
 
 	// First keyOffered request carrying X-Session-Key triggers auto-fetch in background.
 	doWithKey(clientA, h2.http.URL, csrfA, "GET", "/api/library/details/01900000-0000-7000-8000-000000000001", nil, 404, nil)
-	hA := &harness{http: h2.http, client: clientA, csrf: csrfA}
-	waitDrmStatus(t, hA, wire.DrmReady)
+	deadline2 := time.Now().Add(3 * time.Second)
+	for {
+		var p wire.ProfileSummary
+		doWithKey(clientA, h2.http.URL, csrfA, "GET", "/api/profile", nil, 200, &p)
+		if p.Drm.Status == wire.DrmReady {
+			break
+		}
+		if time.Now().After(deadline2) {
+			t.Fatalf("timed out waiting for DRM ready after unlock: %+v", p.Drm)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if backend.fetches.Load() != 2 {
 		t.Fatalf("expected auto-fetch on public unlock, got fetches=%d", backend.fetches.Load())
 	}
 
 	// Deleting key creates tombstone that prevents re-fetch across server restarts.
-	hA.request(t, "DELETE", "/api/drm-keys/700001", nil, 204, nil)
+	doWithKey(clientA, h2.http.URL, csrfA, "DELETE", "/api/drm-keys/700001", nil, 204, nil)
 	h2.close()
 
 	h3 := launchDrmHarness(t, dir, true, backend)
 	defer h3.close()
 	doWithKey(clientA, h3.http.URL, csrfA, "GET", "/api/library/details/01900000-0000-7000-8000-000000000001", nil, 404, nil)
 	time.Sleep(50 * time.Millisecond)
-	hA3 := &harness{http: h3.http, client: clientA, csrf: csrfA}
-	hA3.request(t, "GET", "/api/profile", nil, 200, &profile)
+	var profile wire.ProfileSummary
+	doWithKey(clientA, h3.http.URL, csrfA, "GET", "/api/profile", nil, 200, &profile)
 	if profile.Drm.Status != wire.DrmAbsent || backend.fetches.Load() != 2 {
 		t.Fatalf("deleted public key was re-fetched after restart: status=%+v fetches=%d", profile.Drm, backend.fetches.Load())
 	}

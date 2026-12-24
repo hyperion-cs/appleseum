@@ -147,6 +147,7 @@ export async function fakeApi(
       settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
       updatedAt: '2026-10-25T10:00:00Z',
       current: true,
+      modelLocked: signed,
     },
   ]
   const overrides: StateOverrides = {}
@@ -305,6 +306,7 @@ export async function fakeApi(
         settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
         updatedAt: '2026-10-25T10:05:00Z',
         current: false,
+        modelLocked: false,
       }
       virtualDevices = [created, ...virtualDevices]
       await route.fulfill({ status: 201, json: created })
@@ -358,6 +360,7 @@ export async function fakeApi(
             settings: { ...entry.settings },
             updatedAt: '2026-10-25T10:06:00Z',
             current: false,
+            modelLocked: false,
           }
           virtualDevices = [item, ...virtualDevices]
           imported.push(item)
@@ -423,14 +426,12 @@ export async function fakeApi(
         return
       }
       const next = request.postDataJSON() as DeviceSummary['settings']
+      if (target.modelLocked && target.settings.model !== next.model) {
+        await route.fulfill({ status: 400, json: { code: 'invalid_device_settings' } })
+        return
+      }
       if (target.settings.model !== next.model) {
-        deviceSeq += 1
-        const nextUid =
-          `00000000-0000-4000-8000-${String(deviceSeq).padStart(12, '0')}`.toUpperCase()
-        target.deviceId = nextUid
-        target.guid = nextUid.replaceAll('-', '').slice(0, 12)
         target.modelName = modelNameOf(next.model)
-        if (target.current) signed = false
       }
       target.settings = { ...next }
       target.updatedAt = '2026-10-25T10:07:00Z'

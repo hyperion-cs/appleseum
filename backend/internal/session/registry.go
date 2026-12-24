@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"hash/fnv"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/vault"
 )
 
 const (
@@ -23,8 +25,8 @@ const (
 	maxActiveWorkspaces  = 1_024
 	sweepInterval        = time.Minute
 	workspaceIdleTimeout = 15 * time.Minute
-	localId              = "local"
 	maxAdmissionAttempts = 2
+	lockStripes          = 64
 )
 
 type Config struct {
@@ -55,9 +57,10 @@ type Registry struct {
 	rootPassword string
 	local        *Workspace
 
-	mu         sync.Mutex
-	workspaces map[string]*Workspace
-	devices    map[string]lock
+	mu           sync.Mutex
+	workspaces   map[string]*Workspace
+	accountLocks [lockStripes]lock
+	dsidLocks    [lockStripes]lock
 }
 
 // New prepares the registry. In local mode it opens the only workspace and
@@ -66,7 +69,11 @@ func New(ctx context.Context, cfg Config, s *db.Db, lib *library.Service) (*Regi
 	if cfg.Apple == nil {
 		cfg.Apple = account.AppleKit{}
 	}
-	r := &Registry{cfg: cfg, db: s, library: lib, workspaces: make(map[string]*Workspace), devices: make(map[string]lock)}
+	r := &Registry{cfg: cfg, db: s, library: lib, workspaces: make(map[string]*Workspace)}
+	for i := range lockStripes {
+		r.accountLocks[i] = newLock()
+		r.dsidLocks[i] = newLock()
+	}
 	r.ctx, r.cancel = context.WithCancel(ctx)
 	r.wg.Go(r.recoverTransfers)
 	if cfg.Public {
@@ -76,17 +83,21 @@ func New(ctx context.Context, cfg Config, s *db.Db, lib *library.Service) (*Regi
 	}
 	required, err := s.HasLocalSecrets(ctx)
 	if err == nil {
-		r.localKey, err = account.LoadLocalKey(s.Directory(), required)
+		r.localKey, err = vault.LoadLocalKey(s.Directory(), required)
 	}
 	if err == nil {
 		err = s.EnsureLocalSession(ctx, account.RandomToken())
 	}
 	if err == nil {
-		r.local, err = r.workspace(ctx, localId)
+		r.local, err = r.workspace(ctx, db.LocalSessionId)
 	}
 	if err == nil {
-		var release func()
-		if release, err = r.local.Acquire(ctx, nil); err == nil {
+		release, locked, acqErr := r.local.Acquire(ctx, nil)
+		if acqErr != nil {
+			err = acqErr
+		} else if locked {
+			err = vault.ErrKey
+		} else {
 			release()
 		}
 	}
@@ -176,7 +187,6 @@ func (r *Registry) workspace(ctx context.Context, id string) (*Workspace, error)
 	if full {
 		return nil, errors.New("too many active browser sessions")
 	}
-	// Storage is read outside the registry lock; a concurrent start of the same session wins or loses whole.
 	w, err := r.open(ctx, id)
 	if err != nil {
 		return nil, err
@@ -208,19 +218,6 @@ func (r *Registry) open(ctx context.Context, id string) (*Workspace, error) {
 	w.ctx, w.cancel = context.WithCancel(r.ctx)
 	w.accountCtx, w.accountCancel = context.WithCancel(w.ctx)
 	w.catalog.status = catalogIdle
-	w.device = r.db.Device(saved.Device, id)
-	if err = w.renewAuthenticator(); err != nil {
-		w.cancel()
-		return nil, err
-	}
-	record, err := r.db.ReadSession(ctx, id)
-	switch {
-	case err == nil:
-		w.identity = &record.Identity
-	case !fault.Is(err, fault.NotFound):
-		w.cancel()
-		return nil, err
-	}
 	return w, nil
 }
 
@@ -234,7 +231,6 @@ func (r *Registry) all() []*Workspace {
 	return all
 }
 
-// remove takes a workspace out of the registry if it is still the registered one.
 func (r *Registry) remove(w *Workspace) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -245,26 +241,42 @@ func (r *Registry) remove(w *Workspace) bool {
 	return true
 }
 
-// deviceLock serializes Apple operations of every workspace that shares a device.
-func (r *Registry) deviceLock(id string) lock {
-	if id == "" {
-		return newLock()
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	l := r.devices[id]
-	if l == nil {
-		l = newLock()
-		r.devices[id] = l
-	}
-	return l
+func stripeIndex(key string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return int(h.Sum32() % lockStripes)
 }
 
-// deviceReplaced signs out every workspace that used a device whose identity changed.
-func (r *Registry) deviceReplaced(deviceId string) {
-	for _, w := range r.all() {
-		w.deviceReplaced(deviceId)
+// accountLock serializes Apple operations and accountVault updates for one accountAnch.
+func (r *Registry) accountLock(anch string) lock {
+	if anch == "" {
+		return newLock()
 	}
+	return r.accountLocks[stripeIndex(anch)]
+}
+
+// dsidLock serializes first-ever login lookup and anchor assignment for one Apple DSID.
+func (r *Registry) dsidLock(dsid string) lock {
+	if dsid == "" {
+		return newLock()
+	}
+	return r.dsidLocks[stripeIndex(dsid)]
+}
+
+// deviceInUse reports whether another live workspace of anch currently uses deviceId.
+func (r *Registry) deviceInUse(anch, deviceId, exceptSessionId string) bool {
+	for _, w := range r.all() {
+		if w.Id == exceptSessionId {
+			continue
+		}
+		w.mu.Lock()
+		match := w.identity != nil && w.identity.Anch == anch && w.identity.DeviceId == deviceId
+		w.mu.Unlock()
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Registry) sweep() {
@@ -288,8 +300,6 @@ func (r *Registry) sweep() {
 	}
 }
 
-// evictIdle stops workspaces nobody uses. The browser session stays in the
-// database; its next request starts a workspace again.
 func (r *Registry) evictIdle(now time.Time) {
 	for _, w := range r.all() {
 		if w.evictIfIdle(now) {
@@ -298,7 +308,6 @@ func (r *Registry) evictIdle(now time.Time) {
 	}
 }
 
-// revoke ends a browser session unless it was renewed after the given moment.
 func (r *Registry) revoke(id string, before time.Time) {
 	revoked, err := r.db.RevokeSession(context.WithoutCancel(r.ctx), id, before)
 	if err != nil || !revoked {
@@ -314,20 +323,15 @@ func (r *Registry) revoke(id string, before time.Time) {
 	}
 }
 
-// retire stops a workspace that left the registry and, once its requests and
-// goroutines end, wipes what it kept in memory.
 func (r *Registry) retire(w *Workspace) {
 	w.stop()
 	r.wg.Go(w.release)
 }
 
-// BeginShutdown cancels active work; requests already admitted may still finish.
 func (r *Registry) BeginShutdown() { r.cancel() }
 
-// Close stops every workspace and waits for their work to end; later calls do nothing.
 func (r *Registry) Close() { r.closed.Do(r.close) }
 
-// Busy reports whether any workspace has active requests, sign-in/catalog/DRM work, or queued downloads.
 func (r *Registry) Busy(ctx context.Context) bool {
 	for _, w := range r.all() {
 		if w.busy() {

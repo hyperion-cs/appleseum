@@ -135,17 +135,17 @@ func seedHostings(t *testing.T, conn *sql.DB, dir string) []string {
 		t.Fatal(err)
 	}
 	for _, query := range []string{
-		"INSERT INTO accounts(id) VALUES('fixture')",
-		fmt.Sprintf("INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,minimum_os,size) VALUES('%s','fixture',1,'Fixture','2026-11-09','test.fixture','1','1.0','15.0',%d)", lifecyclePackage, len(lifecyclePayload)),
-		"INSERT INTO sessions(id,scope,csrf) VALUES('first','public','fixture'),('second','public','fixture')",
+		"INSERT INTO accounts(anch,vault) VALUES('fixture',X'')",
+		fmt.Sprintf("INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version,display_version,minimum_os,size) VALUES('%s','fixture',1,'Fixture','2026-11-09','test.fixture','1','1.0','15.0',%d)", lifecyclePackage, len(lifecyclePayload)),
+		"INSERT INTO sessions(id,csrf) VALUES('first','fixture'),('second','fixture')",
 	} {
 		if _, err := conn.Exec(query); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ids := []string{db.NewId(), db.NewId()}
-	for i, session := range []string{"first", "second"} {
-		if _, err := conn.Exec("INSERT INTO hostings(id,created_at,creator_session_id) VALUES(?,'2026-11-09',?)", ids[i], session); err != nil {
+	for i := range []string{"first", "second"} {
+		if _, err := conn.Exec("INSERT INTO hostings(id,created_at) VALUES(?,'2026-11-09')", ids[i]); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := conn.Exec("INSERT INTO hosting_packages(hosting_id,package_id) VALUES(?,?)", ids[i], lifecyclePackage); err != nil {
@@ -188,7 +188,7 @@ func TestStartupDiscardsHostingsLeftByInterruptedShutdown(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		t.Run(fmt.Sprintf("public=%t", public), func(t *testing.T) {
 			dir := dataDir(t)
-			s, err := db.Open(dir)
+			s, err := db.OpenWith(dir, db.OpenOptions{Public: public})
 			if err != nil {
 				t.Fatal(err)
 			}

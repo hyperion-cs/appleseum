@@ -167,7 +167,7 @@ func New(cfg Config) (app *App, err error) {
 	if a.lock, err = lockDataDir(cfg.DataDir, cfg.Ish); err != nil {
 		return nil, err
 	}
-	if a.db, err = db.Open(cfg.DataDir); err != nil {
+	if a.db, err = db.OpenWith(cfg.DataDir, db.OpenOptions{Public: cfg.Public}); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())

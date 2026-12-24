@@ -2,20 +2,20 @@ package integration_test
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
+	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
 	"appleseum/backend/internal/db"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -31,19 +31,38 @@ func deviceDb(t *testing.T, dir string) *sql.DB {
 
 func storedDeviceRecord(t *testing.T, dir string) applekit.DeviceRecord {
 	t.Helper()
-	var d applekit.DeviceRecord
-	var uuid []byte
-	var routing string
-	if err := deviceDb(t, dir).QueryRow("SELECT uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront FROM devices WHERE id=(SELECT device_id FROM sessions WHERE id='local')").Scan(&uuid, &d.LocalUser, &d.Settings.Model, &d.Settings.OsVersion, &d.Settings.Language, &d.Settings.Locale, &d.Settings.ComplianceId, &d.Settings.TimeZone, &d.IdmsGeneration, &d.Idms, &routing, &d.Amd, &d.Storefront); err != nil {
-		t.Fatal(err)
-	}
-	copy(d.Uuid[:], uuid)
-	var err error
-	d.Routing, err = strconv.ParseUint(routing, 10, 64)
+	key, err := vault.LoadLocalKey(dir, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return d
+	defer clear(key)
+	sv, ok := localSessionVault(t, dir)
+	if !ok {
+		t.Fatal("local session vault missing")
+	}
+	defer sv.Clear()
+	for _, entry := range sv.GuestDevices {
+		if entry.Id == sv.DeviceId {
+			return entry.Clone().Record
+		}
+	}
+	if sv.Auth != nil {
+		var sealedAv []byte
+		if err := deviceDb(t, dir).QueryRow("SELECT vault FROM accounts WHERE anch=?", sv.Auth.AccountAnch).Scan(&sealedAv); err != nil {
+			t.Fatal(err)
+		}
+		av, err := vault.OpenAccountVault(key, sv.Auth.AccountAnch, sealedAv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range av.Devices {
+			if entry.Id == sv.DeviceId {
+				return entry.Clone().Record
+			}
+		}
+	}
+	t.Fatalf("active device %q not found in local vaults", sv.DeviceId)
+	return applekit.DeviceRecord{}
 }
 
 func storedDeviceState(t *testing.T, dir string) []byte {
@@ -86,19 +105,25 @@ func seedDevice(t *testing.T, dir string, settings applekit.DeviceSettings) appl
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx, err := deviceDb(t, dir).Begin()
+	key, err := vault.LoadLocalKey(dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer clear(key)
 	deviceId := db.NewId()
-	if err = db.WriteDevice(context.Background(), tx, deviceId, *seed.record); err != nil {
+	sv := vault.SessionVault{
+		DeviceId: deviceId,
+		GuestDevices: []vault.DeviceEntry{{
+			Id:        deviceId,
+			Record:    *seed.record,
+			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		}},
+	}
+	sealedSv, err := vault.SealSessionVault(key, "local", sv)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.Exec("UPDATE sessions SET device_id=? WHERE id='local'", deviceId); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
+	if _, err := deviceDb(t, dir).Exec("UPDATE sessions SET vault=? WHERE id='local'", sealedSv); err != nil {
 		t.Fatal(err)
 	}
 	return profile
@@ -129,13 +154,17 @@ func storedDeviceProfile(t *testing.T, dir string) applekit.DeviceProfile {
 
 func assertNoStoredDevice(t *testing.T, dir string) {
 	t.Helper()
+	sv, ok := localSessionVault(t, dir)
+	if ok && (len(sv.GuestDevices) > 0 || sv.DeviceId != "") {
+		t.Fatalf("unexpected guest device state: %+v", sv)
+	}
 	var count int
-	if err := deviceDb(t, dir).QueryRow("SELECT COUNT(*) FROM devices").Scan(&count); err != nil || count != 0 {
-		t.Fatal("unexpected device state", count, err)
+	if err := deviceDb(t, dir).QueryRow("SELECT COUNT(*) FROM accounts").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("unexpected account state: count=%d err=%v", count, err)
 	}
 }
 
-func TestSqliteDeviceIdentityIsUniqueAndResetRestoresDefaults(t *testing.T) {
+func TestSqliteDeviceIdentityIsUniqueAndModelLocking(t *testing.T) {
 	var previous wire.DeviceSummary
 	for range 2 {
 		dir := t.TempDir()
@@ -149,6 +178,9 @@ func TestSqliteDeviceIdentityIsUniqueAndResetRestoresDefaults(t *testing.T) {
 		if first.DeviceId == previous.DeviceId || first.Guid == previous.Guid {
 			t.Fatal("independent databases shared a device")
 		}
+		if first.ModelLocked {
+			t.Fatalf("fresh unprovisioned device should have modelLocked=false: %+v", first)
+		}
 		before := storedDeviceState(t, dir)
 		h.close()
 		h = adminHarness(t, dir, true)
@@ -156,9 +188,38 @@ func TestSqliteDeviceIdentityIsUniqueAndResetRestoresDefaults(t *testing.T) {
 		if len(list.Items) != 1 || !bytes.Equal(before, storedDeviceState(t, dir)) || list.Items[0].Settings != first.Settings || list.Items[0].Id != first.Id {
 			t.Fatal("initial profile changed after restart")
 		}
-		settings := first.Settings
+		// Changing model on an unprovisioned device succeeds without rotating identity.
+		alt := first.Settings
+		foundAlt := false
+		for _, m := range list.Models {
+			if m.Id == first.Settings.Model {
+				continue
+			}
+			for _, v := range list.OsVersions {
+				candidate := alt
+				candidate.Model = m.Id
+				candidate.OsVersion = v.Version
+				if parsed, err := account.AppleSettings(candidate); err == nil && applekit.ValidDeviceSettings(parsed) {
+					alt = candidate
+					foundAlt = true
+					break
+				}
+			}
+			if foundAlt {
+				break
+			}
+		}
+		if !foundAlt {
+			t.Fatal("no alternate compatible device model found")
+		}
+		var remodeled wire.DeviceSummary
+		h.request(t, "PUT", "/api/admin/devices/"+first.Id, alt, 200, &remodeled)
+		if remodeled.DeviceId != first.DeviceId || remodeled.Guid != first.Guid || remodeled.Settings != alt || remodeled.ModelLocked {
+			t.Fatalf("unexpected remodeled device: %+v", remodeled)
+		}
+		settings := remodeled.Settings
 		for _, v := range list.OsVersions {
-			if v.Version == first.Settings.OsVersion {
+			if v.Version == remodeled.Settings.OsVersion {
 				continue
 			}
 			candidate := settings
@@ -168,10 +229,12 @@ func TestSqliteDeviceIdentityIsUniqueAndResetRestoresDefaults(t *testing.T) {
 				break
 			}
 		}
+		settings.Locale = "en-GB"
+		settings.TimeZone = "Europe/London"
 		var matching wire.DeviceSummary
 		h.request(t, "PUT", "/api/admin/devices/"+first.Id, settings, 200, &matching)
 		if matching.DeviceId != first.DeviceId || matching.Guid != first.Guid {
-			t.Fatal("OS-only update replaced device identity")
+			t.Fatal("settings update replaced device identity")
 		}
 		var created, activated wire.DeviceSummary
 		h.request(t, "POST", "/api/admin/devices", nil, 201, &created)

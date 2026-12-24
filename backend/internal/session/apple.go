@@ -4,29 +4,25 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
 
 	"appleseum/backend/internal/account"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/rawlog"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
 const (
-	signInTimeout = 2 * time.Minute
-	// After an automatic sign-in, successful or not, the next one waits this long.
+	signInTimeout  = 2 * time.Minute
 	reauthInterval = time.Minute
 )
 
-// call runs one Apple operation; the caller holds the apple lock. When Apple
-// rejects the session, it signs in once with the remembered password and
-// repeats the operation. Network failures never trigger a sign-in.
-//
-// It returns a fault code when the account needs the user's attention, and
-// Apple's own error otherwise.
+type httpRoundTripper = http.RoundTripper
+
 func (w *Workspace) call(ctx context.Context, action func(account.Session) error) error {
 	return w.callWithAuth(ctx, func(_ *applekit.Authenticator, session account.Session) error {
 		return action(session)
@@ -71,7 +67,7 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 	defer w.setReauth(false)
 	authCtx, cancel := context.WithTimeout(ctx, signInTimeout)
 	defer cancel()
-	e = w.authenticate(authCtx, wire.LoginRequest{Email: identity.Account.Email, Password: password}, identity.Owner)
+	e = w.authenticate(authCtx, wire.LoginRequest{Email: identity.Login, Password: password, Remember: true}, identity.Dsid, identity)
 	endReauth()
 	if e != nil {
 		code := account.LoginFailure(e)
@@ -89,8 +85,6 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 	}
 	if err = w.performWithAuth(ctx, action); errors.Is(err, applekit.ErrSessionExpired) {
 		rawlog.Log("auth reauth code=%s still_expired=true error=%s", fault.ReauthenticationFailed, rawlog.Error(err))
-		// A fresh sign-in did not restore access: ask the user instead of
-		// signing in again from the next poll or queued job.
 		w.mu.Lock()
 		w.login.required, w.login.err = true, fault.ReauthenticationFailed
 		w.mu.Unlock()
@@ -116,41 +110,86 @@ func (w *Workspace) perform(ctx context.Context, action func(account.Session) er
 	})
 }
 
-// performWithAuth opens the saved session on its device, runs the action with the
-// locked authenticator and session, and saves what the session changed.
 func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.Authenticator, account.Session) error) error {
 	defer rawlog.Begin("apple call")()
-	deviceId, err := w.r.db.SessionDevice(ctx, w.Id)
-	if err != nil {
-		return fault.Of(err)
+	sessionKey := w.sessionKey()
+	defer clear(sessionKey)
+	if len(sessionKey) != vault.KeySize {
+		return fault.SessionKeyRequired
 	}
 	w.mu.Lock()
-	if deviceId != w.device.Id() {
-		w.device = w.r.db.Device(deviceId, w.Id)
-		err = w.renewAuthenticator()
+	if w.identity == nil {
+		w.mu.Unlock()
+		return fault.SignInRequired
 	}
-	epoch := w.accountCtx
+	anch := w.identity.Anch
+	deviceId := w.identity.DeviceId
+	innerKey := w.innerKeyFor(w.identity.AvInnerKey)
 	w.mu.Unlock()
-	if err != nil {
-		return fault.Of(err)
-	}
-	device := w.r.deviceLock(deviceId)
-	if err = device.Lock(ctx); err != nil {
+	defer clear(innerKey)
+
+	acctLock := w.r.accountLock(anch)
+	if err := acctLock.Lock(ctx); err != nil {
 		return err
 	}
-	defer device.Unlock()
-	session, err := w.open(ctx)
+	av, err := w.openAccountVault(ctx, anch, innerKey)
+	if err != nil {
+		acctLock.Unlock()
+		return fault.Of(err)
+	}
+	idx := findDeviceIndex(av.Devices, deviceId)
+	if idx < 0 {
+		av.Clear()
+		acctLock.Unlock()
+		return applekit.ErrSessionExpired
+	}
+	deviceRec := cloneDeviceRecord(av.Devices[idx].Record)
+	av.Clear()
+	acctLock.Unlock()
+
+	w.sessionVaultMu.Lock()
+	sv, hasVault, err := w.openSessionVault(ctx, sessionKey)
+	w.sessionVaultMu.Unlock()
 	if err != nil {
 		return fault.Of(err)
 	}
+	defer sv.Clear()
+	if !hasVault || sv.Auth == nil || sv.Auth.AccountAnch != anch {
+		return fault.SignInRequired
+	}
+	store := newMemoryDeviceStore(deviceRec, true)
+	defer store.Clear()
+
 	w.mu.Lock()
-	auth := w.auth
+	epoch := w.accountCtx
+	transport := w.transport
+	var rt httpRoundTripper
+	if transport != nil {
+		rt = transport.Transport
+	}
 	w.mu.Unlock()
+
+	auth, err := applekit.NewAuthenticator(applekit.AuthenticatorOptions{Store: store, Transport: rt})
+	if err != nil {
+		return fault.Of(err)
+	}
+	identity := account.Identity{
+		Anch:       sv.Auth.AccountAnch,
+		Dsid:       sv.Auth.Dsid,
+		Login:      sv.Auth.Login,
+		Name:       sv.Auth.Name,
+		Parameters: sv.Auth.Parameters,
+		DeviceId:   sv.DeviceId,
+	}
+	session, err := w.r.cfg.Apple.Open(auth, identity, applekit.SessionSecrets{PasswordToken: sv.Auth.PasswordToken, Cookies: sv.Auth.Cookies}, transport)
+	if err != nil {
+		return fault.Of(err)
+	}
 	err = action(auth, session)
-	saveErr := w.save(ctx, session, epoch)
+	saveErr := w.saveAfterCall(ctx, sessionKey, anch, innerKey, deviceId, auth, store, session, epoch)
 	w.mu.Lock()
-	if transport := account.Release(session); transport != nil {
-		w.transport = transport
+	if tr := account.Release(session); tr != nil {
+		w.transport = tr
 	}
 	w.mu.Unlock()
 	if saveErr != nil {
@@ -160,107 +199,104 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 	return err
 }
 
-func (w *Workspace) open(ctx context.Context) (account.Session, error) {
-	record, err := w.r.db.ReadSession(ctx, w.Id)
-	if err != nil {
-		return nil, err
-	}
-	key := w.sessionKey()
-	defer clear(key)
-	secrets, err := account.Open(key, w.Id, record.Sealed)
-	if err != nil {
-		return nil, err
-	}
-	defer secrets.Clear()
-	w.mu.Lock()
-	auth, transport := w.auth, w.transport
-	w.mu.Unlock()
-	return w.r.cfg.Apple.Open(auth, record.Identity, applekit.SessionSecrets{PasswordToken: secrets.PasswordToken, Cookies: secrets.Cookies}, transport)
-}
-
-// save stores the session's renewed secrets, in one transaction with the
-// device registration a live session may have changed. An account that left
-// meanwhile is not written back.
-func (w *Workspace) save(ctx context.Context, session account.Session, epoch context.Context) error {
+func (w *Workspace) saveAfterCall(ctx context.Context, sessionKey []byte, anch string, innerKey []byte, deviceId string, auth *applekit.Authenticator, store *memoryDeviceStore, session account.Session, epoch context.Context) error {
 	ctx = context.WithoutCancel(ctx)
+	acctLock := w.r.accountLock(anch)
+	if err := acctLock.Lock(ctx); err != nil {
+		return err
+	}
+	defer acctLock.Unlock()
+	w.sessionVaultMu.Lock()
+	defer w.sessionVaultMu.Unlock()
+
 	w.mu.Lock()
-	current, device, auth := w.accountCtx == epoch && epoch.Err() == nil, w.device, w.auth
+	current := w.accountCtx == epoch && epoch.Err() == nil
 	w.mu.Unlock()
 	if !current {
 		return nil
 	}
-	password, err := w.rememberedPassword(ctx)
-	if err != nil {
-		return err
-	}
-	write, err := w.seal(session, password)
-	if err != nil {
-		return err
-	}
-	device.SaveWith(&write)
-	err = account.Register(auth, session)
-	if committed := device.SaveWith(nil); err != nil || committed {
-		return err
-	}
-	return write.Commit(ctx, w.r.db)
-}
+	_ = account.Register(auth, session)
 
-func (w *Workspace) seal(session account.Session, password string) (db.SessionWrite, error) {
+	sv, _, err := w.openSessionVault(ctx, sessionKey)
+	if err != nil {
+		return err
+	}
+	defer sv.Clear()
+	if sv.Auth == nil || sv.Auth.AccountAnch != anch {
+		return nil
+	}
+
 	secrets, err := session.SessionSecrets()
 	if err != nil {
-		return db.SessionWrite{}, err
+		return err
 	}
 	defer func() {
 		secrets.PasswordToken = ""
 		clear(secrets.Cookies)
 	}()
-	key := w.sessionKey()
-	defer clear(key)
-	sealed, err := account.Seal(key, w.Id, account.Secrets{Password: password, PasswordToken: secrets.PasswordToken, Cookies: secrets.Cookies})
-	return db.SessionWrite{Id: w.Id, Parameters: session.SessionParameters(), Sealed: sealed, PasswordSaved: password != ""}, err
-}
 
-func (w *Workspace) passwordSaved(ctx context.Context) bool {
-	if saved, err := w.r.db.SessionPasswordSaved(ctx, w.Id); err == nil && saved {
-		return true
+	params := session.SessionParameters()
+	sv.Auth.PasswordToken = secrets.PasswordToken
+	sv.Auth.Cookies = secrets.Cookies
+	sv.Auth.Parameters = params
+	sealedSv, err := vault.SealSessionVault(sessionKey, w.Id, sv)
+	if err != nil {
+		return err
 	}
-	// Legacy local sessions upgraded from schema v1 may already store a password in sealed secrets.
-	if !w.r.cfg.Public && len(w.r.localKey) == account.KeySize {
-		if sealed, err := w.r.db.SealedSession(ctx, w.Id); err == nil && len(sealed) > 0 {
-			if secrets, err := account.Open(w.r.localKey, w.Id, sealed); err == nil {
-				hasPassword := secrets.Password != ""
-				secrets.Clear()
-				if hasPassword {
-					return true
-				}
-			}
+
+	av, err := w.openAccountVault(ctx, anch, innerKey)
+	if err != nil {
+		return err
+	}
+	defer av.Clear()
+	if idx := findDeviceIndex(av.Devices, deviceId); idx >= 0 {
+		merged, changed := store.mergeInto(av.Devices[idx].Record)
+		if changed {
+			av.Devices[idx].Record = merged
+			av.Devices[idx].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		}
 	}
-	return false
+	sealedAv, err := vault.SealAccountVault(innerKey, anch, av)
+	if err != nil {
+		return err
+	}
+	if err := w.r.db.CommitAppleSave(ctx, anch, sealedAv, w.Id, sealedSv, false); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	if w.identity != nil && w.identity.Anch == anch {
+		w.identity.Parameters = params
+	}
+	w.mu.Unlock()
+	return nil
 }
 
-// rememberedPassword is the password saved at sign-in, or "" when the user chose not to save it.
+func (w *Workspace) passwordSaved() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.identity != nil && w.identity.PasswordSaved
+}
+
 func (w *Workspace) rememberedPassword(ctx context.Context) (string, error) {
-	sealed, err := w.r.db.SealedSession(ctx, w.Id)
-	if err != nil || len(sealed) == 0 {
+	sessionKey := w.sessionKey()
+	defer clear(sessionKey)
+	if len(sessionKey) != vault.KeySize {
+		return "", fault.SessionKeyRequired
+	}
+	sv, hasVault, err := w.openSessionVault(ctx, sessionKey)
+	if err != nil || !hasVault || sv.Auth == nil {
 		return "", err
 	}
-	key := w.sessionKey()
-	defer clear(key)
-	secrets, err := account.Open(key, w.Id, sealed)
-	pw := secrets.Password
-	secrets.Clear()
-	return pw, err
+	pw := sv.Auth.Password
+	sv.Clear()
+	return pw, nil
 }
 
-// appleFailure names an error of call for the client. A session Apple no
-// longer accepts, with no password to renew it, signs the account out.
 func (w *Workspace) appleFailure(ctx context.Context, err error) fault.Code {
 	var code fault.Code
 	switch {
 	case errors.As(err, &code):
 		return code
-	// Purchase history has its own authorization; its refusal says nothing about the store session.
 	case applekit.IsPurchaseHistoryAuthentication(err):
 		return fault.PurchaseHistoryAuthentication
 	case !errors.Is(err, applekit.ErrSessionExpired):
@@ -268,14 +304,32 @@ func (w *Workspace) appleFailure(ctx context.Context, err error) fault.Code {
 	}
 	w.mu.Lock()
 	signedIn := w.identity != nil
+	expiredAnch := ""
 	if signedIn {
+		expiredAnch = w.identity.Anch
 		w.accountCancel()
+		w.identity.Clear()
 		w.identity = nil
 		w.catalog.status, w.catalog.err = wire.CatalogFailed, fault.SessionExpired
+		w.drm.autoCheckedDsid = ""
+		w.drm.lastStatus = ""
+		w.drm.lastError = ""
+		w.clearLoginStageLocked()
 	}
 	w.mu.Unlock()
 	if signedIn {
-		w.r.cfg.Report("session_expire", w.r.db.ForgetSecrets(context.WithoutCancel(ctx), w.Id))
+		sessionKey := w.sessionKey()
+		defer clear(sessionKey)
+		if len(sessionKey) == vault.KeySize {
+			editErr := w.editSessionVault(context.WithoutCancel(ctx), sessionKey, func(sv *vault.SessionVault) (bool, error) {
+				if sv.Auth == nil || sv.Auth.AccountAnch != expiredAnch {
+					return false, nil
+				}
+				sv.ClearAuth(w.r.cfg.Public)
+				return true, nil
+			})
+			w.r.cfg.Report("session_expire", editErr)
+		}
 	}
 	return fault.SessionExpired
 }

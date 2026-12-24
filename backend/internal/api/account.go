@@ -2,15 +2,18 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/wire"
 )
 
 func (a *Server) health(*http.Request, visit) (wire.Health, error) { return wire.Health{Ok: true}, nil }
 
 func (a *Server) state(r *http.Request, v visit) (wire.State, error) {
-	return v.space.State(r.Context())
+	locked := v.locked && a.cfg.Public && !v.actor.Service
+	return v.space.State(r.Context(), locked)
 }
 
 func (a *Server) updateStatus(r *http.Request, _ visit) (wire.UpdateStatus, error) {
@@ -70,9 +73,19 @@ func (a *Server) login(w http.ResponseWriter, r *http.Request, v visit) error {
 		err = input.Validate()
 	}
 	if err != nil {
+		if a.cfg.Public {
+			SetSessionCookieForPrefix(w, a.cfg.UrlPrefix, v.token, time.Now(), session.Lifetime, true)
+		}
 		return err
 	}
 	signedIn, err := v.space.Login(r.Context(), input)
+	if a.cfg.Public {
+		persistent := input.Remember
+		if err == nil {
+			persistent = !v.space.Actor().Ephemeral
+		}
+		SetSessionCookieForPrefix(w, a.cfg.UrlPrefix, v.token, time.Now(), session.Lifetime, persistent)
+	}
 	switch {
 	case err != nil:
 		return err

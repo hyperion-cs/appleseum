@@ -17,10 +17,10 @@ import (
 func TestBundleMetaRenameSearchHostingsAndExportRecords(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('local'),('other')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('local',X''),('other',X'')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('s1','local','csrf')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('s1','csrf')"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,7 +42,7 @@ func TestBundleMetaRenameSearchHostingsAndExportRecords(t *testing.T) {
 		{storePkg, "io.lithiclabs.strata", "Strata Archeology", "1.4.1", "store", "org/repo", 6_736_723_640},
 	} {
 		if _, err := s.conn.Exec(
-			`INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,minimum_os,size,source,source_store,blob_sha256)
+			`INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version,display_version,minimum_os,size,source,source_store,blob_sha256)
  VALUES(?,'local',?,?,?,?,?,?, '15.0', 1024, ?, ?, ?)`,
 			p.id, p.appId, p.name, "2026-12-12T10:00:00Z", p.bundle, p.ver, p.ver, p.source, p.storeId, p.id,
 		); err != nil {
@@ -106,7 +106,7 @@ func TestBundleMetaRenameSearchHostingsAndExportRecords(t *testing.T) {
 
 	// Hosting creation, search, HostingPackages, and HostedFiles use the custom name.
 	hostingId := NewId()
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostingId, SessionId: "s1", Owner: "local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostingId, Owner: "local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	hostings, err := s.Hostings(ctx, localScope, Query{Sort: "name", Search: "админ", Page: paging.Page{Limit: 10}})
@@ -142,7 +142,7 @@ func TestBundleMetaRenameSearchHostingsAndExportRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	userHostingId := NewId()
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: userHostingId, SessionId: "s1", Owner: "account:local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: userHostingId, Owner: "account:local", Name: "local", Packages: []string{pkg1}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	if rootHostings, err := s.Hostings(ctx, pubRootScope, Query{Sort: "name", Search: "мой вк", Page: paging.Page{Limit: 10}}); err != nil || len(rootHostings.Items) != 1 || rootHostings.Items[0].Id != userHostingId || rootHostings.Items[0].Name != "Мой ВК" {
@@ -182,10 +182,10 @@ func TestBundleMetaRenameSearchHostingsAndExportRecords(t *testing.T) {
 func TestBundleMetaSharedFallbackSearchAndHostingOrder(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('u1'),('u2')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('u1',X''),('u2',X'')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('s1','public','csrf')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('s1','csrf')"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,7 +196,7 @@ func TestBundleMetaSharedFallbackSearchAndHostingOrder(t *testing.T) {
 		{pkgB, "u2", "com.example.b", "Orig B"},
 	} {
 		if _, err := s.conn.Exec(
-			`INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,minimum_os,size,source,source_store,blob_sha256)
+			`INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version,display_version,minimum_os,size,source,source_store,blob_sha256)
  VALUES(?,?,0,?,'2026-12-12T10:00:00Z',?,'1.0','1.0','15.0',1024,'import','',?)`,
 			p.id, p.owner, p.name, p.bundle, p.id,
 		); err != nil {
@@ -237,10 +237,10 @@ func TestBundleMetaSharedFallbackSearchAndHostingOrder(t *testing.T) {
 	// u1 sees Омега before Янтарь, while u2 sees Альфа before Омега.
 	h1 := NewId()
 	h2 := NewId()
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: h1, SessionId: "s1", Owner: "account:u1", Name: "u1", Packages: []string{pkgA, pkgB}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: h1, Owner: "account:u1", Name: "u1", Packages: []string{pkgA, pkgB}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: h2, SessionId: "s1", Owner: "account:u2", Name: "u2", Packages: []string{pkgA, pkgB}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: h2, Owner: "account:u2", Name: "u2", Packages: []string{pkgA, pkgB}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	u1HostingScope := Scope{Owner: "account:u1", Public: true, SharedLibrary: true}
@@ -311,10 +311,10 @@ func TestMigration008To009MigratesBundleMetaToRoot(t *testing.T) {
 func TestBundleMetaStandaloneStoreBundleVsStoreProduct(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('local')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('local',X'')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('s1','local','csrf')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('s1','csrf')"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -331,7 +331,7 @@ func TestBundleMetaStandaloneStoreBundleVsStoreProduct(t *testing.T) {
 		{storeProductPkg, "io.lithiclabs.strata", "Strata Archeology", "1.4.1", "2026-12-10T10:00:00Z", "store", "org/repo", 6_736_723_640},
 	} {
 		if _, err := s.conn.Exec(
-			`INSERT INTO packages(id,account_id,app_id,name,created_at,released_at,bundle,version,display_version,minimum_os,size,source,source_store,blob_sha256)
+			`INSERT INTO packages(id,account_anch,app_id,name,created_at,released_at,bundle,version,display_version,minimum_os,size,source,source_store,blob_sha256)
  VALUES(?,'local',?,?,?,?,?,?,?, '15.0', 1024, ?, ?, ?)`,
 			p.id, p.appId, p.name, p.releasedAt, p.releasedAt, p.bundle, p.ver, p.ver, p.source, p.storeId, p.id,
 		); err != nil {
@@ -408,7 +408,7 @@ func TestBundleMetaStandaloneStoreBundleVsStoreProduct(t *testing.T) {
 	}
 
 	standaloneHostingId := NewId()
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: standaloneHostingId, SessionId: "s1", Owner: "local", Name: "local", Packages: []string{storeStandalonePkg}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: standaloneHostingId, Owner: "local", Name: "local", Packages: []string{storeStandalonePkg}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	hostings, err := s.Hostings(ctx, localScope, Query{Sort: "name", Search: "админ", Page: paging.Page{Limit: 10}})
@@ -421,7 +421,7 @@ func TestBundleMetaStandaloneStoreBundleVsStoreProduct(t *testing.T) {
 	}
 
 	productHostingId := NewId()
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: productHostingId, SessionId: "s1", Owner: "local", Name: "local", Packages: []string{storeProductPkg}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: productHostingId, Owner: "local", Name: "local", Packages: []string{storeProductPkg}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	productHosted, err := s.HostedFiles(ctx, productHostingId, false)

@@ -10,16 +10,16 @@ import (
 
 func TestCurrentQueryPlans(t *testing.T) {
 	s := testStore(t)
-	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('fixture');
+	if _, err := s.conn.Exec(`INSERT INTO accounts(anch,vault) VALUES('fixture',X'');
  WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
- INSERT INTO catalog(id,account_id,app_id,name,delisted,purchased_at)
+ INSERT INTO catalog(id,account_anch,app_id,name,delisted,purchased_at)
  SELECT printf('%08d',i),'fixture',i,'Fixture',0,'2026-11-01' FROM n;
- INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version_id,cd_hash,blob_sha256,cache_trusted,size)
+ INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version_id,cd_hash,blob_sha256,cache_trusted,size)
  VALUES('fixture','fixture',1,'Fixture','','com.example.fixture','100','cd1234','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,10)`); err != nil {
 		t.Fatal(err)
 	}
 	scope := Scope{Owner: "fixture", Public: true}
-	catalog := list{columns: "app_id," + scope.catalogSize(), source: "catalog", where: "WHERE account_id=?", filter: []any{scope.Owner}}
+	catalog := list{columns: "app_id," + scope.catalogSize(), source: "catalog", where: "WHERE account_anch=?", filter: []any{scope.Owner}}
 	query, args := catalog.pageSql(scope.catalogSorts()["purchasedAt"], true, paging.Page{Limit: 5})
 	assertQueryPlan(t, s.conn, query, args, "catalog_purchased", "packages_account_app")
 	for _, back := range []bool{false, true} {
@@ -28,7 +28,7 @@ func TestCurrentQueryPlans(t *testing.T) {
 	}
 	assertQueryPlan(t, s.conn, duplicateHostingSql, []any{"fixture", "local", "", 1, jsonArray[string]{"fixture"}}, "hosting_packages_package")
 	assertQueryPlan(t, s.conn, "SELECT DISTINCT icon FROM app_assets", nil, "app_assets_icon")
-	assertQueryPlan(t, s.conn, "SELECT app_id,is_ios FROM app_platforms WHERE account_id=?", []any{"fixture"}, "app_platforms")
+	assertQueryPlan(t, s.conn, "SELECT app_id,is_ios FROM app_platforms WHERE account_anch=?", []any{"fixture"}, "app_platforms")
 	assertQueryPlan(t, s.conn, "SELECT EXISTS(SELECT 1 FROM packages WHERE blob_sha256=? AND blob_sha256!='')", []any{strings.Repeat("a", 64)}, "packages_blob_sha256")
 	assertQueryPlan(t, s.conn, "SELECT blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted FROM packages WHERE size IS NOT NULL AND cache_trusted=1 AND app_id=? AND version_id=? AND version_id!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", []any{int64(1), "100"}, "packages_trusted_app_version")
 	assertQueryPlan(t, s.conn, "SELECT blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted FROM packages WHERE size IS NOT NULL AND cache_trusted=1 AND bundle=? AND cd_hash=? AND cd_hash!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", []any{"com.example.fixture", "cd1234"}, "packages_trusted_bundle_cdhash")

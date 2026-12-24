@@ -36,13 +36,13 @@ func TestSqlParametersKeepInputsLiteral(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	attack := `x'); DROP TABLE packages; --`
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES(?),(?)", attack, "other"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES(?,X''),(?,X'')", attack, "other"); err != nil {
 		t.Fatal(err)
 	}
 	first, second := NewId(), NewId()
 	for i, owner := range []string{attack, "other"} {
 		id := []string{first, second}[i]
-		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,?,?,?,'',1)", id, owner, i+1, attack); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES(?,?,?,?,'',1)", id, owner, i+1, attack); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,13 +70,13 @@ func TestSqlParametersKeepInputsLiteral(t *testing.T) {
 		t.Fatalf("empty ID list: %+v, %v", empty, err)
 	}
 	hosting := NewId()
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hosting, SessionId: "missing", Owner: attack, Name: attack, Packages: []string{first}, Limit: 8}); err == nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hosting, Owner: attack, Name: attack, Packages: []string{"missing-package"}, Limit: 8}); err == nil {
 		t.Fatal("foreign-key failure should roll back hosting")
 	}
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES(?,'local',?)", attack, attack); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES(?,?)", attack, attack); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hosting, SessionId: attack, Owner: attack, Name: attack, Packages: []string{first}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hosting, Owner: attack, Name: attack, Packages: []string{first}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.StopHostings(ctx, scope, wire.Selection{Ids: []string{attack}}); err != nil {
@@ -101,7 +101,7 @@ func TestClaimDownloadIsAtomicAndScoped(t *testing.T) {
 	const jobs = 32
 
 	s := testStore(t)
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner'),('other'); INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture'),('remote','public','fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('owner',X''),('other',X''); INSERT INTO sessions(id,csrf) VALUES('local','fixture'),('remote','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i <= jobs; i++ {
@@ -110,7 +110,7 @@ func TestClaimDownloadIsAtomicAndScoped(t *testing.T) {
 			owner, session = "other", "remote"
 		}
 		id := fmt.Sprintf("package-%03d", i)
-		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at) VALUES(?,?,?,'Fixture','')", id, owner, i+1); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at) VALUES(?,?,?,'Fixture','')", id, owner, i+1); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.conn.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES(?,?,'queued')", id, session); err != nil {
@@ -150,7 +150,7 @@ func TestClaimDownloadIsAtomicAndScoped(t *testing.T) {
 func TestVersionBatchPreservesMetadataAndOrdering(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('owner',X'')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SaveVersionList(ctx, "owner", 1, "3", []string{"1", "2", "2", "invalid", "3"}); err != nil {
@@ -181,12 +181,12 @@ func TestVersionBatchPreservesMetadataAndOrdering(t *testing.T) {
 func TestVersionInLibraryRespectsScopeAndFallback(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner'),('other')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('owner',X''),('other',X'')"); err != nil {
 		t.Fatal(err)
 	}
 	// Legacy/imported package without version_id, owned by 'other' (1.0 / build 101), and one by 'owner' with version_id='202'.
 	if _, err := s.conn.Exec(`
-		INSERT INTO packages(id,account_id,app_id,name,created_at,display_version,version,version_id,size)
+		INSERT INTO packages(id,account_anch,app_id,name,created_at,display_version,version,version_id,size)
 		VALUES
 		('pkg-other','other',1,'App','','1.0','101','',10),
 		('pkg-owner','owner',1,'App','','2.0','202','202',10)`); err != nil {

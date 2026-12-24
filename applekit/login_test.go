@@ -486,7 +486,7 @@ func newInitialProvisioningTestAuth(t *testing.T, store *recordingDeviceStore, f
 		if len(a.state.Idms) == 0 {
 			a.state.Idms = syntheticProvisionedIdms(t, fixture, byte(attempt))
 			a.state.IdmsGeneration = idmsProvisioningGeneration
-			a.state.Routing = uint64(1000 + attempt)
+			a.state.Routing = uint64(1_000 + attempt)
 		}
 		var stepErr error
 		if attempt-1 < len(authErrs) {
@@ -536,7 +536,7 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 			}
 		}
 		wantIdms := syntheticProvisionedIdms(t, fixture, 3)
-		if !bytes.Equal(store.record.Idms, wantIdms) || store.record.IdmsGeneration != idmsProvisioningGeneration || store.record.Routing != 1003 {
+		if !bytes.Equal(store.record.Idms, wantIdms) || store.record.IdmsGeneration != idmsProvisioningGeneration || store.record.Routing != 1_003 {
 			t.Fatalf("unexpected persisted Idms: gen=%d routing=%d equal=%v", store.record.IdmsGeneration, store.record.Routing, bytes.Equal(store.record.Idms, wantIdms))
 		}
 		for i, s := range store.saves {
@@ -585,7 +585,7 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 				LocalUser:      strings.Repeat("A", 64),
 				IdmsGeneration: idmsProvisioningGeneration,
 				Idms:           existingIdms,
-				Routing:        7777,
+				Routing:        7_777,
 				Settings:       DefDeviceSettings(),
 			},
 		}
@@ -597,10 +597,10 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 		if *flowCalls != 1 {
 			t.Fatalf("flowCalls = %d, want 1", *flowCalls)
 		}
-		if !bytes.Equal(a.state.Idms, existingIdms) || a.state.Routing != 7777 {
+		if !bytes.Equal(a.state.Idms, existingIdms) || a.state.Routing != 7_777 {
 			t.Fatalf("existing Idms modified in memory")
 		}
-		if !bytes.Equal(store.record.Idms, existingIdms) || store.record.Routing != 7777 {
+		if !bytes.Equal(store.record.Idms, existingIdms) || store.record.Routing != 7_777 {
 			t.Fatalf("existing Idms modified in store")
 		}
 	})
@@ -628,7 +628,7 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 					t.Fatalf("flowCalls = %d, want 1", *flowCalls)
 				}
 				wantIdms := syntheticProvisionedIdms(t, fixture, 1)
-				if !bytes.Equal(store.record.Idms, wantIdms) || store.record.IdmsGeneration != idmsProvisioningGeneration || store.record.Routing != 1001 {
+				if !bytes.Equal(store.record.Idms, wantIdms) || store.record.IdmsGeneration != idmsProvisioningGeneration || store.record.Routing != 1_001 {
 					t.Fatalf("accepted Idms was not persisted on %s", tc.name)
 				}
 			})
@@ -692,7 +692,7 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 				LocalUser:      strings.Repeat("A", 64),
 				IdmsGeneration: idmsProvisioningGeneration,
 				Idms:           syntheticProvisionedIdms(t, fixture, 42),
-				Routing:        5555,
+				Routing:        5_555,
 				Settings:       DefDeviceSettings(),
 			},
 		}
@@ -725,7 +725,7 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 			}
 			a.state.Idms = syntheticProvisionedIdms(t, fixture, 2)
 			a.state.IdmsGeneration = idmsProvisioningGeneration
-			a.state.Routing = 2002
+			a.state.Routing = 2_002
 			amd, err := adi.NewAmd(a.state.Uuid)
 			if err != nil {
 				return nil, err

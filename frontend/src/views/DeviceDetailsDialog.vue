@@ -13,7 +13,6 @@ import { useAction } from '../composables/useAction.ts'
 import { date } from '../i18n/format.ts'
 import { t, useErrorMessage } from '../i18n/index.ts'
 import ChoiceSelect from '../components/ChoiceSelect.vue'
-import ConfirmDialog from '../components/ConfirmDialog.vue'
 import FieldHelp from '../components/FieldHelp.vue'
 import Modal from '../components/Modal.vue'
 import { deviceOptions } from './deviceOptions.ts'
@@ -29,7 +28,6 @@ const emit = defineEmits<{ updated: [device: DeviceSummary]; close: [] }>()
 const inputId = useId()
 const alive = useAlive()
 const form = ref<DeviceSettings>({ ...props.device.settings })
-const confirming = ref(false)
 const { code: errorCode, message: error } = useErrorMessage()
 const { busy, run } = useAction(errorCode)
 
@@ -37,7 +35,6 @@ watch(
   () => props.device,
   (next) => {
     form.value = { ...next.settings }
-    confirming.value = false
     errorCode.value = ''
   },
 )
@@ -49,8 +46,12 @@ const locked = computed(
     (props.device.current && props.state.downloadsActive),
 )
 
-const fields = computed<{ key: keyof DeviceSettings; label: string; help: string }[]>(() => [
-  { key: 'model', label: t.value.deviceModel, help: t.value.deviceModelHelp },
+type EditableDeviceField = 'model' | 'osVersion' | 'locale' | 'timeZone'
+
+const fields = computed<{ key: EditableDeviceField; label: string; help: string }[]>(() => [
+  ...(props.device.modelLocked
+    ? []
+    : [{ key: 'model' as const, label: t.value.deviceModel, help: t.value.deviceModelHelp }]),
   { key: 'osVersion', label: t.value.deviceOs, help: t.value.deviceOsHelp },
   { key: 'locale', label: t.value.deviceLocale, help: t.value.deviceLocaleHelp },
   { key: 'timeZone', label: t.value.deviceTimeZone, help: t.value.deviceTimeZoneHelp },
@@ -68,15 +69,6 @@ const supportedVersions = computed(() => {
   })
 })
 
-const choices = computed(() => ({
-  ...deviceOptions(form.value),
-  model: props.models.map((item) => ({ value: item.id, label: item.name })),
-  osVersion: supportedVersions.value.map((os) => ({
-    value: os.version,
-    label: `macOS ${os.version}`,
-  })),
-}))
-
 watch(
   () => form.value.model,
   () => {
@@ -85,22 +77,24 @@ watch(
   },
 )
 
-function requestSave() {
-  if (busy.value || locked.value || !dirty.value) return
-  if (form.value.model !== props.device.settings.model) {
-    errorCode.value = ''
-    confirming.value = true
-    return
+const choices = computed<Record<EditableDeviceField, { value: string; label: string }[]>>(() => {
+  const options = deviceOptions(form.value)
+  return {
+    model: props.models.map((item) => ({ value: item.id, label: item.name })),
+    osVersion: supportedVersions.value.map((os) => ({
+      value: os.version,
+      label: `macOS ${os.version}`,
+    })),
+    locale: options.locale,
+    timeZone: options.timeZone,
   }
-  void save()
-}
+})
 
 function save() {
-  if (locked.value || !dirty.value) return
+  if (busy.value || locked.value || !dirty.value) return
   return run(async () => {
     const updated = await api.put<DeviceSummary>('/admin/devices/' + props.device.id, form.value)
     if (!alive()) return
-    confirming.value = false
     emit('updated', updated)
   })
 }
@@ -113,8 +107,8 @@ function close() {
 
 <template>
   <Modal wide :dismissible="!busy" :title="t.devicesDetailsTitle" @close="close">
-    <form class="device-details-form" :aria-busy="busy" @submit.prevent="requestSave">
-      <div class="device-fields">
+    <form class="device-details-form" :aria-busy="busy" @submit.prevent="save">
+      <div :class="['device-fields', { 'model-locked': device.modelLocked }]">
         <div v-for="field in fields" :key="field.key" class="device-field">
           <div class="device-field-label">
             <label :for="inputId + '-' + field.key">{{ field.label }}</label>
@@ -133,35 +127,42 @@ function close() {
       <section class="device-section" :aria-labelledby="inputId + '-identity'">
         <h3 :id="inputId + '-identity'">{{ t.deviceIdentity }}</h3>
         <dl class="profile-details device-details">
-          <div class="profile-field">
+          <div v-if="device.modelLocked" class="profile-field">
+            <dt>
+              {{ t.deviceModel }}
+              <FieldHelp :label="t.deviceModel" :text="t.deviceModelHelp" />
+            </dt>
+            <dd>{{ device.modelName }}</dd>
+          </div>
+          <div v-if="device.modelLocked" class="profile-field">
             <dt>
               {{ t.deviceId }}
               <FieldHelp :label="t.deviceId" :text="t.deviceIdHelp" />
             </dt>
             <dd class="device-identifier">{{ device.deviceId }}</dd>
           </div>
-          <div class="profile-field">
+          <div v-if="device.modelLocked" class="profile-field">
             <dt>
               GUID
               <FieldHelp label="GUID" :text="t.deviceGuidHelp" />
             </dt>
             <dd class="device-identifier">{{ device.guid }}</dd>
           </div>
-          <div class="profile-field">
+          <div v-if="device.modelLocked" class="profile-field">
             <dt>
               {{ t.deviceName }}
               <FieldHelp :label="t.deviceName" :text="t.deviceNameHelp" />
             </dt>
             <dd>{{ device.machineName }}</dd>
           </div>
-          <div class="profile-field">
+          <div v-if="device.modelLocked" class="profile-field">
             <dt>{{ t.devicesUpdatedAt }}</dt>
             <dd>{{ date(device.updatedAt) }}</dd>
           </div>
         </dl>
       </section>
 
-      <p v-if="errorCode && !confirming" class="device-error" role="alert">{{ error }}</p>
+      <p v-if="errorCode" class="device-error" role="alert">{{ error }}</p>
 
       <div class="modal-actions">
         <button type="button" :disabled="busy" @click="close">{{ t.close }}</button>
@@ -176,22 +177,6 @@ function close() {
         </button>
       </div>
     </form>
-
-    <ConfirmDialog
-      v-if="confirming"
-      :busy="busy"
-      :disabled="locked"
-      :error="errorCode"
-      :title="t.deviceModelChange"
-      :action="t.deviceChange"
-      @close="((confirming = false), (errorCode = ''))"
-      @confirm="save"
-    >
-      <p>{{ t.deviceModelChangeConfirm }}</p>
-      <p v-if="device.current && state.account">
-        {{ t.deviceSessionsEnd }}
-      </p>
-    </ConfirmDialog>
   </Modal>
 </template>
 
@@ -211,6 +196,9 @@ function close() {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s2) var(--s3);
   min-width: 0;
+}
+.device-fields.model-locked {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .device-field {
   display: flex;
@@ -252,7 +240,8 @@ function close() {
   font-size: var(--sm);
 }
 @media (max-width: 600px) {
-  .device-fields {
+  .device-fields,
+  .device-fields.model-locked {
     grid-template-columns: minmax(0, 1fr);
   }
 }

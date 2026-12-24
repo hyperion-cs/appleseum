@@ -167,6 +167,7 @@ test('virtual hostings, profile, account and device operations stay inside the m
   assert.equal((await request('/state').json()).account.name, 'Alex Morgan')
   const deviceList: DeviceList = await request('/admin/devices').json()
   const primary = deviceList.items[0]!
+  assert.equal(primary.modelLocked, true)
   const updated: DeviceSummary = await request('/admin/devices/' + primary.id, 'PUT', {
     ...primary.settings,
     timeZone: 'Europe/Paris',
@@ -175,29 +176,47 @@ test('virtual hostings, profile, account and device operations stay inside the m
   assert.equal(updated.deviceId, primary.deviceId)
   assert.equal((await request('/state').json()).account.name, 'Alex Morgan')
 
-  const modelChanged: DeviceSummary = await request('/admin/devices/' + primary.id, 'PUT', {
+  const modelChanged = request('/admin/devices/' + primary.id, 'PUT', {
     ...updated.settings,
     model: 'MacBookAir10,1',
     osVersion: '26.5',
-  }).json()
-  assert.notEqual(modelChanged.deviceId, primary.deviceId)
-  assert.equal(
-    modelChanged.guid,
-    modelChanged.deviceId.replaceAll('-', '').slice(0, 12).toUpperCase(),
-  )
-  assert.equal((await request('/state').json()).account, null)
-
-  request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
+  })
+  assert.equal(modelChanged.status, 400)
+  assert.deepEqual(await modelChanged.json(), { code: 'invalid_device_settings' })
   assert.equal((await request('/state').json()).account.name, 'Alex Morgan')
   const created: DeviceSummary = await request('/admin/devices', 'POST').json()
   assert.equal(created.current, false)
+  assert.equal(created.modelLocked, false)
+  const remodeled: DeviceSummary = await request('/admin/devices/' + created.id, 'PUT', {
+    ...created.settings,
+    model: 'MacBookAir10,1',
+    osVersion: '26.5',
+  }).json()
+  assert.equal(remodeled.deviceId, created.deviceId)
+  assert.equal(remodeled.guid, created.guid)
+  assert.equal(remodeled.settings.model, 'MacBookAir10,1')
+  assert.notEqual(remodeled.modelName, created.modelName)
+  assert.equal(remodeled.machineName, created.machineName)
+  assert.equal(remodeled.modelLocked, false)
 
   const activated: DeviceSummary = await request(
     '/admin/devices/' + created.id + '/activate',
     'POST',
   ).json()
   assert.equal(activated.current, true)
+  assert.equal(activated.modelLocked, false)
   assert.equal((await request('/state').json()).account, null)
+  request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
+  const afterLoginList: DeviceList = await request('/admin/devices').json()
+  const activeAfterLogin = afterLoginList.items.find((item) => item.id === created.id)!
+  assert.equal(activeAfterLogin.modelLocked, true)
+  const lockedModelChange = request('/admin/devices/' + created.id, 'PUT', {
+    ...activeAfterLogin.settings,
+    model: 'MacBookPro18,1',
+    osVersion: '26.5',
+  })
+  assert.equal(lockedModelChange.status, 400)
+  assert.deepEqual(await lockedModelChange.json(), { code: 'invalid_device_settings' })
 
   const exportedSingle: DeviceExport = await request('/admin/devices/export', 'POST', {
     ids: [created.id],

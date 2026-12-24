@@ -35,7 +35,7 @@ func BenchmarkEnqueueDownloads(b *testing.B) {
 	defer tx.Rollback()
 	var ids []int64
 	for id := int64(1); id <= 500; id++ {
-		if _, err := tx.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES(?,'fixture',?,'Fixture',0)", strconv.FormatInt(id, 10), id); err != nil {
+		if _, err := tx.Exec("INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES(?,'fixture',?,'Fixture',0)", strconv.FormatInt(id, 10), id); err != nil {
 			b.Fatal(err)
 		}
 		ids = append(ids, id)
@@ -43,7 +43,7 @@ func BenchmarkEnqueueDownloads(b *testing.B) {
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
-	if _, err = db.Exec("INSERT INTO accounts(id) VALUES('fixture');INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+	if _, err = db.Exec("INSERT INTO accounts(anch,vault) VALUES('fixture',X'');INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
@@ -69,7 +69,7 @@ func TestPackagePublicationRollsBackFileAndMetadataAndCanRetry(t *testing.T) {
 			partial := filepath.Join(s.Directory(), "packages", id+".partial")
 			raw := []byte("synthetic package")
 			metadata := ipa.Metadata{Bundle: "test.publication", Name: "Published app", Version: "7", DisplayVersion: "1.2.3", MinimumOs: "17.0"}
-			if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+			if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.BeginImport(ctx, Import{Id: id, SessionId: "local", Name: "Pending", AppId: -1, Total: int64(len(raw))}); err != nil {
@@ -124,7 +124,7 @@ func TestCanceledTransferIsNotPublished(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	id := NewId()
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.BeginImport(ctx, Import{Id: id, SessionId: "local", Name: "Pending", AppId: -1}); err != nil {
@@ -155,7 +155,7 @@ func TestCanceledTransferIsNotPublished(t *testing.T) {
 func TestCacheHitAndCowBlobReplace(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('acc-a'),('acc-b'),('acc-c'); INSERT INTO sessions(id,scope,csrf) VALUES('s-a','public','c'),('s-b','public','c'),('s-c','public','c')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('acc-a',X''),('acc-b',X''),('acc-c',X''); INSERT INTO sessions(id,csrf) VALUES('s-a','c'),('s-b','c'),('s-c','c')"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -164,7 +164,7 @@ func TestCacheHitAndCowBlobReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkgA := NewId()
-	if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,minimum_os,version_id,cd_hash,blob_sha256,cache_trusted,size,source) VALUES(?,'acc-a',555,'Demo','','com.example.demo','10','1.0','15.0','9001','cd9001',?,1,9,'appstore')", pkgA, blobSha); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version,display_version,minimum_os,version_id,cd_hash,blob_sha256,cache_trusted,size,source) VALUES(?,'acc-a',555,'Demo','','com.example.demo','10','1.0','15.0','9001','cd9001',?,1,9,'appstore')", pkgA, blobSha); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,7 +205,7 @@ func TestCacheHitAndCowBlobReplace(t *testing.T) {
 
 	// CoW ReplacePackageBlob on pkgA with hosting SINF snapshot preserves blobSha for pkgB and pkgC.
 	hostingId := NewId()
-	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostingId, SessionId: "s-a", Owner: "acc-a", Packages: []string{pkgA}, Limit: 8}); err != nil {
+	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostingId, Owner: "acc-a", Packages: []string{pkgA}, Limit: 8}); err != nil {
 		t.Fatal(err)
 	}
 	newSha := strings.Repeat("2", 64)
@@ -275,9 +275,9 @@ func TestSaveProgressOverlaysInMemoryAndSkipsRepeatedSqliteWrites(t *testing.T) 
 
 	pkgId := NewId()
 	if _, err := s.conn.Exec(`
-INSERT INTO accounts(id) VALUES('acc');
-INSERT INTO sessions(id,scope,csrf) VALUES('local','local','csrf');
-INSERT INTO packages(id,account_id,app_id,name,created_at,source) VALUES(?,'acc',42,'Demo','2026-12-21T00:00:00Z','appstore');
+INSERT INTO accounts(anch,vault) VALUES('acc',X'');
+INSERT INTO sessions(id,csrf) VALUES('local','csrf');
+INSERT INTO packages(id,account_anch,app_id,name,created_at,source) VALUES(?,'acc',42,'Demo','2026-12-21T00:00:00Z','appstore');
 INSERT INTO downloads(package_id,session_id,status,received,total,speed) VALUES(?,'local','downloading',0,0,0);`, pkgId, pkgId); err != nil {
 		t.Fatal(err)
 	}

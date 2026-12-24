@@ -19,6 +19,7 @@ import (
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/storeindex"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -334,7 +335,7 @@ func (s *Service) SetToken(ctx context.Context, owner, repo, rawToken string) (w
 	if token == "" {
 		return wire.StoreTokenCheckResult{}, fault.InvalidRequest
 	}
-	if len(s.localKey) != account.KeySize {
+	if len(s.localKey) != vault.KeySize {
 		err := errors.New("storeadmin: local encryption key is unavailable")
 		rawlog.Log("store-admin set token error=%s", faultOrError(err))
 		return wire.StoreTokenCheckResult{}, err
@@ -591,7 +592,7 @@ func (s *Service) requireWriteContext(ctx context.Context, owner, repo string) (
 }
 
 func (s *Service) resolveToken(st db.StoreAdminState, owner, repo string) (string, wire.StoreTokenSource) {
-	if len(st.SealedToken) > 0 && len(s.localKey) == account.KeySize {
+	if len(st.SealedToken) > 0 && len(s.localKey) == vault.KeySize {
 		if tok, err := account.OpenStoreToken(s.localKey, owner+"/"+repo, st.SealedToken); err == nil && tok != "" {
 			return tok, wire.StoreTokenDb
 		}

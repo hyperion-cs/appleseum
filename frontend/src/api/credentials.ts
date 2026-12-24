@@ -3,17 +3,7 @@ import { ApiError } from './errors.ts'
 import { base64Url, browserStorage } from '../platform/browser.ts'
 
 const storageKey = 'appleseum.sessionKey'
-const appleActions = new Set([
-  '/login',
-  '/catalog/refresh',
-  '/downloads',
-  '/drm-keys/retry',
-  '/drm-keys/import',
-  '/drm-keys/one-time-login',
-  '/hostings/preflight',
-  '/hostings',
-  '/library/export',
-])
+const keyPattern = /^[A-Za-z0-9_-]{43}$/
 
 function stored<T>(access: () => T) {
   try {
@@ -25,7 +15,15 @@ function stored<T>(access: () => T) {
 
 function readKey() {
   const saved = stored(() => browserStorage.getItem(storageKey)) ?? ''
-  return /^[A-Za-z0-9_-]{43}$/.test(saved) ? saved : ''
+  return keyPattern.test(saved) ? saved : ''
+}
+
+function peekStoredKey(): string {
+  try {
+    const saved = browserStorage.getItem(storageKey) ?? ''
+    if (keyPattern.test(saved)) return saved
+  } catch {}
+  return ''
 }
 
 function createKey() {
@@ -36,6 +34,7 @@ function createKey() {
 
 export const credentials = {
   csrf: '',
+  modeKnown: false,
   public: false,
   service: false,
   key: '',
@@ -48,33 +47,32 @@ export const credentials = {
   },
 
   accept(value: State) {
+    this.modeKnown = true
     this.csrf = value.csrf
     this.public = value.mode.public
     this.service = value.mode.service
-    if (!value.mode.public) return true
+    if (!value.mode.public) {
+      this.key = ''
+      return true
+    }
     if (location.protocol !== 'https:') throw new ApiError('https_required')
     if (value.mode.service) {
       this.reset()
       return true
     }
-    this.key = readKey()
-    if (value.account && !this.key) return false
-    this.key ||= createKey()
+    const found = readKey()
+    if (value.sessionLocked || (value.account && !found)) return false
+    this.key = found || createKey()
     return true
   },
 
-  headers(path: string, method: string): Record<string, string> {
+  headers(path: string): Record<string, string> {
     const route = path.split('?')[0]!
-    const apple =
-      (method === 'POST' &&
-        (appleActions.has(route) ||
-          /^\/catalog\/[^/]+\/versions$/.test(route) ||
-          /^\/library\/unbind\/[^/]+$/.test(route) ||
-          /^\/drm-keys\/[^/]+\/export$/.test(route))) ||
-      (method === 'GET' && /^\/library\/details\/[^/]+$/.test(route))
+    const activeKey = this.key || peekStoredKey()
+    const sendKey = (!this.modeKnown || this.public) && !this.service && route !== '/health'
     return {
       'X-CSRF-Token': this.csrf,
-      ...(this.public && !this.service && apple && this.key ? { 'X-Session-Key': this.key } : {}),
+      ...(sendKey && activeKey ? { 'X-Session-Key': activeKey } : {}),
     }
   },
 }

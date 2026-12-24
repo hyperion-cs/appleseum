@@ -30,7 +30,7 @@ func checkQueueLimits(ctx context.Context, tx *sql.Tx, scope Scope) error {
 		accountLimit, serverLimit = 128, 4_096
 	}
 	var accountCount, serverCount int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(account_id=?),0) FROM transfers WHERE source IN ('appstore','store') AND status IN "+activeStatuses, scope.Owner).Scan(&serverCount, &accountCount); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(account_anch=?),0) FROM transfers WHERE source IN ('appstore','store') AND status IN "+activeStatuses, scope.Owner).Scan(&serverCount, &accountCount); err != nil {
 		return err
 	}
 	if accountCount > accountLimit || serverCount > serverLimit {
@@ -42,7 +42,7 @@ func checkQueueLimits(ctx context.Context, tx *sql.Tx, scope Scope) error {
 // EnqueueDownloads queues missing versions, excluding duplicate active jobs.
 func (d *Db) EnqueueDownloads(ctx context.Context, scope Scope, sessionId string, appIds []int64, versions map[int64]string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		insert, err := tx.PrepareContext(ctx, "INSERT INTO packages(id,app_id,account_id,name,created_at,source) SELECT ?,app_id,account_id,name,?,'appstore' FROM catalog WHERE account_id=? AND app_id=? AND "+scope.catalogDownloadableVersion("?5"))
+		insert, err := tx.PrepareContext(ctx, "INSERT INTO packages(id,app_id,account_anch,name,created_at,source) SELECT ?,app_id,account_anch,name,?,'appstore' FROM catalog WHERE account_anch=? AND app_id=? AND "+scope.catalogDownloadableVersion("?5"))
 		if err != nil {
 			return err
 		}
@@ -69,7 +69,7 @@ func (d *Db) EnqueueDownloads(ctx context.Context, scope Scope, sessionId string
 }
 
 func (d *Db) VersionAvailable(ctx context.Context, owner string, appId int64, versionId string) (bool, error) {
-	return exists(ctx, d.conn, "SELECT 1 FROM app_versions WHERE account_id=? AND app_id=? AND version_id=? AND position>=0 AND version!=''", owner, appId, versionId)
+	return exists(ctx, d.conn, "SELECT 1 FROM app_versions WHERE account_anch=? AND app_id=? AND version_id=? AND position>=0 AND version!=''", owner, appId, versionId)
 }
 
 type Import struct {
@@ -81,10 +81,10 @@ type Import struct {
 func (d *Db) BeginImport(ctx context.Context, input Import) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		// An empty owner is the local guest or the public service account.
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO accounts(id) VALUES(?)", input.Owner); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO accounts(anch,vault) VALUES(?,X'')", input.Owner); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO packages(id,account_id,app_id,name,created_at,source) VALUES(?,?,?,?,?,'import')", input.Id, input.Owner, input.AppId, input.Name, now()); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO packages(id,account_anch,app_id,name,created_at,source) VALUES(?,?,?,?,?,'import')", input.Id, input.Owner, input.AppId, input.Name, now()); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO downloads(package_id,session_id,status,total) VALUES(?,?,?,?)", input.Id, input.SessionId, wire.Downloading, input.Total)
@@ -108,12 +108,12 @@ type Job struct {
 // against Apple's live latest version by the worker before CDN download.
 func (d *Db) ClaimDownload(ctx context.Context, scope Scope, sessionId string) (job Job, ok bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
-		saved := scope.savedVersionSql("p.app_id", "p.account_id", "downloads.version_id")
+		saved := scope.savedVersionSql("p.app_id", "p.account_anch", "downloads.version_id")
 		if _, err := tx.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error='' WHERE status=? AND session_id=? AND version_id!='' AND EXISTS(SELECT 1 FROM packages p WHERE p.id=downloads.package_id AND "+saved+")", wire.Canceled, wire.Queued, sessionId); err != nil {
 			return err
 		}
 		return tx.QueryRowContext(ctx, `UPDATE downloads SET status=?,speed=0,error=''
- WHERE package_id=(SELECT id FROM transfers WHERE status=? AND session_id=? AND account_id=? AND source='appstore' ORDER BY id LIMIT 1)
+ WHERE package_id=(SELECT id FROM transfers WHERE status=? AND session_id=? AND account_anch=? AND source='appstore' ORDER BY id LIMIT 1)
  RETURNING package_id,(SELECT app_id FROM packages WHERE id=package_id),version_id`,
 			wire.Downloading, wire.Queued, sessionId, scope.Owner).Scan(&job.Id, &job.AppId, &job.VersionId)
 	})
@@ -137,7 +137,7 @@ func (d *Db) ClaimResolvedVersion(ctx context.Context, scope Scope, id string, a
 			return nil
 		}
 		if versionId != "" {
-			activeDup, err := exists(ctx, tx, "SELECT 1 FROM transfers j WHERE j.id!=? AND j.account_id=? AND j.app_id=? AND j.version_id=? AND j.status IN "+activeStatuses, id, scope.Owner, appId, versionId)
+			activeDup, err := exists(ctx, tx, "SELECT 1 FROM transfers j WHERE j.id!=? AND j.account_anch=? AND j.app_id=? AND j.version_id=? AND j.status IN "+activeStatuses, id, scope.Owner, appId, versionId)
 			if err != nil {
 				return err
 			}
@@ -163,8 +163,8 @@ func (d *Db) RequeueFailedDownloads(ctx context.Context, scope Scope, sessionId 
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		appStmt, err := tx.PrepareContext(ctx, `UPDATE downloads SET session_id=?,status=?,received=0,total=0,speed=0,error=''
  WHERE package_id=? AND status=?
- AND EXISTS(SELECT 1 FROM packages p WHERE p.id=downloads.package_id AND p.account_id=? AND p.size IS NULL
-  AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_id=p.account_id AND j.app_id=p.app_id AND j.version_id=downloads.version_id AND j.status IN `+activeStatuses+`))`)
+ AND EXISTS(SELECT 1 FROM packages p WHERE p.id=downloads.package_id AND p.account_anch=? AND p.size IS NULL
+  AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_anch=p.account_anch AND j.app_id=p.app_id AND j.version_id=downloads.version_id AND j.status IN `+activeStatuses+`))`)
 		if err != nil {
 			return err
 		}
@@ -172,13 +172,13 @@ func (d *Db) RequeueFailedDownloads(ctx context.Context, scope Scope, sessionId 
 
 		storeOwnerGuard := "1=1"
 		if !scope.ManagesAll() {
-			storeOwnerGuard = "p.account_id=?"
+			storeOwnerGuard = "p.account_anch=?"
 		}
 		storeDupScope := "1=1"
 		storeReadyScope := "1=1"
 		if !scope.shared() {
-			storeDupScope = "p2.account_id=p.account_id"
-			storeReadyScope = "rp.account_id=p.account_id"
+			storeDupScope = "p2.account_anch=p.account_anch"
+			storeReadyScope = "rp.account_anch=p.account_anch"
 		}
 		storeStmt, err := tx.PrepareContext(ctx, `UPDATE downloads SET status=?,received=0,speed=0,error=''
  WHERE package_id=? AND status=?
@@ -314,7 +314,7 @@ func (d *Db) CancelDownload(ctx context.Context, scope Scope, id string) (bool, 
 	var status wire.DownloadStatus
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		var owner string
-		if err := tx.QueryRowContext(ctx, "SELECT status,account_id FROM transfers WHERE id=?", id).Scan(&status, &owner); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT status,account_anch FROM transfers WHERE id=?", id).Scan(&status, &owner); err != nil {
 			return found(err)
 		}
 		if !scope.Owns(owner) {
@@ -380,7 +380,7 @@ func (d *Db) HasActiveDownloads(ctx context.Context, scope Scope) (bool, error) 
 	if scope.ManagesAll() {
 		return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE status IN "+activeStatuses)
 	}
-	return exists(ctx, d.conn, "SELECT 1 FROM transfers WHERE account_id=? AND status IN "+activeStatuses, scope.Owner)
+	return exists(ctx, d.conn, "SELECT 1 FROM transfers WHERE account_anch=? AND status IN "+activeStatuses, scope.Owner)
 }
 
 func (d *Db) SessionTransfersRunning(ctx context.Context, sessionId string) (bool, error) {
@@ -465,7 +465,7 @@ func (d *Db) verifyBlobOnDiskTx(ctx context.Context, tx *sql.Tx, blobSha256 stri
 func (d *Db) checkPublishDupTx(ctx context.Context, tx *sql.Tx, scope Scope, id string, check func(Scope, int64) (bool, error)) error {
 	var appId int64
 	var owner string
-	if err := tx.QueryRowContext(ctx, "SELECT app_id,account_id FROM packages WHERE id=? AND size IS NULL", id).Scan(&appId, &owner); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT app_id,account_anch FROM packages WHERE id=? AND size IS NULL", id).Scan(&appId, &owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fault.Canceled
 		}
@@ -519,7 +519,7 @@ func (d *Db) PublishDownloadCacheHit(ctx context.Context, scope Scope, id string
 func (d *Db) PublishImport(ctx context.Context, id, owner string, appId int64, partial string, metadata ipa.Metadata, size int64, cdHash, blobSha256 string) error {
 	blobSha256 = strings.ToLower(strings.TrimSpace(blobSha256))
 	return d.publish(ctx, id, partial, size, metadata.VersionId, blobSha256, nil,
-		"UPDATE packages SET app_id=?,name=?,bundle=?,version=?,display_version=?,minimum_os=?,size=?,version_id=?,released_at=?,cd_hash=?,blob_sha256=?,cache_trusted=0 WHERE id=? AND account_id=? AND size IS NULL",
+		"UPDATE packages SET app_id=?,name=?,bundle=?,version=?,display_version=?,minimum_os=?,size=?,version_id=?,released_at=?,cd_hash=?,blob_sha256=?,cache_trusted=0 WHERE id=? AND account_anch=? AND size IS NULL",
 		appId, metadata.Name, metadata.Bundle, metadata.Version, metadata.DisplayVersion, metadata.MinimumOs, size, metadata.VersionId, metadata.ReleasedAt, cdHash, blobSha256, id, owner)
 }
 
@@ -612,7 +612,7 @@ func storeVersionInLibrary(ctx context.Context, tx *sql.Tx, scope Scope, bundle,
 	readyScope := "1=1"
 	var args []any
 	if !scope.shared() {
-		readyScope = "account_id=?"
+		readyScope = "account_anch=?"
 		args = append(args, scope.Owner)
 	}
 	if cdHash != "" {
@@ -630,12 +630,12 @@ func (d *Db) EnqueueStoreDownloads(ctx context.Context, scope Scope, sessionId s
 	}
 	var enqueued int
 	err := d.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO accounts(id) VALUES(?)", scope.Owner); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO accounts(anch,vault) VALUES(?,X'')", scope.Owner); err != nil {
 			return err
 		}
 		activeScope := "1=1"
 		if !scope.shared() {
-			activeScope = "p.account_id=?"
+			activeScope = "p.account_anch=?"
 		}
 		for _, item := range items {
 			dupReady, err := storeVersionInLibrary(ctx, tx, scope, item.Bundle, item.CdHash, item.Version, item.Build)
@@ -657,7 +657,7 @@ func (d *Db) EnqueueStoreDownloads(ctx context.Context, scope Scope, sessionId s
 			if dupActive {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO packages(id,account_id,app_id,name,created_at,source,source_store) VALUES(?,?,?,?,?,'store',?)",
+			if _, err := tx.ExecContext(ctx, "INSERT INTO packages(id,account_anch,app_id,name,created_at,source,source_store) VALUES(?,?,?,?,?,'store',?)",
 				item.Id, scope.Owner, item.AppId, item.Name, now(), item.StoreId); err != nil {
 				return err
 			}
@@ -683,7 +683,7 @@ func (d *Db) ClaimStoreDownload(ctx context.Context) (job StoreJob, ok bool, err
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `UPDATE downloads SET status=?,speed=0,error=''
  WHERE package_id=(SELECT d.package_id FROM downloads d JOIN packages p ON p.id=d.package_id WHERE d.status=? AND p.source='store' ORDER BY d.package_id LIMIT 1)
- RETURNING package_id,(SELECT account_id FROM packages WHERE id=package_id),(SELECT app_id FROM packages WHERE id=package_id),(SELECT name FROM packages WHERE id=package_id),store_id,store_url,store_sha256,store_bundle,store_version,store_build,store_min_os,store_released_at,store_cd_hash,store_icon_path,total`,
+ RETURNING package_id,(SELECT account_anch FROM packages WHERE id=package_id),(SELECT app_id FROM packages WHERE id=package_id),(SELECT name FROM packages WHERE id=package_id),store_id,store_url,store_sha256,store_bundle,store_version,store_build,store_min_os,store_released_at,store_cd_hash,store_icon_path,total`,
 			wire.Downloading, wire.Queued).Scan(
 			&job.Id, &job.Owner, &job.AppId, &job.Name, &job.StoreId, &job.Url, &job.Sha256, &job.Bundle,
 			&job.Version, &job.Build, &job.MinOs, &job.ReleasedAt, &job.CdHash, &job.IconPath, &job.Total,

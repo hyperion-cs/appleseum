@@ -85,16 +85,7 @@ func (a *Server) preflightHosting(r *http.Request, v visit, input wire.Selection
 		return wire.HostingPreflight{}, err
 	}
 	a.ensureStoreProjections(r.Context())
-	var keys []wire.DrmKeySummary
-	if !v.actor.Service {
-		list, err := v.space.ListDrmKeys(r.Context())
-		if err != nil {
-			return wire.HostingPreflight{}, err
-		}
-		keys = list.Items
-	}
-	userHex := v.space.CurrentAccountUserHex(r.Context())
-	auth, err := v.space.DrmDetailsAuth(r.Context())
+	auth, keys, userHex, err := v.space.DrmPreflight(r.Context(), !v.actor.Service)
 	if err != nil {
 		return wire.HostingPreflight{}, err
 	}
@@ -180,7 +171,6 @@ func (a *Server) startHosting(r *http.Request, v visit, input wire.HostingReques
 		LibScope:      v.actor.Scope(),
 		HostingScope:  v.actor.HostingScope(),
 		Owner:         owner,
-		SessionId:     v.space.Id,
 		Selection:     input.Selection(),
 		AutoStop:      autoStop,
 		ReplaceId:     input.ReplaceId,

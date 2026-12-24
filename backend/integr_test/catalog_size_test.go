@@ -21,14 +21,18 @@ func TestCatalogUsesSavedIpaSizesInDisplayAndPaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec("INSERT OR IGNORE INTO accounts(id) VALUES('other')"); err != nil {
+	var ownerAnch string
+	if err = db.QueryRow("SELECT anch FROM accounts LIMIT 1").Scan(&ownerAnch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT OR IGNORE INTO accounts(anch,vault) VALUES('other',X'')"); err != nil {
 		t.Fatal(err)
 	}
 	for i, file := range []struct {
 		app, size int64
 		owner     string
-	}{{1, 100, "first"}, {2, 300, "first"}, {2, 400, "first"}, {4, 200, "other"}} {
-		_, err = db.Exec("INSERT INTO packages(id,app_id,name,account_id,bundle,version,size,created_at) VALUES(?,?,?,?,?,?,?,?)", fmt.Sprintf("01900000-0000-7000-8000-%012d", i+1), file.app, "Fixture", file.owner, "test.app", "1", file.size, "2026-11-04T12:00:00Z")
+	}{{1, 100, ownerAnch}, {2, 300, ownerAnch}, {2, 400, ownerAnch}, {4, 200, "other"}} {
+		_, err = db.Exec("INSERT INTO packages(id,app_id,name,account_anch,bundle,version,size,created_at) VALUES(?,?,?,?,?,?,?,?)", fmt.Sprintf("01900000-0000-7000-8000-%012d", i+1), file.app, "Fixture", file.owner, "test.app", "1", file.size, "2026-11-04T12:00:00Z")
 		if err != nil {
 			t.Fatal(err)
 		}

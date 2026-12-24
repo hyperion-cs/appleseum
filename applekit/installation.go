@@ -56,6 +56,12 @@ type DeviceRecord struct {
 	Settings       DeviceSettings
 }
 
+// Provisioned reports whether this device identity has already exchanged state with Apple
+// (IdMS/AMD provisioning or storefront binding), after which its hardware model must not change.
+func (d DeviceRecord) Provisioned() bool {
+	return len(d.Idms) > 0 || len(d.Amd) > 0 || d.IdmsGeneration > 0 || d.Storefront != ""
+}
+
 func ReadDeviceRecord(raw []byte) (DeviceRecord, error) {
 	s, err := parseInstallation(raw)
 	if err != nil {

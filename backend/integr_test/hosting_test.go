@@ -99,6 +99,9 @@ func TestConcurrentBrowserHostingRequests(t *testing.T) {
 					request.Host = publicHost
 					request.Header.Set("Origin", "https://"+publicHost)
 					request.Header.Set("X-CSRF-Token", b.csrf)
+					if b.key != "" {
+						request.Header.Set("X-Session-Key", b.key)
+					}
 					response, err := b.client.Do(request)
 					if err != nil {
 						results <- result{err: err}

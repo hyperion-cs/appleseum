@@ -202,7 +202,7 @@ PRAGMA user_version = 1;`
 func TestReadyPackagesOrderedByCreatedAtDesc(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('fixture',X'')"); err != nil {
 		t.Fatal(err)
 	}
 	rows := []struct {
@@ -217,7 +217,7 @@ func TestReadyPackagesOrderedByCreatedAtDesc(t *testing.T) {
 	}
 	for i, row := range rows {
 		if _, err := s.conn.Exec(
-			"INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,?,?,?,?,?)",
+			"INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES(?,?,?,?,?,?)",
 			row.id, "fixture", i+1, row.name, row.createdAt, 1_024,
 		); err != nil {
 			t.Fatal(err)

@@ -10,9 +10,9 @@ func TestMassLibraryActionsRejectOverLimitWithoutTruncating(t *testing.T) {
 	dir := t.TempDir()
 	h := launch(t, dir, nil)
 	defer h.close()
-	if _, err := deviceDb(t, dir).Exec(`INSERT OR IGNORE INTO accounts(id) VALUES('');
+	if _, err := deviceDb(t, dir).Exec(`INSERT OR IGNORE INTO accounts(anch,vault) VALUES('',X'');
  WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<=512)
- INSERT INTO packages(id,account_id,app_id,name,bundle,version,size,created_at)
+ INSERT INTO packages(id,account_anch,app_id,name,bundle,version,size,created_at)
  SELECT printf('00000000-0000-4000-8000-%012d',value),'',-value,'Fixture',printf('test.fixture.%d',value),'1',1,'2026-11-10' FROM n`); err != nil {
 		t.Fatal(err)
 	}

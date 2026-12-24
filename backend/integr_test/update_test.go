@@ -11,7 +11,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/session"
 	"appleseum/backend/internal/wire"
 )
@@ -67,8 +66,8 @@ func TestUpdateEndpointAccessAndPayload(t *testing.T) {
 				signIn: func(_ context.Context, login, password, code string) (account.Session, error) {
 					return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
 				},
-				open: func(record db.Identity) (account.Session, error) {
-					return &fakeApple{owner: record.Owner}, nil
+				open: func(record account.Identity) (account.Session, error) {
+					return &fakeApple{owner: record.Dsid}, nil
 				},
 			},
 		})

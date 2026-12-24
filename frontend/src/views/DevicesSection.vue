@@ -117,6 +117,10 @@ const allFilteredSelected = computed(
 const someFilteredSelected = computed(() => selected.value.size > 0 && !allFilteredSelected.value)
 const selectedItems = computed(() => items.value.filter((item) => selected.value.has(item.id)))
 const selectedHasCurrent = computed(() => selectedItems.value.some((item) => item.current))
+const canDeleteCurrent = computed(() => props.state.mode.public && !props.state.account)
+const deleteDisabled = computed(
+  () => busy.value || !selected.value.size || (selectedHasCurrent.value && !canDeleteCurrent.value),
+)
 
 const switchLocked = computed(
   () =>
@@ -291,7 +295,7 @@ function downloadJson() {
 }
 
 function askDeleteSelected() {
-  if (!selectedItems.value.length || selectedHasCurrent.value) return
+  if (!selectedItems.value.length || (selectedHasCurrent.value && !canDeleteCurrent.value)) return
   menu.value = false
   deleteTargets.value = [...selectedItems.value]
   errorCode.value = ''
@@ -360,7 +364,13 @@ onMounted(() => {
       :pagination="pager.pagination(loading || busy)"
       :loading="loading && !items.length"
       :empty="!loading && !filtered.length"
-      :empty-text="hasQuery ? t.emptySearch : t.devicesEmpty"
+      :empty-text="
+        hasQuery
+          ? t.emptySearch
+          : state.mode.public && !state.account
+            ? t.devicesEmptyPublicGuest
+            : t.devicesEmpty
+      "
       @sort="changeSort"
       @toggle-all="toggleAll"
       @page-size="pager.choosePageSize"
@@ -421,7 +431,7 @@ onMounted(() => {
           <button
             type="button"
             class="danger"
-            :disabled="busy || !selected.size || selectedHasCurrent"
+            :disabled="deleteDisabled"
             :aria-label="t.remove"
             :title="t.remove"
             @click="askDeleteSelected"
@@ -578,7 +588,7 @@ onMounted(() => {
       @close="closeDialog"
       @confirm="confirmDelete"
     >
-      <p>{{ t.devicesDeleteConfirmText }}</p>
+      <p>{{ canDeleteCurrent ? t.devicesDeleteConfirmGuestText : t.devicesDeleteConfirmText }}</p>
       <p v-for="item in deleteTargets" :key="item.id" class="mono device-confirm-target">
         {{ item.machineName }} ({{ item.guid }})
       </p>

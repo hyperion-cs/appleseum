@@ -259,12 +259,12 @@ func TestSnapshotAppIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := seedConn.Exec("INSERT INTO accounts(id) VALUES('fixture')"); err != nil {
+	if _, err := seedConn.Exec("INSERT INTO accounts(anch,vault) VALUES('fixture',X'')"); err != nil {
 		_ = seedConn.Close()
 		t.Fatal(err)
 	}
 	if _, err := seedConn.Exec(
-		"INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,minimum_os,blob_sha256,size) VALUES(?,'fixture',1,'Fixture','2026-12-21','test.fixture','1','1.0','15.0',?,?)",
+		"INSERT INTO packages(id,account_anch,app_id,name,created_at,bundle,version,display_version,minimum_os,blob_sha256,size) VALUES(?,'fixture',1,'Fixture','2026-12-21','test.fixture','1','1.0','15.0',?,?)",
 		pkgId, ipaSha, len(ipaContent),
 	); err != nil {
 		_ = seedConn.Close()

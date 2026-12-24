@@ -46,7 +46,7 @@ func queryStrings(t testing.TB, db *sql.DB, query string, args ...any) []string 
 
 func TestSearchMatchesLiteralSubstrings(t *testing.T) {
 	s := testStore(t)
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('fixture',X'')"); err != nil {
 		t.Fatal(err)
 	}
 	names := []string{"Ёлка", "Елка", "ИМПОРТ IPA", `a"b %_[x]`, "two words", "中文工具", "🧭地图", "İßKΣσς", "e\u0301 café", "abcde", "abc cde bcd", `x'); DROP TABLE packages; --`, "needle OR other", "name:needle", "NEAR(needle other)", ""}
@@ -65,7 +65,7 @@ func TestSearchMatchesLiteralSubstrings(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for i, name := range names {
-		if _, err = tx.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES(?,'fixture',?,?,0)", fmt.Sprint(i), i+1, name); err != nil {
+		if _, err = tx.Exec("INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES(?,'fixture',?,?,0)", fmt.Sprint(i), i+1, name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,11 +115,11 @@ func TestSearchMatchesLiteralSubstrings(t *testing.T) {
 
 func TestSearchUpdatesAndRollbacks(t *testing.T) {
 	s := testStore(t)
-	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('fixture');
- INSERT INTO sessions(id,scope,csrf) VALUES('fixture','local','fixture');
- INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES('same','fixture',1,'Catalog',0);
- INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES('same','fixture',1,'Package','',1);
- INSERT INTO hostings(id,creator_session_id,owner_id,owner_name,created_at) VALUES('same','fixture','fixture','Owner','')`); err != nil {
+	if _, err := s.conn.Exec(`INSERT INTO accounts(anch,vault) VALUES('fixture',X'');
+ INSERT INTO sessions(id,csrf) VALUES('fixture','fixture');
+ INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES('same','fixture',1,'Catalog',0);
+ INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES('same','fixture',1,'Package','',1);
+ INSERT INTO hostings(id,owner_anch,owner_name,created_at) VALUES('same','fixture','Owner','')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []struct {
@@ -175,8 +175,8 @@ func TestSearchUpdatesAndRollbacks(t *testing.T) {
 
 func TestTwoCharWordPrefixSearch(t *testing.T) {
 	s := testStore(t)
-	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('fixture');
- INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES
+	if _, err := s.conn.Exec(`INSERT INTO accounts(anch,vault) VALUES('fixture',X'');
+ INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES
  ('vk','fixture',1,'VK Музыка',0),
  ('client','fixture',2,'Клиент VK',0),
  ('vkon','fixture',3,'ВКонтакте (VK)',0),
@@ -212,8 +212,8 @@ func TestTwoCharWordPrefixSearch(t *testing.T) {
 
 func TestSmartNormalizationSearchAndMigration(t *testing.T) {
 	s := testStore(t)
-	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('fixture');
- INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES
+	if _, err := s.conn.Exec(`INSERT INTO accounts(anch,vault) VALUES('fixture',X'');
+ INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES
  ('tbank','fixture',1,'Т-Банк',0),
  ('sber','fixture',2,'СберБанк Онлайн',0),
  ('ymaps','fixture',3,'Яндекс Карты и Навигатор',0),
@@ -304,26 +304,26 @@ func TestSearchQueryPlans(t *testing.T) {
 		assertQueryPlan(t, s.conn, text, args, "VIRTUAL TABLE INDEX", "SEARCH d USING INTEGER PRIMARY KEY")
 	}
 	scope := Scope{Owner: "fixture", Public: true}
-	where, args := searchFilter(catalogSearch, "WHERE account_id=?", []any{scope.Owner}, "needle")
-	assertQueryPlan(t, s.conn, "SELECT count(*) FROM catalog "+where, args, "catalog_owner_page (account_id=? AND id=?)", "VIRTUAL TABLE INDEX")
+	where, args := searchFilter(catalogSearch, "WHERE account_anch=?", []any{scope.Owner}, "needle")
+	assertQueryPlan(t, s.conn, "SELECT count(*) FROM catalog "+where, args, "catalog_owner_page (account_anch=? AND id=?)", "VIRTUAL TABLE INDEX")
 }
 
 func TestSearchScopesAndBulkActions(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('owner'),('other');
- INSERT INTO sessions(id,scope,csrf) VALUES('fixture','local','fixture');
- INSERT INTO catalog(id,account_id,app_id,name,delisted)
+	if _, err := s.conn.Exec(`INSERT INTO accounts(anch,vault) VALUES('owner',X''),('other',X'');
+ INSERT INTO sessions(id,csrf) VALUES('fixture','fixture');
+ INSERT INTO catalog(id,account_anch,app_id,name,delisted)
  VALUES('one','owner',1,'Needle own',0),('two','other',2,'Needle other',0)`); err != nil {
 		t.Fatal(err)
 	}
 	first, second := NewId(), NewId()
 	for i, id := range []string{first, second} {
 		owner := []string{"owner", "other"}[i]
-		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,?,?,'Needle','',1)", id, owner, i+1); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES(?,?,?,'Needle','',1)", id, owner, i+1); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: id, SessionId: "fixture", Owner: owner, Name: owner, Packages: []string{id}, Limit: 8}); err != nil {
+		if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: id, Owner: owner, Name: owner, Packages: []string{id}, Limit: 8}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -370,9 +370,9 @@ func TestSearchScopesAndBulkActions(t *testing.T) {
 
 func BenchmarkIndexedSearch(b *testing.B) {
 	s := testStore(b)
-	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('fixture');
+	if _, err := s.conn.Exec(`INSERT INTO accounts(anch,vault) VALUES('fixture',X'');
  WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
- INSERT INTO catalog(id,account_id,app_id,name,delisted)
+ INSERT INTO catalog(id,account_anch,app_id,name,delisted)
  SELECT printf('%08d',i),'fixture',i,CASE WHEN i%1000=0 THEN 'Редкая 🧭 中文 needle' ELSE 'Common application '||i END,0 FROM n`); err != nil {
 		b.Fatal(err)
 	}

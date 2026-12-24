@@ -10,7 +10,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	"appleseum/backend/internal/catalog"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/rawlog"
 	"appleseum/backend/internal/wire"
@@ -22,11 +21,11 @@ const (
 )
 
 // signedIn returns the account and the context that ends when it leaves.
-func (w *Workspace) signedIn() (db.Identity, context.Context, error) {
+func (w *Workspace) signedIn() (account.Identity, context.Context, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.identity == nil {
-		return db.Identity{}, nil, fault.SignInRequired
+		return account.Identity{}, nil, fault.SignInRequired
 	}
 	return *w.identity, w.accountCtx, nil
 }
@@ -69,12 +68,14 @@ func (w *Workspace) RefreshCatalog() error {
 		w.mu.Unlock()
 		return fault.SessionKeyRequired
 	}
-	owner, epoch, device := w.identity.Owner, w.accountCtx, w.device
+	owner, epoch, deviceId := w.identity.Anch, w.accountCtx, w.identity.DeviceId
+	innerKey := w.innerKeyFor(w.identity.AvInnerKey)
 	w.catalog = catalogState{status: wire.CatalogLoading}
 	w.mu.Unlock()
 
 	current := func() bool { return w.accountCtx == epoch && epoch.Err() == nil }
 	w.wg.Go(func() {
+		defer clear(innerKey)
 		defer w.releaseSecrets()
 		defer rawlog.Begin("catalog refresh")()
 		ctx, cancel := context.WithTimeout(w.r.cfg.Trace(epoch), catalogRefreshTimeout)
@@ -82,10 +83,8 @@ func (w *Workspace) RefreshCatalog() error {
 		var code fault.Code
 		var rawErr error
 		if err := w.apple.Lock(ctx); err == nil {
-			if device != nil {
-				if row, loadErr := w.r.db.ReadSessionDevice(ctx, w.Id, device.Id()); loadErr == nil {
-					ctx = applekit.WithDevicePlatform(ctx, row.Record.Settings)
-				}
+			if settings, ok := w.deviceSettingsOf(ctx, owner, innerKey, deviceId); ok {
+				ctx = applekit.WithDevicePlatform(ctx, settings)
 			}
 			err = catalog.Refresh(ctx, w.r.db, w.r.library.Icons, w.call, owner, w.Id, func(value float64) {
 				w.mu.Lock()
@@ -137,7 +136,7 @@ func (w *Workspace) ClearCatalog(ctx context.Context) error {
 	if loading {
 		return fault.Busy
 	}
-	if err = w.r.library.Icons.ClearCatalog(ctx, identity.Owner); err != nil {
+	if err = w.r.library.Icons.ClearCatalog(ctx, identity.Anch); err != nil {
 		return err
 	}
 	w.mu.Lock()
@@ -162,7 +161,7 @@ func (w *Workspace) Versions(ctx context.Context, appId int64, input wire.Versio
 	}
 	defer w.apple.Unlock()
 	scope := w.Actor().Scope()
-	scope.Owner = identity.Owner
+	scope.Owner = identity.Anch
 	page, err := catalog.Versions(ctx, w.r.db, w.call, scope, appId, input, progress)
 	mapped := w.remote(ctx, err)
 	if err != nil {
@@ -181,7 +180,7 @@ func (w *Workspace) Queue(ctx context.Context, request wire.DownloadRequest) err
 		return err
 	}
 	scope := w.Actor().Scope()
-	scope.Owner = identity.Owner
+	scope.Owner = identity.Anch
 	if err = w.r.library.Queue(ctx, scope, w.Id, request); err != nil {
 		return err
 	}
@@ -205,17 +204,17 @@ func (w *Workspace) Profile(ctx context.Context) (wire.ProfileSummary, error) {
 		return wire.ProfileSummary{}, err
 	}
 	var result wire.ProfileSummary
-	result.CatalogApps, result.DelistedApps, err = w.r.db.CatalogCounts(ctx, identity.Owner)
+	result.CatalogApps, result.DelistedApps, err = w.r.db.CatalogCounts(ctx, identity.Anch)
 	if err != nil {
 		return result, err
 	}
 	// The account may have left or renewed its session while reading counts.
 	now, _, gone := w.signedIn()
-	if accountCtx.Err() != nil || gone != nil || now.Owner != identity.Owner {
+	if accountCtx.Err() != nil || gone != nil || now.Anch != identity.Anch {
 		return result, fault.SignInRequired
 	}
 	result.SignedInAt = account.SignedInAt(now)
-	result.PasswordSaved = w.passwordSaved(ctx)
-	result.Drm, err = w.DrmStatus(ctx, identity.Owner)
+	result.PasswordSaved = w.passwordSaved()
+	result.Drm, err = w.DrmStatus(ctx, identity.Dsid)
 	return result, err
 }

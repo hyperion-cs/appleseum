@@ -43,22 +43,22 @@ func TestSqlCursorCannotEscapeAccountScope(t *testing.T) {
 	ids := []string{NewId(), NewId()}
 	hostings := []string{NewId(), NewId()}
 	for i, owner := range []string{"owner", "other"} {
-		if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES(?)", owner); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES(?,X'')", owner); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES(?,'public',?)", owner, owner); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES(?,?)", owner, owner); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.conn.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES(?,?,?,?,0)", ids[i], owner, i+1, attack); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES(?,?,?,?,0)", ids[i], owner, i+1, attack); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,?,?,?,'',1)", ids[i], owner, i+1, attack); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES(?,?,?,?,'',1)", ids[i], owner, i+1, attack); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.conn.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES(?,?,'done')", ids[i], owner); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostings[i], SessionId: owner, Owner: owner, Name: attack, Packages: []string{ids[i]}, Limit: 8}); err != nil {
+		if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{Id: hostings[i], Owner: owner, Name: attack, Packages: []string{ids[i]}, Limit: 8}); err != nil {
 			t.Fatal(err)
 		}
 	}

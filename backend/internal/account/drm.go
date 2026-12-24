@@ -45,7 +45,7 @@ func EncodePortableDrmKey(secret DrmKeySecret, label string) (token string, pret
 			sorted[i].KeyId = 0
 		}
 	}()
-	slices.SortFunc(sorted, func(a, b DrmKeyEntry) int {
+	slices.SortFunc(sorted, func(a, b DrmKeyModel) int {
 		return cmp.Compare(a.KeyId, b.KeyId)
 	})
 	var userBuf [4]byte
@@ -123,7 +123,7 @@ func DecodePortableDrmKey(input string) (DrmKeySecret, string, error) {
 		return DrmKeySecret{}, "", fault.InvalidDrmKey
 	}
 
-	byId := make(map[uint32]DrmKeyEntry, len(doc.Keys))
+	byId := make(map[uint32]DrmKeyModel, len(doc.Keys))
 	for _, k := range doc.Keys {
 		rawKey, err := hex.DecodeString(strings.TrimSpace(k.Key))
 		if err != nil || len(rawKey) != 16 {
@@ -132,14 +132,14 @@ func DecodePortableDrmKey(input string) (DrmKeySecret, string, error) {
 		var modelKey [16]byte
 		copy(modelKey[:], rawKey)
 		clear(rawKey)
-		byId[k.Id] = DrmKeyEntry{KeyId: k.Id, ModelKey: modelKey}
+		byId[k.Id] = DrmKeyModel{KeyId: k.Id, ModelKey: modelKey}
 		clear(modelKey[:])
 	}
-	entries := make([]DrmKeyEntry, 0, len(byId))
+	entries := make([]DrmKeyModel, 0, len(byId))
 	for _, entry := range byId {
 		entries = append(entries, entry)
 	}
-	slices.SortFunc(entries, func(a, b DrmKeyEntry) int {
+	slices.SortFunc(entries, func(a, b DrmKeyModel) int {
 		return cmp.Compare(a.KeyId, b.KeyId)
 	})
 	return DrmKeySecret{
@@ -165,18 +165,18 @@ func decodeBase64Flexible(s string) ([]byte, error) {
 
 // MergeDrmKeySecrets combines existing and incoming key generations for one account.
 func MergeDrmKeySecrets(existing, incoming DrmKeySecret) DrmKeySecret {
-	byId := make(map[uint32]DrmKeyEntry, len(existing.Keys)+len(incoming.Keys))
+	byId := make(map[uint32]DrmKeyModel, len(existing.Keys)+len(incoming.Keys))
 	for _, entry := range existing.Keys {
 		byId[entry.KeyId] = entry
 	}
 	for _, entry := range incoming.Keys {
 		byId[entry.KeyId] = entry
 	}
-	out := make([]DrmKeyEntry, 0, len(byId))
+	out := make([]DrmKeyModel, 0, len(byId))
 	for _, entry := range byId {
 		out = append(out, entry)
 	}
-	slices.SortFunc(out, func(a, b DrmKeyEntry) int {
+	slices.SortFunc(out, func(a, b DrmKeyModel) int {
 		return cmp.Compare(a.KeyId, b.KeyId)
 	})
 	dsid := incoming.Dsid
@@ -196,13 +196,4 @@ func DrmUserHex(user uint32) string {
 		return ""
 	}
 	return fmt.Sprintf("%08x", user)
-}
-
-// DrmKeyIdsInt64 converts uint32 key_ids into wire-safe int64 slice.
-func DrmKeyIdsInt64(ids []uint32) []int64 {
-	out := make([]int64, len(ids))
-	for i, id := range ids {
-		out[i] = int64(id)
-	}
-	return out
 }

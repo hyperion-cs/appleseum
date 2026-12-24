@@ -69,6 +69,7 @@ for (const width of [375, 768, 1_280]) {
         settings: { ...devicePlatform, ...settings },
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
+        modelLocked: false,
       }
       await route.fulfill({
         json:
@@ -159,6 +160,7 @@ for (const width of [375, 1_280]) {
         settings,
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
+        modelLocked: false,
       }
       return route.fulfill({
         json:
@@ -293,6 +295,7 @@ test('settings keep saved values outside the lists and help remains available wh
             settings: { ...devicePlatform, ...settings },
             updatedAt: '2026-10-25T10:00:00Z',
             current: true,
+            modelLocked: false,
           },
         ],
         models: deviceModels,
@@ -465,6 +468,7 @@ for (const width of [375, 1_280]) {
         settings,
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
+        modelLocked: false,
       }
       return route.fulfill({
         json:
@@ -527,6 +531,7 @@ for (const width of [320, 375, 1_280]) {
               },
               updatedAt: '2026-10-25T10:00:00Z',
               current: true,
+              modelLocked: false,
             },
           ],
           models: deviceModels,

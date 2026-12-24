@@ -42,7 +42,6 @@ type StartParams struct {
 	LibScope       db.Scope
 	HostingScope   db.Scope
 	Owner          Owner
-	SessionId      string
 	Selection      wire.Selection
 	AutoStop       bool
 	ReplaceId      string
@@ -126,7 +125,6 @@ func Start(ctx context.Context, s *db.Db, p StartParams) (wire.Hosting, error) {
 	h := db.NewHosting{
 		Id:            db.NewId(),
 		ReplaceId:     p.ReplaceId,
-		SessionId:     p.SessionId,
 		Owner:         p.Owner.Id,
 		Name:          p.Owner.Name,
 		TargetDsid:    targetDsid,

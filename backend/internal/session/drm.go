@@ -14,10 +14,10 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/ipa"
 
 	"appleseum/backend/internal/account"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -27,13 +27,15 @@ const (
 )
 
 type drmState struct {
-	running          bool
-	owner            string
-	done             chan struct{}
-	autoCheckedOwner string
+	running         bool
+	dsid            string
+	done            chan struct{}
+	autoCheckedDsid string
+	lastStatus      wire.DrmKeyStatus
+	lastError       fault.Code
 }
 
-func fairPlayKeys(entries []account.DrmKeyEntry) ([]applekit.FairPlayKey, func()) {
+func fairPlayKeys(entries []vault.DrmKeyModel) ([]applekit.FairPlayKey, func()) {
 	keys := make([]applekit.FairPlayKey, len(entries))
 	for i, k := range entries {
 		keys[i] = applekit.FairPlayKey{KeyId: k.KeyId, ModelKey: k.ModelKey}
@@ -45,8 +47,26 @@ func fairPlayKeys(entries []account.DrmKeyEntry) ([]applekit.FairPlayKey, func()
 	}
 }
 
-// WaitDrm waits for any in-flight FairPlay DRM key acquisition for this workspace
-// until it finishes or ctx expires.
+func findDrmIndex(entries []vault.DrmKeyEntry, dsid uint64) int {
+	for i := range entries {
+		if entries[i].Dsid == dsid {
+			return i
+		}
+	}
+	return -1
+}
+
+func drmSecretFromEntry(e vault.DrmKeyEntry) account.DrmKeySecret {
+	return account.DrmKeySecret{Dsid: e.Dsid, User: e.UserId, Keys: slices.Clone(e.Keys)}
+}
+
+func (w *Workspace) drmWriteAllowed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ctx.Err() == nil && (!w.r.cfg.Public || (w.identity != nil && !w.service))
+}
+
+// WaitDrm waits for any in-flight FairPlay DRM key acquisition for this workspace.
 func (w *Workspace) WaitDrm(ctx context.Context) error {
 	w.mu.Lock()
 	done := w.drm.done
@@ -63,18 +83,36 @@ func (w *Workspace) WaitDrm(ctx context.Context) error {
 	}
 }
 
-func (w *Workspace) startDrmFetch(owner, label string, force bool) bool {
+func (w *Workspace) drmEntryState(ctx context.Context, dsidStr string) (exists, ready bool, err error) {
+	dsid, err := strconv.ParseUint(dsidStr, 10, 64)
+	if err != nil || dsid == 0 {
+		return false, false, nil
+	}
+	_, _, err = w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
+		if idx := findDrmIndex(sv.DrmKeys, dsid); idx >= 0 {
+			exists = true
+			ready = len(sv.DrmKeys[idx].Keys) > 0
+		}
+		return nil
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return exists, ready, nil
+}
+
+func (w *Workspace) startDrmFetch(dsid, label string, force bool) bool {
 	fetcher, ok := w.r.cfg.Apple.(account.FairPlayFetcher)
 	if !ok {
 		return false
 	}
 	if !force {
-		if ready, err := w.r.db.HasReadyDrmKey(w.ctx, w.Id, owner); err == nil && ready {
+		if _, ready, err := w.drmEntryState(w.ctx, dsid); err == nil && ready {
 			return false
 		}
 	}
 	w.mu.Lock()
-	if w.identity == nil || w.identity.Owner != owner || w.accountCtx.Err() != nil || w.drm.running {
+	if w.identity == nil || w.identity.Dsid != dsid || w.accountCtx.Err() != nil || w.drm.running {
 		w.mu.Unlock()
 		return false
 	}
@@ -83,18 +121,31 @@ func (w *Workspace) startDrmFetch(owner, label string, force bool) bool {
 		return false
 	}
 	done := make(chan struct{})
-	w.drm = drmState{running: true, owner: owner, done: done, autoCheckedOwner: owner}
+	w.drm = drmState{
+		running:         true,
+		dsid:            dsid,
+		done:            done,
+		autoCheckedDsid: dsid,
+		lastStatus:      wire.DrmPending,
+	}
 	epoch := w.accountCtx
 	w.mu.Unlock()
 
 	w.wg.Go(func() {
 		defer rawlog.Begin("drm fetch")()
 		defer w.releaseSecrets()
+		setResult := func(status wire.DrmKeyStatus, code fault.Code) {
+			w.mu.Lock()
+			if w.drm.dsid == dsid && w.drm.done == done {
+				w.drm.lastStatus = status
+				w.drm.lastError = code
+			}
+			w.mu.Unlock()
+		}
 		defer func() {
 			w.mu.Lock()
-			if w.drm.owner == owner && w.drm.done == done {
+			if w.drm.dsid == dsid && w.drm.done == done {
 				w.drm.running = false
-				w.drm.owner = ""
 				w.drm.done = nil
 			}
 			close(done)
@@ -102,21 +153,9 @@ func (w *Workspace) startDrmFetch(owner, label string, force bool) bool {
 		}()
 
 		if !force {
-			ready, err := w.r.db.HasReadyDrmKey(epoch, w.Id, owner)
-			if err == nil && ready {
+			if _, ready, err := w.drmEntryState(epoch, dsid); err == nil && ready {
+				setResult(wire.DrmReady, "")
 				return
-			}
-		}
-		if err := w.r.db.MarkDrmKeyStatus(epoch, w.Id, owner, label, wire.DrmPending, ""); err != nil && epoch.Err() == nil {
-			w.r.cfg.Report("drm_status", err)
-		}
-
-		markStatus := func(status wire.DrmKeyStatus, code fault.Code) {
-			if epoch.Err() != nil || w.ctx.Err() != nil {
-				return
-			}
-			if err := w.r.db.MarkDrmKeyStatus(epoch, w.Id, owner, label, status, code); err != nil && epoch.Err() == nil {
-				w.r.cfg.Report("drm_status", err)
 			}
 		}
 
@@ -124,7 +163,7 @@ func (w *Workspace) startDrmFetch(owner, label string, force bool) bool {
 		defer cancel()
 		if err := w.apple.Lock(ctx); err != nil {
 			rawlog.Log("drm fetch lock error=%s", rawlog.Error(err))
-			markStatus(wire.DrmFailed, fault.DrmUnavailable)
+			setResult(wire.DrmFailed, fault.DrmUnavailable)
 			return
 		}
 		defer w.apple.Unlock()
@@ -139,133 +178,124 @@ func (w *Workspace) startDrmFetch(owner, label string, force bool) bool {
 		if err != nil {
 			status, code := classifyDrmFetchFailure(err)
 			rawlog.Log("drm fetch failed status=%s code=%s error=%s", status, code, rawlog.Error(err))
-			markStatus(status, code)
+			setResult(status, code)
 			return
 		}
 
 		sessionKey := w.sessionKey()
 		defer clear(sessionKey)
-		if len(sessionKey) != account.KeySize {
+		if len(sessionKey) != vault.KeySize {
 			rawlog.Log("drm fetch failed code=%s", fault.SessionKeyRequired)
-			markStatus(wire.DrmFailed, fault.SessionKeyRequired)
+			setResult(wire.DrmFailed, fault.SessionKeyRequired)
 			return
 		}
 
-		if _, code := w.storeFetchedDrmKeys(epoch, sessionKey, owner, label, wire.DrmSourceAuto, fetched); code != "" {
+		if _, code := w.storeFetchedDrmKeys(epoch, sessionKey, dsid, label, wire.DrmSourceAuto, fetched); code != "" {
 			rawlog.Log("drm fetch store failed code=%s", code)
-			markStatus(wire.DrmFailed, code)
+			setResult(wire.DrmFailed, code)
 		} else {
+			setResult(wire.DrmReady, "")
 			rawlog.Log("drm fetch ready keys=%d", len(fetched.Keys))
 		}
 	})
 	return true
 }
 
-func (w *Workspace) maybeStartAutoDrmFetch(ctx context.Context, owner, label string) {
+func (w *Workspace) maybeStartAutoDrmFetch(ctx context.Context, dsid, label string) {
 	if _, ok := w.r.cfg.Apple.(account.FairPlayFetcher); !ok {
 		return
 	}
-	_, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
-	if err == nil {
-		return
-	}
-	if !fault.Is(err, fault.NotFound) {
+	hasEntry, _, err := w.drmEntryState(ctx, dsid)
+	if err != nil {
 		w.mu.Lock()
-		if w.drm.autoCheckedOwner == owner {
-			w.drm.autoCheckedOwner = ""
+		if w.drm.autoCheckedDsid == dsid {
+			w.drm.autoCheckedDsid = ""
 		}
 		w.mu.Unlock()
 		return
 	}
-	w.startDrmFetch(owner, label, false)
+	if hasEntry {
+		return
+	}
+	w.startDrmFetch(dsid, label, false)
 }
 
-func (w *Workspace) saveDrmKeySecret(ctx context.Context, sessionKey []byte, owner, label string, source wire.DrmKeySource, base account.DrmKeySecret) (wire.DrmKeySummary, error) {
+func (w *Workspace) saveDrmKeySecret(ctx context.Context, sessionKey []byte, dsidStr, label string, source wire.DrmKeySource, base account.DrmKeySecret) (wire.DrmKeySummary, error) {
 	if ctx.Err() != nil {
 		return wire.DrmKeySummary{}, ctx.Err()
 	}
-	w.mu.Lock()
-	invalidWorkspace := w.ctx.Err() != nil || (w.r.cfg.Public && (w.identity == nil || w.service))
-	w.mu.Unlock()
-	if invalidWorkspace {
-		return wire.DrmKeySummary{}, context.Canceled
-	}
-
-	w.drmWriteMu.Lock()
-	defer w.drmWriteMu.Unlock()
-
-	merged := account.DrmKeySecret{
-		Dsid: base.Dsid,
-		User: base.User,
-		Keys: slices.Clone(base.Keys),
-	}
-	defer func() {
-		merged.Clear()
-	}()
-
-	existing, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
-	if err == nil {
-		label = cmp.Or(label, existing.Label)
-		if existing.Status == wire.DrmReady && len(existing.Secrets) > 0 {
-			oldSecret, openErr := account.OpenDrmKey(sessionKey, w.Id, owner, existing.Secrets)
-			if openErr != nil {
-				if errors.Is(openErr, account.ErrKey) {
-					return wire.DrmKeySummary{}, fault.SessionKeyRequired
-				}
-				return wire.DrmKeySummary{}, openErr
-			}
-			prevMerged := merged
-			merged = account.MergeDrmKeySecrets(oldSecret, prevMerged)
-			prevMerged.Clear()
-			oldSecret.Clear()
+	var summary wire.DrmKeySummary
+	err := w.editSessionVault(ctx, sessionKey, func(sv *vault.SessionVault) (bool, error) {
+		if !w.drmWriteAllowed() {
+			return false, context.Canceled
 		}
-	} else if !fault.Is(err, fault.NotFound) {
-		return wire.DrmKeySummary{}, err
-	}
+		dsidUint := base.Dsid
+		if dsidUint == 0 {
+			dsidUint, _ = strconv.ParseUint(dsidStr, 10, 64)
+		}
+		merged := account.DrmKeySecret{
+			Dsid: dsidUint,
+			User: base.User,
+			Keys: slices.Clone(base.Keys),
+		}
+		defer merged.Clear()
 
-	sealed, err := account.SealDrmKey(sessionKey, w.Id, owner, merged)
+		idx := findDrmIndex(sv.DrmKeys, dsidUint)
+		if idx >= 0 {
+			label = cmp.Or(label, sv.DrmKeys[idx].Label)
+			if len(sv.DrmKeys[idx].Keys) > 0 {
+				oldSecret := drmSecretFromEntry(sv.DrmKeys[idx])
+				prevMerged := merged
+				merged = account.MergeDrmKeySecrets(oldSecret, prevMerged)
+				oldSecret.Clear()
+				prevMerged.Clear()
+			}
+		}
+
+		nowText := time.Now().UTC().Format(time.RFC3339)
+		entry := vault.DrmKeyEntry{
+			Dsid:      merged.Dsid,
+			UserId:    merged.User,
+			Label:     label,
+			Source:    source,
+			Keys:      slices.Clone(merged.Keys),
+			UpdatedAt: nowText,
+		}
+		if idx >= 0 {
+			sv.DrmKeys[idx].Clear()
+			sv.DrmKeys[idx] = entry
+		} else {
+			sv.DrmKeys = append(sv.DrmKeys, entry)
+		}
+		actor := w.Actor()
+		summary = wire.DrmKeySummary{
+			Dsid:      dsidStr,
+			Label:     label,
+			UserHex:   account.DrmUserHex(merged.User),
+			KeyIds:    entry.KeyIds(),
+			Source:    source,
+			Current:   actor.SignedIn && dsidStr == actor.Dsid,
+			UpdatedAt: nowText,
+		}
+		return true, nil
+	})
+	if errors.Is(err, vault.ErrKey) {
+		return wire.DrmKeySummary{}, fault.SessionKeyRequired
+	}
 	if err != nil {
 		return wire.DrmKeySummary{}, err
 	}
-	keyIds := make([]uint32, len(merged.Keys))
-	for i, k := range merged.Keys {
-		keyIds[i] = k.KeyId
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	rec := db.DrmKeyRecord{
-		SessionId: w.Id,
-		Dsid:      owner,
-		UserId:    merged.User,
-		Label:     label,
-		Source:    source,
-		KeyIds:    keyIds,
-		Secrets:   sealed,
-		Status:    wire.DrmReady,
-		UpdatedAt: now,
-	}
-	if err := w.r.db.SaveDrmKey(ctx, rec); err != nil {
-		return wire.DrmKeySummary{}, err
-	}
-	actor := w.Actor()
-	return wire.DrmKeySummary{
-		Dsid:      owner,
-		Label:     label,
-		UserHex:   account.DrmUserHex(merged.User),
-		KeyIds:    account.DrmKeyIdsInt64(keyIds),
-		Source:    source,
-		Current:   actor.SignedIn && owner == actor.Owner,
-		UpdatedAt: now,
-	}, nil
+	return summary, nil
 }
 
-func (w *Workspace) storeFetchedDrmKeys(ctx context.Context, sessionKey []byte, owner, label string, source wire.DrmKeySource, fetched applekit.FairPlayAccountKeys) (wire.DrmKeySummary, fault.Code) {
-	entries := make([]account.DrmKeyEntry, len(fetched.Keys))
+func (w *Workspace) storeFetchedDrmKeys(ctx context.Context, sessionKey []byte, dsidStr, label string, source wire.DrmKeySource, fetched applekit.FairPlayAccountKeys) (wire.DrmKeySummary, fault.Code) {
+	entries := make([]account.DrmKeyModel, len(fetched.Keys))
 	for i, k := range fetched.Keys {
-		entries[i] = account.DrmKeyEntry{KeyId: k.KeyId, ModelKey: k.ModelKey}
+		entries[i] = account.DrmKeyModel{KeyId: k.KeyId, ModelKey: k.ModelKey}
 	}
 	base := account.DrmKeySecret{Dsid: fetched.Dsid, User: fetched.User, Keys: entries}
 	defer base.Clear()
-	summary, err := w.saveDrmKeySecret(ctx, sessionKey, owner, label, source, base)
+	summary, err := w.saveDrmKeySecret(ctx, sessionKey, dsidStr, label, source, base)
 	if err != nil {
 		var code fault.Code
 		if errors.As(err, &code) {
@@ -291,30 +321,36 @@ func classifyDrmFetchFailure(err error) (wire.DrmKeyStatus, fault.Code) {
 }
 
 // DrmStatus reads the current account's FairPlay DRM key readiness.
-func (w *Workspace) DrmStatus(ctx context.Context, owner string) (wire.DrmAccountStatus, error) {
+func (w *Workspace) DrmStatus(ctx context.Context, dsidStr string) (wire.DrmAccountStatus, error) {
 	out := wire.DrmAccountStatus{Status: wire.DrmAbsent, KeyIds: []int64{}}
-	rec, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
-	if err != nil && !fault.Is(err, fault.NotFound) {
+	dsid, err := strconv.ParseUint(dsidStr, 10, 64)
+	if err != nil || dsid == 0 {
+		return out, nil
+	}
+	_, _, err = w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
+		if idx := findDrmIndex(sv.DrmKeys, dsid); idx >= 0 && len(sv.DrmKeys[idx].Keys) > 0 {
+			entry := sv.DrmKeys[idx]
+			out.Status = wire.DrmReady
+			out.UserHex = account.DrmUserHex(entry.UserId)
+			out.KeyIds = entry.KeyIds()
+			out.UpdatedAt = entry.UpdatedAt
+		}
+		return nil
+	})
+	if err != nil {
 		return out, err
 	}
 	w.mu.Lock()
-	pending := w.drm.running && w.drm.owner == owner
-	w.mu.Unlock()
-	if fault.Is(err, fault.NotFound) {
-		if pending {
+	if w.drm.dsid == dsidStr {
+		if w.drm.running {
 			out.Status = wire.DrmPending
+			out.Error = ""
+		} else if out.Status != wire.DrmReady && w.drm.lastStatus != "" {
+			out.Status = w.drm.lastStatus
+			out.Error = w.drm.lastError
 		}
-		return out, nil
 	}
-	out.Status = rec.Status
-	out.Error = rec.Error
-	out.UserHex = account.DrmUserHex(rec.UserId)
-	out.KeyIds = account.DrmKeyIdsInt64(rec.KeyIds)
-	out.UpdatedAt = rec.UpdatedAt
-	if pending {
-		out.Status = wire.DrmPending
-		out.Error = ""
-	}
+	w.mu.Unlock()
 	return out, nil
 }
 
@@ -333,28 +369,19 @@ func (w *Workspace) RetryDrmKey(ctx context.Context) error {
 	if running {
 		return fault.Busy
 	}
-	if !w.startDrmFetch(identity.Owner, cmp.Or(identity.Account.Email, identity.Account.Name), true) {
+	if !w.startDrmFetch(identity.Dsid, cmp.Or(identity.Login, identity.Name), true) {
 		return fault.DrmUnavailable
 	}
 	return nil
 }
 
-func (w *Workspace) refreshDownloadDrmKeys(ctx context.Context, owner string, missingKeyId uint32) (account.DrmKeySecret, bool) {
+func (w *Workspace) refreshDownloadDrmKeys(ctx context.Context, dsidStr string, missingKeyId uint32) (account.DrmKeySecret, bool) {
 	if w.WaitDrm(ctx) != nil {
 		return account.DrmKeySecret{}, false
 	}
 	loadSecret := func() (account.DrmKeySecret, bool) {
-		rec, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
-		if err != nil || rec.Status != wire.DrmReady || len(rec.Secrets) == 0 {
-			return account.DrmKeySecret{}, false
-		}
-		sessionKey := w.sessionKey()
-		defer clear(sessionKey)
-		if len(sessionKey) != account.KeySize {
-			return account.DrmKeySecret{}, false
-		}
-		secret, err := account.OpenDrmKey(sessionKey, w.Id, owner, rec.Secrets)
-		if err != nil {
+		secret, ok := w.openDrmSecret(ctx, dsidStr, false)
+		if !ok {
 			return account.DrmKeySecret{}, false
 		}
 		for _, k := range secret.Keys {
@@ -370,48 +397,65 @@ func (w *Workspace) refreshDownloadDrmKeys(ctx context.Context, owner string, mi
 	}
 	w.mu.Lock()
 	var label string
-	valid := w.identity != nil && w.identity.Owner == owner && w.accountCtx.Err() == nil
+	valid := w.identity != nil && w.identity.Dsid == dsidStr && w.accountCtx.Err() == nil
 	if valid {
-		label = cmp.Or(w.identity.Account.Email, w.identity.Account.Name)
+		label = cmp.Or(w.identity.Login, w.identity.Name)
 	}
 	w.mu.Unlock()
 	if !valid {
 		return account.DrmKeySecret{}, false
 	}
-	w.startDrmFetch(owner, label, true)
+	w.startDrmFetch(dsidStr, label, true)
 	if w.WaitDrm(ctx) != nil {
 		return account.DrmKeySecret{}, false
 	}
 	return loadSecret()
 }
 
-// ListDrmKeys returns metadata summaries of all ready DRM keys stored in the session's keyring.
+func summarizeDrmKeys(drmKeys []vault.DrmKeyEntry, actor Actor) []wire.DrmKeySummary {
+	items := make([]wire.DrmKeySummary, 0, len(drmKeys))
+	for _, entry := range drmKeys {
+		if len(entry.Keys) == 0 {
+			continue
+		}
+		dsidStr := strconv.FormatUint(entry.Dsid, 10)
+		items = append(items, wire.DrmKeySummary{
+			Dsid:      dsidStr,
+			Label:     entry.Label,
+			UserHex:   account.DrmUserHex(entry.UserId),
+			KeyIds:    entry.KeyIds(),
+			Source:    entry.Source,
+			Current:   actor.SignedIn && dsidStr == actor.Dsid,
+			UpdatedAt: entry.UpdatedAt,
+		})
+	}
+	slices.SortFunc(items, func(a, b wire.DrmKeySummary) int {
+		if c := cmp.Compare(b.UpdatedAt, a.UpdatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Dsid, b.Dsid)
+	})
+	return items
+}
+
+// ListDrmKeys returns metadata summaries of all ready DRM keys stored in sessionVault.
 func (w *Workspace) ListDrmKeys(ctx context.Context) (wire.DrmKeyList, error) {
-	rows, err := w.r.db.ListDrmKeys(ctx, w.Id)
+	items := []wire.DrmKeySummary{}
+	_, _, err := w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
+		items = summarizeDrmKeys(sv.DrmKeys, w.Actor())
+		return nil
+	})
 	if err != nil {
 		return wire.DrmKeyList{}, err
-	}
-	actor := w.Actor()
-	items := make([]wire.DrmKeySummary, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, wire.DrmKeySummary{
-			Dsid:      row.Dsid,
-			Label:     row.Label,
-			UserHex:   account.DrmUserHex(row.UserId),
-			KeyIds:    account.DrmKeyIdsInt64(row.KeyIds),
-			Source:    row.Source,
-			Current:   actor.SignedIn && row.Dsid == actor.Owner,
-			UpdatedAt: row.UpdatedAt,
-		})
 	}
 	return wire.DrmKeyList{Items: items}, nil
 }
 
-// ImportDrmKey validates, seals, and stores a portable FairPlay DRM key into the keyring.
+// ImportDrmKey validates, seals, and stores a portable FairPlay DRM key into sessionVault.
 func (w *Workspace) ImportDrmKey(ctx context.Context, input wire.DrmKeyImportRequest) (wire.DrmKeySummary, error) {
 	sessionKey := w.sessionKey()
 	defer clear(sessionKey)
-	if len(sessionKey) != account.KeySize {
+	if len(sessionKey) != vault.KeySize {
 		rawlog.Log("drm key import error=%s", rawlog.Error(fault.SessionKeyRequired))
 		return wire.DrmKeySummary{}, fault.SessionKeyRequired
 	}
@@ -422,41 +466,47 @@ func (w *Workspace) ImportDrmKey(ctx context.Context, input wire.DrmKeyImportReq
 	}
 	defer incoming.Clear()
 
-	dsid := strconv.FormatUint(incoming.Dsid, 10)
+	dsidStr := strconv.FormatUint(incoming.Dsid, 10)
 	label := cmp.Or(input.Label, payloadLabel)
-	summary, err := w.saveDrmKeySecret(ctx, sessionKey, dsid, label, wire.DrmSourceImported, incoming)
+	summary, err := w.saveDrmKeySecret(ctx, sessionKey, dsidStr, label, wire.DrmSourceImported, incoming)
 	rawlog.Log("drm key import keys=%d error=%s", len(summary.KeyIds), rawlog.Error(err))
 	return summary, err
 }
 
-// ExportDrmKey decrypts one keyring entry in memory and formats both its
-// raw token and JSON download payload.
-func (w *Workspace) ExportDrmKey(ctx context.Context, dsid string) (wire.DrmKeyExport, error) {
-	sessionKey := w.sessionKey()
-	defer clear(sessionKey)
-	if len(sessionKey) != account.KeySize {
+// ExportDrmKey formats one DRM keyring entry into portable token and JSON payloads.
+func (w *Workspace) ExportDrmKey(ctx context.Context, dsidStr string) (wire.DrmKeyExport, error) {
+	var secret account.DrmKeySecret
+	var label string
+	hasKey, hasVault, err := w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
+		dsid, parseErr := strconv.ParseUint(dsidStr, 10, 64)
+		if parseErr != nil || dsid == 0 {
+			return fault.NotFound
+		}
+		idx := findDrmIndex(sv.DrmKeys, dsid)
+		if idx < 0 || len(sv.DrmKeys[idx].Keys) == 0 {
+			return fault.NotFound
+		}
+		entry := sv.DrmKeys[idx]
+		secret = drmSecretFromEntry(entry)
+		label = entry.Label
+		return nil
+	})
+	if !hasKey {
 		rawlog.Log("drm key export error=%s", rawlog.Error(fault.SessionKeyRequired))
 		return wire.DrmKeyExport{}, fault.SessionKeyRequired
 	}
-	rec, err := w.r.db.GetDrmKey(ctx, w.Id, dsid)
 	if err != nil {
-		rawlog.Log("drm key export error=%s", rawlog.Error(err))
-		return wire.DrmKeyExport{}, err
-	}
-	if rec.Status != wire.DrmReady || len(rec.Secrets) == 0 {
-		rawlog.Log("drm key export error=%s", rawlog.Error(fault.NotFound))
-		return wire.DrmKeyExport{}, fault.NotFound
-	}
-	secret, err := account.OpenDrmKey(sessionKey, w.Id, dsid, rec.Secrets)
-	if err != nil {
-		if errors.Is(err, account.ErrKey) {
+		if errors.Is(err, vault.ErrKey) {
 			err = fault.SessionKeyRequired
 		}
 		rawlog.Log("drm key export error=%s", rawlog.Error(err))
 		return wire.DrmKeyExport{}, err
 	}
+	if !hasVault {
+		return wire.DrmKeyExport{}, fault.NotFound
+	}
 	defer secret.Clear()
-	token, prettyJson, err := account.EncodePortableDrmKey(secret, rec.Label)
+	token, prettyJson, err := account.EncodePortableDrmKey(secret, label)
 	if err != nil {
 		rawlog.Log("drm key export error=%s", rawlog.Error(err))
 		return wire.DrmKeyExport{}, err
@@ -465,195 +515,197 @@ func (w *Workspace) ExportDrmKey(ctx context.Context, dsid string) (wire.DrmKeyE
 	return wire.DrmKeyExport{
 		Token:    token,
 		Json:     prettyJson,
-		Filename: fmt.Sprintf("appleseum-drm-key-%s.json", dsid),
+		Filename: fmt.Sprintf("appleseum-drm-key-%s.json", dsidStr),
 	}, nil
 }
 
-// DeleteDrmKey removes one account's DRM key from the keyring.
-func (w *Workspace) DeleteDrmKey(ctx context.Context, dsid string) error {
-	w.drmWriteMu.Lock()
-	defer w.drmWriteMu.Unlock()
-	actor := w.Actor()
-	var err error
-	if actor.SignedIn && actor.Owner == dsid {
-		err = w.r.db.ClearDrmKey(ctx, w.Id, dsid)
-		if err == nil {
-			w.mu.Lock()
-			w.drm.autoCheckedOwner = dsid
-			w.mu.Unlock()
-		}
-	} else {
-		err = w.r.db.DeleteDrmKey(ctx, w.Id, dsid)
+// DeleteDrmKey removes one account's DRM key from sessionVault.
+// For the currently signed-in account, keeps an empty-Keys tombstone to prevent auto-fetch.
+func (w *Workspace) DeleteDrmKey(ctx context.Context, dsidStr string) error {
+	sessionKey := w.sessionKey()
+	defer clear(sessionKey)
+	if len(sessionKey) != vault.KeySize {
+		return fault.SessionKeyRequired
 	}
+	dsid, err := strconv.ParseUint(dsidStr, 10, 64)
+	if err != nil || dsid == 0 {
+		return fault.NotFound
+	}
+	err = w.editSessionVault(ctx, sessionKey, func(sv *vault.SessionVault) (bool, error) {
+		if !w.drmWriteAllowed() {
+			return false, context.Canceled
+		}
+		idx := findDrmIndex(sv.DrmKeys, dsid)
+		if idx < 0 {
+			return false, fault.NotFound
+		}
+		actor := w.Actor()
+		if actor.SignedIn && actor.Dsid == dsidStr {
+			if len(sv.DrmKeys[idx].Keys) == 0 {
+				return false, fault.NotFound
+			}
+			dsidVal, label, source := sv.DrmKeys[idx].Dsid, sv.DrmKeys[idx].Label, sv.DrmKeys[idx].Source
+			sv.DrmKeys[idx].Clear()
+			sv.DrmKeys[idx].Dsid = dsidVal
+			sv.DrmKeys[idx].Label = label
+			sv.DrmKeys[idx].Source = source
+			w.mu.Lock()
+			w.drm.autoCheckedDsid = dsidStr
+			if w.drm.dsid == dsidStr || (w.identity != nil && w.identity.Dsid == dsidStr) {
+				w.drm.lastStatus = ""
+				w.drm.lastError = ""
+			}
+			w.mu.Unlock()
+		} else {
+			sv.DrmKeys[idx].Clear()
+			sv.DrmKeys = slices.Delete(sv.DrmKeys, idx, idx+1)
+		}
+		return true, nil
+	})
 	rawlog.Log("drm key delete error=%s", rawlog.Error(err))
 	return err
 }
 
-// ResolveTargetDrmKey picks and decrypts the newest FairPlay synthesis key for targetDsid
-// (or the sole/current keyring account when targetDsid is omitted).
+// ResolveTargetDrmKey picks the newest FairPlay synthesis key for targetDsid.
 func (w *Workspace) ResolveTargetDrmKey(ctx context.Context, targetDsid string) (target ipa.TargetKey, err error) {
 	defer func() {
 		if err != nil {
 			rawlog.Log("drm target key error=%s", rawlog.Error(err))
 		}
 	}()
-	sessionKey := w.sessionKey()
-	defer clear(sessionKey)
-	if len(sessionKey) != account.KeySize {
+	hasKey, hasVault, err := w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
+		var ready []vault.DrmKeyEntry
+		for _, entry := range sv.DrmKeys {
+			if len(entry.Keys) > 0 {
+				ready = append(ready, entry)
+			}
+		}
+		if len(ready) == 0 {
+			return fault.DrmKeyMissing
+		}
+		var chosen vault.DrmKeyEntry
+		if targetDsid != "" {
+			want, parseErr := strconv.ParseUint(targetDsid, 10, 64)
+			if parseErr != nil {
+				return fault.NotFound
+			}
+			idx := findDrmIndex(ready, want)
+			if idx < 0 {
+				return fault.NotFound
+			}
+			chosen = ready[idx]
+		} else if len(ready) == 1 {
+			chosen = ready[0]
+		} else if actor := w.Actor(); actor.SignedIn {
+			want, _ := strconv.ParseUint(actor.Dsid, 10, 64)
+			idx := findDrmIndex(ready, want)
+			if idx < 0 {
+				return fault.InvalidRequest
+			}
+			chosen = ready[idx]
+		} else {
+			return fault.InvalidRequest
+		}
+
+		fpKeys, clearKeys := fairPlayKeys(chosen.Keys)
+		best, ok := applekit.SelectSynthesizeKey(fpKeys)
+		clearKeys()
+		if !ok {
+			return fault.DrmKeyMissing
+		}
+		target = ipa.TargetKey{
+			Dsid:     chosen.Dsid,
+			User:     chosen.UserId,
+			KeyId:    best.KeyId,
+			Label:    chosen.Label,
+			ModelKey: best.ModelKey,
+		}
+		return nil
+	})
+	if !hasKey {
 		return ipa.TargetKey{}, fault.SessionKeyRequired
 	}
-	rows, err := w.r.db.ListDrmKeys(ctx, w.Id)
 	if err != nil {
-		return ipa.TargetKey{}, err
-	}
-	if len(rows) == 0 {
-		return ipa.TargetKey{}, fault.DrmKeyMissing
-	}
-	var chosen db.DrmKeyRecord
-	found := false
-	if targetDsid != "" {
-		for _, row := range rows {
-			if row.Dsid == targetDsid {
-				chosen = row
-				found = true
-				break
-			}
-		}
-		if !found {
-			return ipa.TargetKey{}, fault.NotFound
-		}
-	} else if len(rows) == 1 {
-		chosen = rows[0]
-		found = true
-	} else if actor := w.Actor(); actor.SignedIn {
-		for _, row := range rows {
-			if row.Dsid == actor.Owner {
-				chosen = row
-				found = true
-				break
-			}
-		}
-		if !found {
-			return ipa.TargetKey{}, fault.InvalidRequest
-		}
-	} else {
-		return ipa.TargetKey{}, fault.InvalidRequest
-	}
-
-	secret, err := account.OpenDrmKey(sessionKey, w.Id, chosen.Dsid, chosen.Secrets)
-	if err != nil {
-		if errors.Is(err, account.ErrKey) {
+		if errors.Is(err, vault.ErrKey) {
 			return ipa.TargetKey{}, fault.SessionKeyRequired
 		}
 		return ipa.TargetKey{}, err
 	}
-	defer secret.Clear()
-
-	fpKeys, clearKeys := fairPlayKeys(secret.Keys)
-	best, ok := applekit.SelectSynthesizeKey(fpKeys)
-	clearKeys()
-	if !ok {
+	if !hasVault {
 		return ipa.TargetKey{}, fault.DrmKeyMissing
 	}
-	return ipa.TargetKey{
-		Dsid:     secret.Dsid,
-		User:     secret.User,
-		KeyId:    best.KeyId,
-		Label:    chosen.Label,
-		ModelKey: best.ModelKey,
-	}, nil
-}
-
-// CurrentAccountUserHex returns the 8-hex FairPlay user selector of the currently signed-in account.
-func (w *Workspace) CurrentAccountUserHex(ctx context.Context) string {
-	actor := w.Actor()
-	if !actor.SignedIn || actor.Owner == "" {
-		return ""
-	}
-	if rec, err := w.r.db.GetDrmKey(ctx, w.Id, actor.Owner); err == nil && rec.UserId != 0 {
-		return account.DrmUserHex(rec.UserId)
-	}
-	if dsid, err := strconv.ParseUint(actor.Owner, 10, 64); err == nil && dsid != 0 {
-		return account.DrmUserHex(uint32(dsid))
-	}
-	return ""
+	return target, nil
 }
 
 // DrmDetailsAuth builds a short-lived FairPlay keyring lookup for inspecting package details.
 func (w *Workspace) DrmDetailsAuth(ctx context.Context) (library.DetailsAuth, error) {
-	sessionKey := w.sessionKey()
-	hasSessionKey := len(sessionKey) == account.KeySize
-	if !hasSessionKey {
-		clear(sessionKey)
-	}
+	auth, _, _, err := w.DrmPreflight(ctx, false)
+	return auth, err
+}
+
+// DrmPreflight opens sessionVault once to build FairPlay inspection auth, optional key summaries,
+// and the current account's 8-hex FairPlay user selector.
+func (w *Workspace) DrmPreflight(ctx context.Context, includeKeys bool) (library.DetailsAuth, []wire.DrmKeySummary, string, error) {
 	actor := w.Actor()
+	var entries []vault.DrmKeyEntry
+	var summaries []wire.DrmKeySummary
 	hasCurrent := false
+	hasAny := false
+	var currentDsid uint64
 	if actor.SignedIn {
-		var err error
-		hasCurrent, err = w.r.db.HasReadyDrmKey(ctx, w.Id, actor.Owner)
-		if err != nil {
-			clear(sessionKey)
-			return library.DetailsAuth{}, err
+		currentDsid, _ = strconv.ParseUint(actor.Dsid, 10, 64)
+	}
+	var currentUser uint32
+	hasSessionKey, _, err := w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
+		if includeKeys {
+			summaries = summarizeDrmKeys(sv.DrmKeys, actor)
+		}
+		for _, e := range sv.DrmKeys {
+			if currentDsid != 0 && e.Dsid == currentDsid && e.UserId != 0 {
+				currentUser = e.UserId
+			}
+			if len(e.Keys) == 0 {
+				continue
+			}
+			hasAny = true
+			if currentDsid != 0 && e.Dsid == currentDsid {
+				hasCurrent = true
+			}
+			entries = append(entries, vault.DrmKeyEntry{
+				Dsid:      e.Dsid,
+				UserId:    e.UserId,
+				Label:     e.Label,
+				Source:    e.Source,
+				Keys:      slices.Clone(e.Keys),
+				UpdatedAt: e.UpdatedAt,
+			})
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, vault.ErrKey) {
+		return library.DetailsAuth{}, nil, "", err
+	}
+	var currentUserHex string
+	if actor.SignedIn && currentDsid != 0 {
+		if currentUser != 0 {
+			currentUserHex = account.DrmUserHex(currentUser)
+		} else {
+			currentUserHex = account.DrmUserHex(uint32(currentDsid))
 		}
 	}
-	hasAny := hasCurrent
-	if !hasAny {
-		var err error
-		hasAny, err = w.r.db.HasAnyReadyDrmKey(ctx, w.Id)
-		if err != nil {
-			clear(sessionKey)
-			return library.DetailsAuth{}, err
-		}
-	}
-	currentUserHex := w.CurrentAccountUserHex(ctx)
 	w.mu.Lock()
 	var currentLabel string
-	if w.identity != nil && actor.SignedIn && w.identity.Owner == actor.Owner {
-		currentLabel = cmp.Or(w.identity.Account.Email, w.identity.Account.Name)
+	if w.identity != nil && actor.SignedIn && w.identity.Anch == actor.Owner {
+		currentLabel = cmp.Or(w.identity.Login, w.identity.Name)
 	}
 	w.mu.Unlock()
 
 	var mu sync.Mutex
-	userRowsCache := make(map[uint32][]db.DrmKeyRecord)
-	openedCache := make(map[string]*account.DrmKeySecret)
-	var lookupErr error
-	recordErr := func(err error) {
-		if err == nil {
-			return
-		}
-		mu.Lock()
-		if lookupErr == nil {
-			lookupErr = err
-		}
-		mu.Unlock()
-	}
-	loadRows := func(user uint32) []db.DrmKeyRecord {
-		mu.Lock()
-		cached, ok := userRowsCache[user]
-		mu.Unlock()
-		if ok {
-			return cached
-		}
-		rows, err := w.r.db.ListDrmKeysByUser(ctx, w.Id, user)
-		if err != nil {
-			recordErr(err)
-			return nil
-		}
-		mu.Lock()
-		userRowsCache[user] = rows
-		mu.Unlock()
-		return rows
-	}
-
 	auth := library.DetailsAuth{
 		SessionUnlocked:      hasSessionKey,
 		CurrentAccountHasKey: hasCurrent,
 		HasAnyReadyKey:       hasAny,
-		LookupErr: func() error {
-			mu.Lock()
-			defer mu.Unlock()
-			return lookupErr
-		},
+		LookupErr:            func() error { return nil },
 		LookupUser: func(user uint32) (string, bool, bool) {
 			if user == 0 {
 				return "", false, false
@@ -663,20 +715,21 @@ func (w *Workspace) DrmDetailsAuth(ctx context.Context) (library.DetailsAuth, er
 			if current {
 				label = currentLabel
 			}
-			rows := loadRows(user)
-			if len(rows) == 0 {
-				return label, current, false
-			}
-			for _, row := range rows {
-				if actor.SignedIn && row.Dsid == actor.Owner && row.Label != "" {
-					label = row.Label
+			matched := false
+			for _, e := range entries {
+				if e.UserId != user {
+					continue
+				}
+				matched = true
+				if currentDsid != 0 && e.Dsid == currentDsid && e.Label != "" {
+					label = e.Label
 					break
 				}
-				if label == "" && row.Label != "" {
-					label = row.Label
+				if label == "" && e.Label != "" {
+					label = e.Label
 				}
 			}
-			return label, current, true
+			return label, current, matched
 		},
 	}
 	if hasSessionKey {
@@ -685,31 +738,13 @@ func (w *Workspace) DrmDetailsAuth(ctx context.Context) (library.DetailsAuth, er
 			if user == 0 {
 				return empty, false
 			}
-			for _, row := range loadRows(user) {
-				mu.Lock()
-				cached, ok := openedCache[row.Dsid]
-				mu.Unlock()
-				if !ok {
-					opened, err := account.OpenDrmKey(sessionKey, w.Id, row.Dsid, row.Secrets)
-					if err != nil {
-						if errors.Is(err, account.ErrKey) {
-							recordErr(fault.SessionKeyRequired)
-						} else {
-							recordErr(err)
-						}
-						continue
-					}
-					cached = &opened
-					mu.Lock()
-					if prev, exists := openedCache[row.Dsid]; exists {
-						cached.Clear()
-						cached = prev
-					} else {
-						openedCache[row.Dsid] = cached
-					}
-					mu.Unlock()
+			mu.Lock()
+			defer mu.Unlock()
+			for _, e := range entries {
+				if e.UserId != user {
+					continue
 				}
-				for _, k := range cached.Keys {
+				for _, k := range e.Keys {
 					if k.KeyId == keyId {
 						return k.ModelKey, true
 					}
@@ -718,15 +753,13 @@ func (w *Workspace) DrmDetailsAuth(ctx context.Context) (library.DetailsAuth, er
 			return empty, false
 		}
 		auth.Clear = func() {
-			clear(sessionKey)
 			mu.Lock()
-			for _, s := range openedCache {
-				s.Clear()
+			for i := range entries {
+				entries[i].Clear()
 			}
-			clear(openedCache)
-			clear(userRowsCache)
+			entries = nil
 			mu.Unlock()
 		}
 	}
-	return auth, nil
+	return auth, summaries, currentUserHex, nil
 }

@@ -48,30 +48,32 @@ test('malformed error bodies have a stable fallback; aborted reads keep their ca
   })
 })
 
-test('session keys follow routes and server-reported service status', async (t) => {
-  const saved = new Map<string, string>()
-  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+test('session keys are sent on all public routes except health and stay in localStorage', async (t) => {
+  const savedLocal = new Map<string, string>()
+  const makeStorage = (map: Map<string, string>) => ({
+    getItem: (key: string) => map.get(key) ?? null,
+
+    setItem: (key: string, value: string) => map.set(key, value),
+
+    removeItem: (key: string) => map.delete(key),
+  })
+  const previousLocal = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location')
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
-    value: {
-      getItem: (key: string) => saved.get(key) ?? null,
-
-      setItem: (key: string, value: string) => saved.set(key, value),
-
-      removeItem: (key: string) => saved.delete(key),
-    },
+    value: makeStorage(savedLocal),
   })
   Object.defineProperty(globalThis, 'location', {
     configurable: true,
     value: { protocol: 'https:' },
   })
   t.after(() => {
-    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage)
+    if (previousLocal) Object.defineProperty(globalThis, 'localStorage', previousLocal)
     else Reflect.deleteProperty(globalThis, 'localStorage')
     if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation)
     else Reflect.deleteProperty(globalThis, 'location')
   })
+  const { credentials } = await import('../src/api/credentials.ts')
   let root = false
   let rejectKey = false
   const requests: RequestInit[] = []
@@ -81,14 +83,21 @@ test('session keys follow routes and server-reported service status', async (t) 
       return Response.json({
         mode: { public: true, service: root },
         account: null,
+        sessionLocked: false,
         csrf: 'public-csrf',
       })
     if (rejectKey) return Response.json({ code: 'session_key_required' }, { status: 401 })
     return new Response(null, { status: 204 })
   })
   await state()
-  const key = saved.get('appleseum.sessionKey')!
+  const key = savedLocal.get('appleseum.sessionKey')!
   assert.equal(Buffer.from(key, 'base64url').length, 32)
+
+  // /health never sends X-Session-Key.
+  await request('GET', '/health')
+  assert.equal(new Headers(requests.at(-1)!.headers).has('X-Session-Key'), false, '/health')
+
+  // Every other route sends X-Session-Key in public non-service mode.
   for (const [path, method] of [
     ['/state', 'GET'],
     ['/catalog?q=test', 'GET'],
@@ -108,53 +117,56 @@ test('session keys follow routes and server-reported service status', async (t) 
     ['/admin/devices/delete', 'POST'],
     ['/admin/devices/123', 'PUT'],
     ['/admin/devices/123/activate', 'POST'],
+    ['/login', 'POST'],
+    ['/catalog/refresh', 'POST'],
+    ['/downloads?test=1', 'POST'],
+    ['/catalog/123/versions', 'POST'],
+    ['/drm-keys/retry', 'POST'],
+    ['/drm-keys/import', 'POST'],
+    ['/drm-keys/one-time-login', 'POST'],
+    ['/drm-keys/123/export', 'POST'],
+    ['/hostings/preflight', 'POST'],
+    ['/hostings', 'POST'],
+    ['/library/export', 'POST'],
+    ['/library/unbind/01900000-0000-7000-8000-000000000001', 'POST'],
+    ['/library/details/01900000-0000-7000-8000-000000000001', 'GET'],
   ] as const) {
     await request(method, path)
-    assert.equal(new Headers(requests.at(-1)!.headers).has('X-Session-Key'), false, path)
-  }
-  for (const path of [
-    '/login',
-    '/catalog/refresh',
-    '/downloads?test=1',
-    '/catalog/123/versions',
-    '/drm-keys/retry',
-    '/drm-keys/import',
-    '/drm-keys/one-time-login',
-    '/drm-keys/123/export',
-    '/hostings/preflight',
-    '/hostings',
-    '/library/export',
-    '/library/unbind/01900000-0000-7000-8000-000000000001',
-  ]) {
-    await api.post(path, { email: 'person@example.test' })
     assert.equal(new Headers(requests.at(-1)!.headers).get('X-Session-Key'), key, path)
   }
-  await api.get('/library/details/01900000-0000-7000-8000-000000000001')
+
+  // First GET /state after reload peeks stored key even before accept() sets credentials.key.
+  credentials.key = ''
+  credentials.modeKnown = false
+  await state()
   assert.equal(new Headers(requests.at(-1)!.headers).get('X-Session-Key'), key)
+
   const login = { email: '  +7 (000) 000-00-00  ', password: 'unchanged' }
   await api.post('/login', login)
   assert.equal(new Headers(requests.at(-1)!.headers).get('X-Session-Key'), key)
   assert.deepEqual(JSON.parse(requests.at(-1)!.body as string), login)
+
   rejectKey = true
   const count = requests.length
   await assert.rejects(api.post('/catalog/refresh'), { code: 'session_key_required' })
   assert.equal(requests.length, count + 1)
-  assert.equal(saved.size, 0)
+  assert.equal(savedLocal.size, 0)
   rejectKey = false
   await state()
-  assert.notEqual(saved.get('appleseum.sessionKey'), key)
+  assert.notEqual(savedLocal.get('appleseum.sessionKey'), key)
   root = true
   await state()
-  assert.equal(saved.size, 0)
+  assert.equal(savedLocal.size, 0)
   await request('GET', '/library')
   assert.equal(new Headers(requests.at(-1)!.headers).has('X-Session-Key'), false)
   await logout()
-  assert.equal(saved.size, 0)
+  assert.equal(savedLocal.size, 0)
 })
 
 test('a rejected public key is cleared and the next state poll requires a new sign-in', async (t) => {
   const saved = new Map([['appleseum.sessionKey', Buffer.alloc(32, 7).toString('base64url')]])
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const previousSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location')
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -166,6 +178,10 @@ test('a rejected public key is cleared and the next state poll requires a new si
       removeItem: (key: string) => saved.delete(key),
     },
   })
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: { getItem: () => null, setItem() {}, removeItem() {} },
+  })
   Object.defineProperty(globalThis, 'location', {
     configurable: true,
     value: { protocol: 'https:' },
@@ -173,6 +189,8 @@ test('a rejected public key is cleared and the next state poll requires a new si
   t.after(() => {
     if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage)
     else Reflect.deleteProperty(globalThis, 'localStorage')
+    if (previousSession) Object.defineProperty(globalThis, 'sessionStorage', previousSession)
+    else Reflect.deleteProperty(globalThis, 'sessionStorage')
     if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation)
     else Reflect.deleteProperty(globalThis, 'location')
   })
@@ -203,8 +221,13 @@ test('a rejected public key is cleared and the next state poll requires a new si
 
 test('a public session that cannot be recovered stops after one logout', async (t) => {
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const previousSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location')
   Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => null, removeItem() {} },
+  })
+  Object.defineProperty(globalThis, 'sessionStorage', {
     configurable: true,
     value: { getItem: () => null, removeItem() {} },
   })
@@ -215,6 +238,8 @@ test('a public session that cannot be recovered stops after one logout', async (
   t.after(() => {
     if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage)
     else Reflect.deleteProperty(globalThis, 'localStorage')
+    if (previousSession) Object.defineProperty(globalThis, 'sessionStorage', previousSession)
+    else Reflect.deleteProperty(globalThis, 'sessionStorage')
     if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation)
     else Reflect.deleteProperty(globalThis, 'location')
   })
@@ -222,7 +247,12 @@ test('a public session that cannot be recovered stops after one logout', async (
   t.mock.method(globalThis, 'fetch', async (path: string) => {
     requests.push(path)
     if (path === '/api/logout') return new Response(null, { status: 204 })
-    return Response.json({ mode: { public: true }, account: { id: 'owner' }, csrf: 'test' })
+    return Response.json({
+      mode: { public: true },
+      sessionLocked: true,
+      account: null,
+      csrf: 'test',
+    })
   })
   await assert.rejects(state(), { code: 'session_key_required' })
   assert.deepEqual(requests, ['/api/state', '/api/logout', '/api/state'])

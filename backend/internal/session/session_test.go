@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -35,7 +37,7 @@ func newFixture(t *testing.T, public bool, apple account.Apple) fixture {
 	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := db.Open(dir)
+	s, err := db.OpenWith(dir, db.OpenOptions{Public: public})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func TestSessionExpiryDoesNotRevokeRenewedSession(t *testing.T) {
 	cutoff := time.Now()
 	renewed := cutoff.Add(Lifetime)
 	f.browserSession(t, "renewed", renewed)
-	if _, err := f.conn.Exec("UPDATE sessions SET secrets=? WHERE id='renewed'", []byte("synthetic-encrypted-secrets")); err != nil {
+	if _, err := f.conn.Exec("UPDATE sessions SET vault=? WHERE id='renewed'", []byte("synthetic-encrypted-vault")); err != nil {
 		t.Fatal(err)
 	}
 	w, err := f.r.workspace(context.Background(), "renewed")
@@ -76,11 +78,11 @@ func TestSessionExpiryDoesNotRevokeRenewedSession(t *testing.T) {
 	// The sweep chose this session before a browser renewed it.
 	f.r.revoke("renewed", cutoff)
 	var expiry int64
-	var secrets []byte
-	if err = f.conn.QueryRow("SELECT expires_at,secrets FROM sessions WHERE id='renewed'").Scan(&expiry, &secrets); err != nil {
+	var sv []byte
+	if err = f.conn.QueryRow("SELECT expires_at,vault FROM sessions WHERE id='renewed'").Scan(&expiry, &sv); err != nil {
 		t.Fatal(err)
 	}
-	if expiry != renewed.Unix() || len(secrets) == 0 || w.ctx.Err() != nil {
+	if expiry != renewed.Unix() || len(sv) == 0 || w.ctx.Err() != nil {
 		t.Fatal("stale expiry decision revoked a renewed session")
 	}
 	if _, err = f.conn.Exec("UPDATE sessions SET expires_at=? WHERE id='renewed'", cutoff.Add(-time.Minute).Unix()); err != nil {
@@ -170,10 +172,16 @@ func TestIdleWorkspaceReleasesRuntimeWithoutRevokingCookie(t *testing.T) {
 	next.Finish()
 }
 
-func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
+func TestDeviceChangesWaitForSignInAndRespectImmutableModel(t *testing.T) {
 	f := newFixture(t, false, nil)
 	w := f.r.Local()
 	ctx := context.Background()
+	release, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+	}
+	defer release()
+
 	list, err := w.ListDevices(ctx)
 	if err != nil || len(list.Items) != 1 {
 		t.Fatal(err, list)
@@ -189,18 +197,49 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	busy("a sign-in", func() { w.mu.Lock(); w.login.busy = true; w.mu.Unlock() })
 	w.mu.Lock()
 	w.login.busy = false
-	// A signed-in account waiting for its verification code keeps its device.
-	w.identity, w.login.verification = &db.Identity{Owner: "synthetic-owner"}, true
+	w.identity, w.login.verification = &account.Identity{Anch: "synthetic-owner"}, true
 	w.mu.Unlock()
 	busy("a pending verification", func() {})
 	w.mu.Lock()
 	w.identity = nil
 	w.mu.Unlock()
+
 	invalid := before.Settings
 	invalid.Locale = "invalid"
 	if _, err = w.UpdateDevice(ctx, before.Id, invalid); !fault.Is(err, fault.InvalidDeviceSettings) {
 		t.Fatal("invalid settings accepted", err)
 	}
+
+	// Changing hardware model on an unprovisioned device succeeds without rotating identity.
+	changedModel := before.Settings
+	foundAlt := false
+	for _, m := range list.Models {
+		if m.Id == before.Settings.Model {
+			continue
+		}
+		for _, v := range list.OsVersions {
+			candidate := before.Settings
+			candidate.Model = m.Id
+			candidate.OsVersion = v.Version
+			if parsed, parseErr := account.AppleSettings(candidate); parseErr == nil && applekit.ValidDeviceSettings(parsed) {
+				changedModel = candidate
+				foundAlt = true
+				break
+			}
+		}
+		if foundAlt {
+			break
+		}
+	}
+	if !foundAlt {
+		t.Fatal("no alternate compatible device model found")
+	}
+	remodeled, err := w.UpdateDevice(ctx, before.Id, changedModel)
+	if err != nil || remodeled.DeviceId != before.DeviceId || remodeled.Settings != changedModel || remodeled.ModelLocked {
+		t.Fatalf("model change on unprovisioned device failed: %+v err=%v", remodeled, err)
+	}
+	before = remodeled
+
 	if err = w.apple.Lock(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +247,6 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	w.apple.Unlock()
 
 	w.mu.Lock()
-	previous := w.auth
 	w.login = loginState{required: true, verification: true, err: fault.VerificationCodeRejected}
 	w.mu.Unlock()
 	settings := before.Settings
@@ -216,13 +254,6 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	after, err := w.UpdateDevice(ctx, before.Id, settings)
 	if err != nil || after.DeviceId != before.DeviceId {
 		t.Fatal("locale change failed or replaced the identity", err)
-	}
-	state, err := w.State(ctx)
-	w.mu.Lock()
-	renewed := w.auth != previous
-	w.mu.Unlock()
-	if err != nil || !renewed || state.Auth != (wire.Auth{State: wire.AuthReady}) {
-		t.Fatal("a settings change kept the abandoned sign-in", state, err)
 	}
 	created, err := w.CreateDevice(ctx)
 	if err != nil || created.Current || created.DeviceId == before.DeviceId {
@@ -232,16 +263,69 @@ func TestDeviceChangesWaitForSignInAndClearItsState(t *testing.T) {
 	if err != nil || !activated.Current || activated.DeviceId != created.DeviceId {
 		t.Fatal("ActivateDevice failed", activated, err)
 	}
+
+	// Once provisioned with Apple state (e.g. Storefront), modelLocked becomes true and model changes are rejected.
+	if err := w.editSessionVault(ctx, w.sessionKey(), func(sv *vault.SessionVault) (bool, error) {
+		idx := findDeviceIndex(sv.GuestDevices, created.Id)
+		if idx < 0 {
+			return false, fault.NotFound
+		}
+		sv.GuestDevices[idx].Record.Storefront = "143441-1,29"
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lockedList, err := w.ListDevices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lockedTarget bool
+	for _, item := range lockedList.Items {
+		if item.Id == created.Id {
+			lockedTarget = item.ModelLocked
+		}
+	}
+	if !lockedTarget {
+		t.Fatalf("provisioned device should report modelLocked=true: %+v", lockedList.Items)
+	}
+	lockedChange := activated.Settings
+	foundLockedAlt := false
+	for _, m := range lockedList.Models {
+		if m.Id == activated.Settings.Model {
+			continue
+		}
+		for _, v := range lockedList.OsVersions {
+			candidate := activated.Settings
+			candidate.Model = m.Id
+			candidate.OsVersion = v.Version
+			if parsed, parseErr := account.AppleSettings(candidate); parseErr == nil && applekit.ValidDeviceSettings(parsed) {
+				lockedChange = candidate
+				foundLockedAlt = true
+				break
+			}
+		}
+		if foundLockedAlt {
+			break
+		}
+	}
+	if !foundLockedAlt {
+		t.Fatal("no alternate compatible model found for locked device check")
+	}
+	if _, err = w.UpdateDevice(ctx, created.Id, lockedChange); !fault.Is(err, fault.InvalidDeviceSettings) {
+		t.Fatalf("model change on provisioned device should be rejected, got %v", err)
+	}
 }
 
 // signedSession is a saved session whose secrets reopen as a synthetic one.
 type signedSession struct {
 	account.Session
-	identity db.Identity
+	identity account.Identity
 }
 
-func (s signedSession) OwnerId() string                               { return s.identity.Owner }
-func (s signedSession) Account() applekit.Account                     { return s.identity.Account }
+func (s signedSession) OwnerId() string { return s.identity.Dsid }
+func (s signedSession) Account() applekit.Account {
+	return applekit.Account{Email: s.identity.Login, Name: s.identity.Name}
+}
 func (s signedSession) SessionParameters() applekit.SessionParameters { return s.identity.Parameters }
 func (signedSession) SessionSecrets() (applekit.SessionSecrets, error) {
 	return applekit.SessionSecrets{PasswordToken: "synthetic-token"}, nil
@@ -253,54 +337,651 @@ func (reopen) SignIn(context.Context, *applekit.Authenticator, string, string, s
 	return nil, errors.New("not used")
 }
 
-func (o reopen) Open(device *applekit.Authenticator, identity db.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
+func (o reopen) Open(device *applekit.Authenticator, identity account.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
 	o.opened(device)
 	return signedSession{identity: identity}, nil
 }
 
 // A sign-in that failed on a draft device must not move the saved session there.
 func TestAppleOperationUsesAuthenticatedDeviceAfterUnsuccessfulNewLogin(t *testing.T) {
-	var used *applekit.Authenticator
-	f := newFixture(t, false, reopen{opened: func(device *applekit.Authenticator) { used = device }})
+	var usedGuid string
+	f := newFixture(t, false, reopen{opened: func(device *applekit.Authenticator) {
+		if info, err := device.Device(); err == nil {
+			usedGuid = info.Guid
+		}
+	}})
 	w := f.r.Local()
 	ctx := context.Background()
-	if _, err := w.auth.Device(); err != nil {
-		t.Fatal(err)
+	release, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
 	}
-	active := w.device.Id()
-	sealed, err := account.Seal(f.r.localKey, w.Id, account.Secrets{PasswordToken: "synthetic-token"})
+
+	rec, err := applekit.NewDeviceRecord()
 	if err != nil {
+		release()
 		t.Fatal(err)
 	}
-	if _, err = f.conn.Exec(`INSERT INTO accounts(id) VALUES('synthetic-owner');
- UPDATE devices SET account_id='synthetic-owner' WHERE id=?1;
- UPDATE sessions SET secrets=?2 WHERE id='local'`, active, sealed); err != nil {
-		t.Fatal(err)
+	wantGuid := applekit.DeviceProfileOf(rec).Guid
+	anch := "synthetic-owner"
+	devId := db.NewId()
+	av := vault.AccountVault{
+		Devices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
 	}
-	record, err := f.s.ReadSession(ctx, w.Id)
+	sealedAv, err := vault.SealAccountVault(f.r.localKey, anch, av)
 	if err != nil {
+		release()
 		t.Fatal(err)
+	}
+	sv := vault.SessionVault{
+		DeviceId: devId,
+		Auth: &vault.AuthState{
+			PasswordToken: "synthetic-token",
+			Login:         "alice@example.com",
+			Dsid:          "10001",
+			AccountAnch:   anch,
+		},
+	}
+	sealedSv, err := vault.SealSessionVault(f.r.localKey, w.Id, sv)
+	if err != nil {
+		release()
+		t.Fatal(err)
+	}
+	if err := f.s.CommitLogin(ctx, db.LoginCommit{
+		AccountAnch:  anch,
+		AccountVault: sealedAv,
+		SessionId:    w.Id,
+		SessionVault: sealedSv,
+	}); err != nil {
+		release()
+		t.Fatal(err)
+	}
+	release()
+	release2, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire after CommitLogin = (locked=%t, err=%v)", locked, err)
+	}
+	defer release2()
+
+	if err = w.perform(ctx, func(account.Session) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if usedGuid != wantGuid {
+		t.Fatalf("perform used guid %q, want %q", usedGuid, wantGuid)
+	}
+}
+
+type codeLimitApple struct {
+	account.Apple
+	firstAuth  *applekit.Authenticator
+	secondAuth *applekit.Authenticator
+}
+
+func (a *codeLimitApple) SignIn(_ context.Context, device *applekit.Authenticator, login, _, code string) (account.Session, error) {
+	if code == "" {
+		a.firstAuth = device
+		return nil, errors.Join(&applekit.LoginError{Stage: "verification_request", Reason: "verification_code_limit", Status: 200, Failure: "-21666001", Message: "hsc_423"}, applekit.ErrVerificationCodeLimit)
+	}
+	a.secondAuth = device
+	return signedSession{identity: account.Identity{Dsid: "12345", Login: login, Name: "Test User"}}, nil
+}
+
+func (codeLimitApple) Open(*applekit.Authenticator, account.Identity, applekit.SessionSecrets, *http.Client) (account.Session, error) {
+	return nil, errors.New("not used")
+}
+
+func TestLoginKeepsStageOnVerificationCodeLimit(t *testing.T) {
+	apple := &codeLimitApple{}
+	f := newFixture(t, false, apple)
+	ctx := context.Background()
+	w := f.r.Local()
+	release, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+	}
+	defer release()
+	_, err = w.Login(ctx, wire.LoginRequest{Email: "person@example.test", Password: "secret"})
+	if !fault.Is(err, fault.VerificationCodeLimit) {
+		t.Fatalf("first login = %v, want verification_code_limit", err)
 	}
 	w.mu.Lock()
-	w.identity = &record.Identity
-	// The draft of the failed sign-in.
-	w.device = f.s.Device("", w.Id)
-	err = w.renewAuthenticator()
+	hasStage := w.stage != nil && w.stage.auth != nil
 	w.mu.Unlock()
+	if !hasStage || apple.firstAuth == nil {
+		t.Fatal("verification_code_limit dropped the staged authenticator")
+	}
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "person@example.test", Password: "secret", Code: "123456"}); err != nil {
+		t.Fatalf("follow-up code login failed: %v", err)
+	}
+	if apple.secondAuth != apple.firstAuth {
+		t.Fatal("follow-up code login did not reuse the staged authenticator")
+	}
+}
+
+type provisioningApple struct {
+	account.Apple
+	signIn func(login, password string) (account.Session, error)
+	open   func(identity account.Identity) (account.Session, error)
+}
+
+func (a *provisioningApple) SignIn(_ context.Context, _ *applekit.Authenticator, login, password, _ string) (account.Session, error) {
+	return a.signIn(login, password)
+}
+
+func (a *provisioningApple) Open(_ *applekit.Authenticator, identity account.Identity, _ applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
+	if a.open != nil {
+		return a.open(identity)
+	}
+	return nil, errors.New("not used")
+}
+
+func syntheticIdmsForTest(tag byte) []byte {
+	idms := make([]byte, 0, 4+560)
+	idms = append(idms, "IDM1"...)
+	idms = binary.BigEndian.AppendUint32(idms, 1)
+	idms = binary.BigEndian.AppendUint32(idms, 0x30392033)
+	idms = binary.BigEndian.AppendUint32(idms, 548)
+	appendField := func(ftag uint32, body []byte) {
+		idms = binary.BigEndian.AppendUint32(idms, ftag)
+		idms = binary.BigEndian.AppendUint32(idms, uint32(len(body)))
+		idms = append(idms, body...)
+	}
+	var accountId [8]byte
+	binary.BigEndian.PutUint64(accountId[:], ^uint64(1))
+	appendField(0x34203837, accountId[:])
+	appendField(0x20356520, make([]byte, 60))
+	appendField(0x63332035, make([]byte, 400))
+	appendField(0x320a3030, make([]byte, 32))
+	tail := make([]byte, 8)
+	tail[7] = tag
+	appendField(0x8f72b01c, tail)
+	return idms
+}
+
+func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("stageNew public saves accepted idms then moves deduped to accountVault", func(t *testing.T) {
+		wantIdms := syntheticIdmsForTest(0x11)
+		var w *Workspace
+		var seenUuids [][16]byte
+		var seenIdms [][]byte
+		apple := &provisioningApple{}
+		apple.signIn = func(login, password string) (account.Session, error) {
+			w.mu.Lock()
+			st := w.stage
+			w.mu.Unlock()
+			rec, err := st.store.Load()
+			if err != nil {
+				return nil, err
+			}
+			seenUuids = append(seenUuids, rec.Uuid)
+			seenIdms = append(seenIdms, append([]byte(nil), rec.Idms...))
+			if password == "wrong" {
+				rec.IdmsGeneration = 2
+				rec.Idms = append([]byte(nil), wantIdms...)
+				rec.Routing = 42
+				if err := st.store.Save(rec); err != nil {
+					return nil, err
+				}
+				return nil, applekit.ErrPasswordRejected
+			}
+			return signedSession{identity: account.Identity{Dsid: "111", Login: login, Name: "Pub User"}}, nil
+		}
+		f := newFixture(t, true, apple)
+		key, err := vault.RandomKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, _, _, err = f.r.Admit(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Finish()
+		release, locked, err := w.Acquire(ctx, key)
+		if err != nil || locked {
+			t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+		}
+		defer release()
+
+		if _, err = w.Login(ctx, wire.LoginRequest{Email: "pub@example.test", Password: "wrong"}); !fault.Is(err, fault.PasswordRejected) {
+			t.Fatalf("first login = %v, want password_rejected", err)
+		}
+		list, err := w.ListDevices(ctx)
+		if err != nil || len(list.Items) != 1 || !list.Items[0].Current || !list.Items[0].ModelLocked {
+			t.Fatalf("expected 1 current modelLocked guest device after rejected password, got %+v err=%v", list.Items, err)
+		}
+		var acctCount int
+		if err := f.conn.QueryRow("SELECT count(*) FROM accounts").Scan(&acctCount); err != nil || acctCount != 0 {
+			t.Fatalf("accounts count = %d err=%v, want 0", acctCount, err)
+		}
+
+		if _, err = w.Login(ctx, wire.LoginRequest{Email: "pub@example.test", Password: "right"}); err != nil {
+			t.Fatalf("second login failed: %v", err)
+		}
+		if len(seenUuids) != 2 || seenUuids[0] != seenUuids[1] || string(seenIdms[1]) != string(wantIdms) {
+			t.Fatalf("second login did not reuse provisioned guest device: uuids=%x idms_len=%d", seenUuids, len(seenIdms[1]))
+		}
+		sv, _, err := w.openSessionVault(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sv.GuestDevices) != 0 || sv.Auth == nil {
+			t.Fatalf("expected GuestDevices cleared after commit, got %+v", sv.GuestDevices)
+		}
+		innerKey := w.innerKeyFor(sv.Auth.AvInnerKey)
+		defer clear(innerKey)
+		av, err := w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(av.Devices) != 1 || av.Devices[0].Record.Uuid != seenUuids[0] || string(av.Devices[0].Record.Idms) != string(wantIdms) || av.Devices[0].Record.Routing != 42 {
+			t.Fatalf("unexpected accountVault devices: %+v", av.Devices)
+		}
+	})
+
+	t.Run("stageGuest local updates guest device then moves deduped to accountVault", func(t *testing.T) {
+		wantIdms := syntheticIdmsForTest(0x22)
+		var w *Workspace
+		var seenIdms [][]byte
+		apple := &provisioningApple{}
+		apple.signIn = func(login, password string) (account.Session, error) {
+			w.mu.Lock()
+			st := w.stage
+			w.mu.Unlock()
+			rec, err := st.store.Load()
+			if err != nil {
+				return nil, err
+			}
+			seenIdms = append(seenIdms, append([]byte(nil), rec.Idms...))
+			if password == "wrong" {
+				rec.IdmsGeneration = 2
+				rec.Idms = append([]byte(nil), wantIdms...)
+				rec.Routing = 99
+				if err := st.store.Save(rec); err != nil {
+					return nil, err
+				}
+				return nil, applekit.ErrCredentialsRejected
+			}
+			return signedSession{identity: account.Identity{Dsid: "222", Login: login, Name: "Local User"}}, nil
+		}
+		f := newFixture(t, false, apple)
+		w = f.r.Local()
+		release, locked, err := w.Acquire(ctx, f.r.localKey)
+		if err != nil || locked {
+			t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+		}
+		defer release()
+
+		initial, err := w.ListDevices(ctx)
+		if err != nil || len(initial.Items) != 1 || initial.Items[0].ModelLocked {
+			t.Fatalf("unexpected initial device: %+v err=%v", initial.Items, err)
+		}
+		if _, err = w.Login(ctx, wire.LoginRequest{Email: "local@example.test", Password: "wrong"}); !fault.Is(err, fault.AccountCredentialsRejected) {
+			t.Fatalf("first login = %v, want account_credentials_rejected", err)
+		}
+		afterWrong, err := w.ListDevices(ctx)
+		if err != nil || len(afterWrong.Items) != 1 || afterWrong.Items[0].Id != initial.Items[0].Id || afterWrong.Items[0].DeviceId != initial.Items[0].DeviceId || !afterWrong.Items[0].ModelLocked {
+			t.Fatalf("guest device not updated with modelLocked=true: %+v err=%v", afterWrong.Items, err)
+		}
+		if _, err = w.Login(ctx, wire.LoginRequest{Email: "local@example.test", Password: "right"}); err != nil {
+			t.Fatalf("second login failed: %v", err)
+		}
+		if len(seenIdms) != 2 || string(seenIdms[1]) != string(wantIdms) {
+			t.Fatalf("second login did not reuse guest idms: len=%d", len(seenIdms))
+		}
+		sv, _, err := w.openSessionVault(ctx, f.r.localKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sv.GuestDevices) != 0 || sv.Auth == nil {
+			t.Fatalf("expected GuestDevices cleared after commit, got %+v", sv.GuestDevices)
+		}
+		av, err := w.openAccountVault(ctx, sv.Auth.AccountAnch, f.r.localKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(av.Devices) != 1 || av.Devices[0].Id != initial.Items[0].Id || string(av.Devices[0].Record.Idms) != string(wantIdms) {
+			t.Fatalf("unexpected accountVault devices: %+v", av.Devices)
+		}
+	})
+
+	t.Run("stageNew public survives 2FA expiry and ignores rejected provisioning", func(t *testing.T) {
+		wantIdms := syntheticIdmsForTest(0x44)
+		var w *Workspace
+		var seenUuids [][16]byte
+		var seenIdms [][]byte
+		attempt := 0
+		apple := &provisioningApple{}
+		apple.signIn = func(login, _ string) (account.Session, error) {
+			attempt++
+			w.mu.Lock()
+			st := w.stage
+			w.mu.Unlock()
+			rec, err := st.store.Load()
+			if err != nil {
+				return nil, err
+			}
+			if attempt == 1 {
+				// Simulated -29004 rejection: applekit does not call store.Save.
+				return nil, &applekit.LoginError{Stage: "grandslam", Reason: "device_rejected", Status: 200, Failure: "-29004", Message: "hsc_433"}
+			}
+			seenUuids = append(seenUuids, rec.Uuid)
+			seenIdms = append(seenIdms, append([]byte(nil), rec.Idms...))
+			if attempt == 2 {
+				rec.IdmsGeneration = 2
+				rec.Idms = append([]byte(nil), wantIdms...)
+				rec.Routing = 77
+				if err := st.store.Save(rec); err != nil {
+					return nil, err
+				}
+				return nil, applekit.ErrTwoFactorRequired
+			}
+			return signedSession{identity: account.Identity{Dsid: "444", Login: login, Name: "2FA User"}}, nil
+		}
+		f := newFixture(t, true, apple)
+		key, err := vault.RandomKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, _, _, err = f.r.Admit(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Finish()
+		release, locked, err := w.Acquire(ctx, key)
+		if err != nil || locked {
+			t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+		}
+		defer release()
+
+		// Rejected provisioning without store.Save must leave GuestDevices empty.
+		if _, err = w.Login(ctx, wire.LoginRequest{Email: "twofa@example.test", Password: "pw"}); !fault.Is(err, fault.AppleDeviceRejected) {
+			t.Fatalf("attempt 1 = %v, want apple_device_rejected", err)
+		}
+		if list, err := w.ListDevices(ctx); err != nil || len(list.Items) != 0 {
+			t.Fatalf("rejected provisioning polluted GuestDevices: %+v err=%v", list.Items, err)
+		}
+
+		// Accepted Idms saved by applekit during 2FA challenge persists even if w.stage expires.
+		if _, err = w.Login(ctx, wire.LoginRequest{Email: "twofa@example.test", Password: "pw"}); !fault.Is(err, fault.TwoFactorRequired) {
+			t.Fatalf("attempt 2 = %v, want two_factor_required", err)
+		}
+		w.mu.Lock()
+		w.clearLoginStageLocked()
+		w.mu.Unlock()
+
+		list, err := w.ListDevices(ctx)
+		if err != nil || len(list.Items) != 1 || !list.Items[0].Current || !list.Items[0].ModelLocked {
+			t.Fatalf("expected 1 modelLocked guest device after 2FA expiry, got %+v err=%v", list.Items, err)
+		}
+		if _, err = w.Login(ctx, wire.LoginRequest{Email: "twofa@example.test", Password: "pw"}); err != nil {
+			t.Fatalf("attempt 3 failed: %v", err)
+		}
+		if len(seenUuids) != 2 || seenUuids[0] != seenUuids[1] || string(seenIdms[1]) != string(wantIdms) {
+			t.Fatalf("attempt 3 did not reuse saved guest device: uuids=%x idms_len=%d", seenUuids, len(seenIdms[1]))
+		}
+		sv, _, err := w.openSessionVault(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sv.GuestDevices) != 0 || sv.Auth == nil {
+			t.Fatalf("expected GuestDevices cleared after commit, got %+v", sv.GuestDevices)
+		}
+		innerKey := w.innerKeyFor(sv.Auth.AvInnerKey)
+		defer clear(innerKey)
+		av, err := w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(av.Devices) != 1 || av.Devices[0].Record.Uuid != seenUuids[0] || string(av.Devices[0].Record.Idms) != string(wantIdms) || av.Devices[0].Record.Routing != 77 {
+			t.Fatalf("unexpected accountVault devices: %+v", av.Devices)
+		}
+	})
+
+	t.Run("stageAccount public does not leak idms to guest devices or accountVault", func(t *testing.T) {
+		var active *Workspace
+		var lastSource stageSource
+		apple := &provisioningApple{}
+		apple.signIn = func(login, password string) (account.Session, error) {
+			active.mu.Lock()
+			st := active.stage
+			active.mu.Unlock()
+			lastSource = st.source
+			if password == "wrong" {
+				rec, err := st.store.Load()
+				if err != nil {
+					return nil, err
+				}
+				rec.IdmsGeneration = 2
+				rec.Idms = syntheticIdmsForTest(0x33)
+				if err := st.store.Save(rec); err != nil {
+					return nil, err
+				}
+				return nil, applekit.ErrPasswordRejected
+			}
+			return signedSession{identity: account.Identity{Dsid: "333", Login: login, Name: "Existing"}}, nil
+		}
+		f := newFixture(t, true, apple)
+		key1, err := vault.RandomKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w1, _, _, err := f.r.Admit(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w1.Finish()
+		rel1, _, err := w1.Acquire(ctx, key1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		active = w1
+		if _, err = w1.Login(ctx, wire.LoginRequest{Email: "existing@example.test", Password: "right"}); err != nil {
+			rel1()
+			t.Fatal(err)
+		}
+		sv1, _, err := w1.openSessionVault(ctx, key1)
+		if err != nil {
+			rel1()
+			t.Fatal(err)
+		}
+		anch := sv1.Auth.AccountAnch
+		innerKey := w1.innerKeyFor(sv1.Auth.AvInnerKey)
+		defer clear(innerKey)
+		rel1()
+
+		key2, err := vault.RandomKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w2, _, _, err := f.r.Admit(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w2.Finish()
+		rel2, _, err := w2.Acquire(ctx, key2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rel2()
+		active = w2
+		if _, err = w2.Login(ctx, wire.LoginRequest{Email: "existing@example.test", Password: "wrong"}); !fault.Is(err, fault.PasswordRejected) {
+			t.Fatalf("wrong password login = %v, want password_rejected", err)
+		}
+		if lastSource != stageAccount {
+			t.Fatalf("stage source = %v, want stageAccount", lastSource)
+		}
+		list, err := w2.ListDevices(ctx)
+		if err != nil || len(list.Items) != 0 {
+			t.Fatalf("wrong password on stageAccount leaked guest device: %+v err=%v", list.Items, err)
+		}
+		av, err := w2.openAccountVault(ctx, anch, innerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(av.Devices) != 1 || len(av.Devices[0].Record.Idms) != 0 {
+			t.Fatalf("wrong password on stageAccount mutated accountVault: %+v", av.Devices)
+		}
+	})
+}
+
+func TestPerformWithAuthDoesNotHoldAccountLockAcrossAction(t *testing.T) {
+	ctx := context.Background()
+	apple := &provisioningApple{
+		signIn: func(login, _ string) (account.Session, error) {
+			return signedSession{identity: account.Identity{Dsid: "555", Login: login, Name: "Concurrent User"}}, nil
+		},
+		open: func(identity account.Identity) (account.Session, error) {
+			return signedSession{identity: identity}, nil
+		},
+	}
+	f := newFixture(t, true, apple)
+	key, err := vault.RandomKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := w.Acquire(ctx, nil)
+	w, _, _, err := f.r.Admit(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Finish()
+	release, _, err := w.Acquire(ctx, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	if err = w.perform(ctx, func(account.Session) error { return nil }); err != nil {
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "lock@example.test", Password: "pw"}); err != nil {
 		t.Fatal(err)
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.device.Id() != active || used != w.auth {
-		t.Fatal("mixed the session's tokens with the draft device")
+	anch, _, innerKey := w.signedInAccount()
+	defer clear(innerKey)
+
+	entered := make(chan struct{})
+	proceed := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- w.performWithAuth(ctx, func(*applekit.Authenticator, account.Session) error {
+			close(entered)
+			<-proceed
+			return nil
+		})
+	}()
+	<-entered
+
+	// Acquire accountLock with a short timeout while action is blocked: must succeed immediately.
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	acctLock := w.r.accountLock(anch)
+	if err := acctLock.Lock(lockCtx); err != nil {
+		close(proceed)
+		<-done
+		t.Fatalf("accountLock was held across Apple action: %v", err)
+	}
+	extraRec, err := applekit.NewDeviceRecord()
+	if err != nil {
+		acctLock.Unlock()
+		close(proceed)
+		<-done
+		t.Fatal(err)
+	}
+	av, err := w.openAccountVault(ctx, anch, innerKey)
+	if err != nil {
+		acctLock.Unlock()
+		close(proceed)
+		<-done
+		t.Fatal(err)
+	}
+	av.Devices = append(av.Devices, vault.DeviceEntry{Id: "concurrent-dev", Record: extraRec, UpdatedAt: "2026-12-24T00:00:00Z"})
+	if err := w.saveAccountVault(ctx, anch, innerKey, av); err != nil {
+		acctLock.Unlock()
+		close(proceed)
+		<-done
+		t.Fatal(err)
+	}
+	acctLock.Unlock()
+
+	close(proceed)
+	if err := <-done; err != nil {
+		t.Fatalf("performWithAuth failed: %v", err)
+	}
+	after, err := w.openAccountVault(ctx, anch, innerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findDeviceIndex(after.Devices, "concurrent-dev") < 0 {
+		t.Fatalf("saveAfterCall clobbered concurrent accountVault update: %+v", after.Devices)
+	}
+}
+
+func TestLocalSwitchToNewAccountDoesNotBorrowOldAccountDevice(t *testing.T) {
+	ctx := context.Background()
+	var w *Workspace
+	apple := &provisioningApple{}
+	apple.signIn = func(login, _ string) (account.Session, error) {
+		if login == "alpha@example.test" {
+			return signedSession{identity: account.Identity{Dsid: "1001", Login: login, Name: "Alpha"}}, nil
+		}
+		w.mu.Lock()
+		st := w.stage
+		w.mu.Unlock()
+		rec, err := st.store.Load()
+		if err != nil {
+			return nil, err
+		}
+		rec.IdmsGeneration = 2
+		rec.Idms = syntheticIdmsForTest(0x55)
+		rec.Routing = 55
+		if err := st.store.Save(rec); err != nil {
+			return nil, err
+		}
+		return signedSession{identity: account.Identity{Dsid: "1002", Login: login, Name: "Beta"}}, nil
+	}
+	f := newFixture(t, false, apple)
+	w = f.r.Local()
+	release, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+	}
+	defer release()
+
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "alpha@example.test", Password: "pw"}); err != nil {
+		t.Fatal(err)
+	}
+	alphaAnch, _, _ := w.signedInAccount()
+	alphaSpare, err := w.CreateDevice(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Activating Alpha's spare unprovisioned device signs Alpha out and sets sv.DeviceId = alphaSpare.Id.
+	if _, err = w.ActivateDevice(ctx, alphaSpare.Id); err != nil {
+		t.Fatal(err)
+	}
+	// Signing in as a brand new account Beta must create a fresh device instead of polluting Alpha's spare device.
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "beta@example.test", Password: "pw"}); err != nil {
+		t.Fatal(err)
+	}
+	betaAnch, betaDevId, _ := w.signedInAccount()
+	if betaAnch == alphaAnch {
+		t.Fatal("Beta reused Alpha's accountAnch")
+	}
+	if betaDevId == alphaSpare.Id {
+		t.Fatal("Beta borrowed Alpha's spare device")
+	}
+	alphaAv, err := w.openAccountVault(ctx, alphaAnch, f.r.localKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := findDeviceIndex(alphaAv.Devices, alphaSpare.Id)
+	if idx < 0 || len(alphaAv.Devices[idx].Record.Idms) != 0 {
+		t.Fatalf("Alpha's spare device was mutated by Beta login: %+v", alphaAv.Devices)
+	}
+	betaAv, err := w.openAccountVault(ctx, betaAnch, f.r.localKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bidx := findDeviceIndex(betaAv.Devices, betaDevId)
+	if bidx < 0 || len(betaAv.Devices[bidx].Record.Idms) == 0 {
+		t.Fatalf("Beta's fresh device missing accepted Idms: %+v", betaAv.Devices)
 	}
 }

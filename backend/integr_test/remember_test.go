@@ -18,7 +18,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -120,7 +119,7 @@ func TestRememberedCredentialsSurviveRestartAndRenewCatalog(t *testing.T) {
 			return old, nil
 		}
 		return fresh, nil
-	}, open: func(r db.Identity) (account.Session, error) {
+	}, open: func(r account.Identity) (account.Session, error) {
 		if r.Parameters.AuthenticatedAt.Equal(fresh.signedInAt) {
 			return fresh, nil
 		}
@@ -157,7 +156,7 @@ func TestRememberedCredentialsSurviveRestartAndRenewCatalog(t *testing.T) {
 	}
 	stopRemembered(h)
 
-	cfg.Apple.(*testApple).open = func(db.Identity) (account.Session, error) { return fresh, nil }
+	cfg.Apple.(*testApple).open = func(account.Identity) (account.Session, error) { return fresh, nil }
 
 	h = rememberedHarness(t, cfg)
 	h.request(t, "GET", "/api/state", nil, 200, &state)
@@ -336,7 +335,12 @@ func TestRememberedConcurrentReadsShareOneRenewal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = conn.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES(?,?,?,?,?)", "01900000-0000-7000-8000-000000000001", "shared", 1, "Fixture", false)
+	var sharedAnch string
+	if err = conn.QueryRow("SELECT anch FROM accounts LIMIT 1").Scan(&sharedAnch); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	_, err = conn.Exec("INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES(?,?,?,?,?)", "01900000-0000-7000-8000-000000000001", sharedAnch, 1, "Fixture", false)
 	conn.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -396,7 +400,12 @@ func testRememberedDownload(t *testing.T, verification bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = conn.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES(?,?,?,?,?)", "01900000-0000-7000-8000-000000000001", "download", 1, "Fixture", false)
+	var downloadAnch string
+	if err = conn.QueryRow("SELECT anch FROM accounts LIMIT 1").Scan(&downloadAnch); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	_, err = conn.Exec("INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES(?,?,?,?,?)", "01900000-0000-7000-8000-000000000001", downloadAnch, 1, "Fixture", false)
 	conn.Close()
 	if err != nil {
 		t.Fatal(err)

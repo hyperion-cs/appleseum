@@ -14,7 +14,7 @@ import (
 const (
 	duplicateHostingSql = `SELECT h.id FROM hosting_packages candidate
  JOIN hostings h ON h.id=candidate.hosting_id
- WHERE candidate.package_id=? AND h.owner_id=? AND h.target_dsid=?
+ WHERE candidate.package_id=? AND h.owner_anch=? AND h.target_dsid=?
  AND (SELECT count(*) FROM hosting_packages WHERE hosting_id=candidate.hosting_id)=?
  AND NOT EXISTS(SELECT 1 FROM hosting_packages hp WHERE hp.hosting_id=candidate.hosting_id
  AND hp.package_id NOT IN (SELECT value FROM json_each(?)))`
@@ -36,7 +36,7 @@ func (s Scope) hostingSorts() map[string]sortKey {
 func (d *Db) hostingFilter(scope Scope, query string) (string, []any) {
 	where, args := "WHERE 1=1", []any{}
 	if scope.Public && !scope.Service {
-		where, args = "WHERE owner_id=?", []any{scope.Owner}
+		where, args = "WHERE owner_anch=?", []any{scope.Owner}
 	}
 	if query != "" {
 		owners, ownerArgs := searchIds(hostingSearch, query)
@@ -57,13 +57,13 @@ func (d *Db) hostingFilter(scope Scope, query string) (string, []any) {
 func (d *Db) hostingListCte(sharedFallback bool) (string, []any) {
 	dispExpr, dispArgs := d.packageDisplayNameExpr("cand", hostingBundleMeta("h", sharedFallback))
 	cte := `WITH resolved_hosting_list AS (
-  SELECT h.id,h.owner_id,h.owner_name,h.target_dsid,h.target_account,h.auto_stop,h.created_at,
+  SELECT h.id,h.owner_anch,h.owner_name,h.target_dsid,h.target_account,h.auto_stop,h.created_at,
    (SELECT count(*) FROM hosting_packages hp WHERE hp.hosting_id=h.id) AS count,
    (` + dispExpr + `) AS name,COALESCE(a.icon,'') AS icon
   FROM hostings h
   JOIN packages cand ON cand.id=(SELECT hp.package_id FROM hosting_packages hp JOIN packages cand ON cand.id=hp.package_id
    WHERE hp.hosting_id=h.id ORDER BY (` + dispExpr + `) COLLATE APP_TEXT, cand.id LIMIT 1)
-  LEFT JOIN app_assets a ON a.account_id=cand.account_id AND a.app_id=cand.app_id
+  LEFT JOIN app_assets a ON a.account_anch=cand.account_anch AND a.app_id=cand.app_id
  )`
 	return cte, slices.Concat(dispArgs, dispArgs)
 }
@@ -121,7 +121,7 @@ type HostingPackageRow struct {
 	Icon        string
 }
 
-// HostingPackages loads the packages of multiple hosting sessions ordered identically to hosting_list.
+// HostingPackages loads the packages of multiple hosting sessions ordered identically to resolved_hosting_list.
 func (d *Db) HostingPackages(ctx context.Context, hostingIds []string, sharedFallback bool) (map[string][]HostingPackageRow, error) {
 	out := make(map[string][]HostingPackageRow, len(hostingIds))
 	if len(hostingIds) == 0 {
@@ -134,7 +134,7 @@ func (d *Db) HostingPackages(ctx context.Context, hostingIds []string, sharedFal
 	}, `SELECT hp.hosting_id,p.id,p.name,`+dispExpr+` AS display_name,p.bundle,
   CASE WHEN p.source!='' THEN p.source WHEN p.app_id>0 THEN 'appstore' ELSE 'import' END,
   p.source_store,COALESCE(NULLIF(p.display_version,''),p.version),p.minimum_os,p.released_at,
-  COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_id=p.account_id AND a.app_id=p.app_id),'')
+  COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_anch=p.account_anch AND a.app_id=p.app_id),'')
  FROM hosting_packages hp
  JOIN hostings h ON h.id=hp.hosting_id
  JOIN packages p ON p.id=hp.package_id
@@ -150,12 +150,12 @@ func (d *Db) HostingPackages(ctx context.Context, hostingIds []string, sharedFal
 }
 
 type NewHosting struct {
-	Id, ReplaceId, SessionId, Owner, Name string
-	TargetDsid, TargetAccount             string
-	AutoStop                              bool
-	Packages                              []string
-	Limit                                 int64
-	Sinfs                                 map[string]map[string][]byte
+	Id, ReplaceId, Owner, Name string
+	TargetDsid, TargetAccount  string
+	AutoStop                   bool
+	Packages                   []string
+	Limit                      int64
+	Sinfs                      map[string]map[string][]byte
 }
 
 // CreateHosting reuses an existing identical hosting session or creates a new one within the owner's limit,
@@ -182,14 +182,14 @@ func (d *Db) CreateHosting(ctx context.Context, scope Scope, h NewHosting) (stri
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		count, err := value[int64](tx.QueryRowContext(ctx, "SELECT count(*) FROM hostings WHERE owner_id=?", h.Owner))
+		count, err := value[int64](tx.QueryRowContext(ctx, "SELECT count(*) FROM hostings WHERE owner_anch=?", h.Owner))
 		if err != nil {
 			return err
 		}
 		if count >= h.Limit {
 			return fault.HostingLimit
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO hostings(id,created_at,creator_session_id,owner_id,owner_name,target_dsid,target_account,auto_stop) VALUES(?,?,?,?,?,?,?,?)", h.Id, now(), h.SessionId, h.Owner, h.Name, h.TargetDsid, h.TargetAccount, boolInt(h.AutoStop)); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO hostings(id,created_at,owner_anch,owner_name,target_dsid,target_account,auto_stop) VALUES(?,?,?,?,?,?,?)", h.Id, now(), h.Owner, h.Name, h.TargetDsid, h.TargetAccount, boolInt(h.AutoStop)); err != nil {
 			return err
 		}
 		n, err := changed(ctx, tx, "INSERT INTO hosting_packages(hosting_id,package_id) SELECT ?,id FROM ready_packages WHERE id IN (SELECT value FROM json_each(?))", h.Id, jsonArray[string](h.Packages))
@@ -264,7 +264,7 @@ func (d *Db) StopHostings(ctx context.Context, scope Scope, input wire.Selection
 	var stopped []string
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		if scope.Public && !scope.Service {
-			foreign, err := exists(ctx, tx, "SELECT 1 FROM hostings WHERE owner_id!=? AND id IN (SELECT value FROM json_each(?))", scope.Owner, ids)
+			foreign, err := exists(ctx, tx, "SELECT 1 FROM hostings WHERE owner_anch!=? AND id IN (SELECT value FROM json_each(?))", scope.Owner, ids)
 			if err != nil {
 				return err
 			}
@@ -301,7 +301,7 @@ func (d *Db) hostedFileQuery(where string, sharedFallback bool) (string, []any) 
 	query := `SELECT p.id,p.bundle,p.version,p.name,` + dispExpr + ` AS display_name,
   CASE WHEN p.source!='' THEN p.source WHEN p.app_id>0 THEN 'appstore' ELSE 'import' END,
   p.source_store,` + prodExpr + `,
-  COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_id=p.account_id AND a.app_id=p.app_id),''),
+  COALESCE((SELECT a.icon FROM app_assets a WHERE a.account_anch=p.account_anch AND a.app_id=p.app_id),''),
   p.blob_sha256,p.size
  FROM ready_packages p
  JOIN hosting_packages hp ON hp.package_id=p.id

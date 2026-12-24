@@ -11,8 +11,8 @@ import (
 // leave its package rows behind and the same files could never be hosted again.
 func TestEveryConnectionEnforcesTheSchema(t *testing.T) {
 	s := testStore(t)
-	if _, err := s.conn.Exec(`INSERT INTO accounts(id) VALUES('fixture');
- INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES('fixture','fixture',1,'Fixture','',10);
+	if _, err := s.conn.Exec(`INSERT INTO accounts(anch,vault) VALUES('fixture',X'');
+ INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES('fixture','fixture',1,'Fixture','',10);
  INSERT INTO hostings(id,created_at) VALUES('hosting','');
  INSERT INTO hosting_packages(hosting_id,package_id) VALUES('hosting','fixture')`); err != nil {
 		t.Fatal(err)
@@ -44,8 +44,8 @@ func TestClearHostingsDropsOrphanPackageRows(t *testing.T) {
 	defer conn.Close()
 	// The state an earlier build left: package rows of a hosting session that is gone.
 	if _, err := conn.ExecContext(context.Background(), `PRAGMA foreign_keys=OFF;
- INSERT INTO accounts(id) VALUES('fixture');
- INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES('fixture','fixture',1,'Fixture','',10);
+ INSERT INTO accounts(anch,vault) VALUES('fixture',X'');
+ INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES('fixture','fixture',1,'Fixture','',10);
  INSERT INTO hosting_packages(hosting_id,package_id) VALUES('gone','fixture');
  PRAGMA foreign_keys=ON`); err != nil {
 		t.Fatal(err)

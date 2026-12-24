@@ -82,6 +82,7 @@ type State struct {
 	StorageError    fault.Code  `json:"storageError"`
 	DownloadsActive bool        `json:"downloadsActive"`
 	HostingCount    int64       `json:"hostingCount"`
+	SessionLocked   bool        `json:"sessionLocked,omitempty"`
 	Tables          Tables      `json:"tables"`
 	Preferences     Preferences `json:"preferences"`
 }

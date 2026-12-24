@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
@@ -17,6 +18,7 @@ import (
 	"appleseum/backend/internal/fault"
 	"appleseum/backend/internal/library"
 	"appleseum/backend/internal/rawlog"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -99,7 +101,7 @@ func (w *Workspace) download() bool {
 	if err := lib.WaitStorage(epoch); err != nil {
 		return false
 	}
-	release, err := lib.DownloadSlot(epoch, identity.Owner)
+	release, err := lib.DownloadSlot(epoch, identity.Anch)
 	if err != nil {
 		return false
 	}
@@ -115,7 +117,7 @@ func (w *Workspace) download() bool {
 		return false
 	}
 	scope := w.Actor().Scope()
-	scope.Owner = identity.Owner
+	scope.Owner = identity.Anch
 	job, claimed, err := s.ClaimDownload(epoch, scope, w.Id)
 	if err != nil || !claimed {
 		w.apple.Unlock()
@@ -181,7 +183,7 @@ func (w *Workspace) download() bool {
 			return finish(wire.Canceled, "")
 		}
 		if job.AppId > 0 && resolvedVersionId != "" {
-			if handled, ok := w.tryAppStoreCacheHit(ctx, scope, job.Id, job.AppId, resolvedVersionId, identity.Owner, finish); handled {
+			if handled, ok := w.tryAppStoreCacheHit(ctx, scope, job.Id, job.AppId, resolvedVersionId, identity.Anch, identity.Dsid, finish); handled {
 				return ok
 			}
 		}
@@ -217,7 +219,7 @@ func (w *Workspace) download() bool {
 				return e
 			},
 			CheckSpace:   lib.CheckStorage,
-			PrepareSinfs: w.prepareDownloadSinfs(identity.Owner),
+			PrepareSinfs: w.prepareDownloadSinfs(identity.Dsid),
 			OnAssembled:  onAssembled,
 		})
 		downloadMs := time.Since(downloadStart).Milliseconds()
@@ -278,7 +280,7 @@ func (w *Workspace) download() bool {
 	case code != "":
 		return finish(wire.Failed, code)
 	}
-	lib.Icons.FromIpa(ctx, identity.Owner, job.AppId, partial)
+	lib.Icons.FromIpa(ctx, identity.Anch, job.AppId, partial)
 	if handled, ok := finishCtxErr(ctx, finish); handled {
 		return ok
 	}
@@ -329,36 +331,35 @@ func (w *Workspace) finishPublish(err error, allowMissing bool, finish func(wire
 	}
 }
 
-func (w *Workspace) openDrmSecret(ctx context.Context, owner string, report bool) (account.DrmKeySecret, bool) {
+func (w *Workspace) openDrmSecret(ctx context.Context, dsidStr string, report bool) (account.DrmKeySecret, bool) {
 	if w.WaitDrm(ctx) != nil {
 		return account.DrmKeySecret{}, false
 	}
-	rec, err := w.r.db.GetDrmKey(ctx, w.Id, owner)
-	if err != nil {
-		if report && !fault.Is(err, fault.NotFound) {
-			w.r.cfg.Report("download_sinf_lookup", err)
+	dsid, err := strconv.ParseUint(dsidStr, 10, 64)
+	if err != nil || dsid == 0 {
+		return account.DrmKeySecret{}, false
+	}
+	var secret account.DrmKeySecret
+	var found bool
+	_, _, err = w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
+		idx := findDrmIndex(sv.DrmKeys, dsid)
+		if idx < 0 || len(sv.DrmKeys[idx].Keys) == 0 {
+			return nil
 		}
-		return account.DrmKeySecret{}, false
-	}
-	if rec.Status != wire.DrmReady || len(rec.Secrets) == 0 {
-		return account.DrmKeySecret{}, false
-	}
-	sessionKey := w.sessionKey()
-	defer clear(sessionKey)
-	if len(sessionKey) != account.KeySize {
-		return account.DrmKeySecret{}, false
-	}
-	secret, err := account.OpenDrmKey(sessionKey, w.Id, owner, rec.Secrets)
+		secret = drmSecretFromEntry(sv.DrmKeys[idx])
+		found = true
+		return nil
+	})
 	if err != nil {
-		if report && !errors.Is(err, account.ErrKey) {
+		if report && !errors.Is(err, vault.ErrKey) {
 			w.r.cfg.Report("download_sinf_open", err)
 		}
 		return account.DrmKeySecret{}, false
 	}
-	return secret, true
+	return secret, found
 }
 
-func (w *Workspace) tryAppStoreCacheHit(ctx context.Context, scope db.Scope, jobId string, appId int64, versionId, owner string, finish func(wire.DownloadStatus, fault.Code) bool) (bool, bool) {
+func (w *Workspace) tryAppStoreCacheHit(ctx context.Context, scope db.Scope, jobId string, appId int64, versionId, anch, dsid string, finish func(wire.DownloadStatus, fault.Code) bool) (bool, bool) {
 	s, lib := w.r.db, w.r.library
 	hit, ok, err := s.LookupTrustedBlobByAppVersion(ctx, appId, versionId)
 	if err != nil || !ok {
@@ -382,7 +383,7 @@ func (w *Workspace) tryAppStoreCacheHit(ctx context.Context, scope db.Scope, job
 	unlock()
 
 	if encrypted {
-		secret, ok := w.openDrmSecret(ctx, owner, false)
+		secret, ok := w.openDrmSecret(ctx, dsid, false)
 		if !ok {
 			return false, false
 		}
@@ -395,7 +396,7 @@ func (w *Workspace) tryAppStoreCacheHit(ctx context.Context, scope db.Scope, job
 	if err == nil {
 		unlock = lib.LockFilesRead()
 		if info, statErr := os.Stat(blobPath); statErr == nil && info.Mode().IsRegular() && info.Size() == hit.Size {
-			lib.Icons.FromIpa(ctx, owner, appId, blobPath)
+			lib.Icons.FromIpa(ctx, anch, appId, blobPath)
 		}
 		unlock()
 	}

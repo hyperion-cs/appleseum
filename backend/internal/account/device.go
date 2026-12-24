@@ -3,7 +3,7 @@ package account
 import (
 	"github.com/hyperion-cs/appleseum/applekit"
 
-	"appleseum/backend/internal/db"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -33,16 +33,23 @@ func MacOsVersions() []wire.MacOsVersion {
 	return out
 }
 
-func DeviceSummary(row db.DeviceRow, current bool) wire.DeviceSummary {
-	prof := applekit.DeviceProfileOf(row.Record)
+// DeviceModelLocked reports whether a virtual device's hardware model can no longer be changed
+// because Apple state has been provisioned on it or an active Apple session is using it.
+func DeviceModelLocked(rec applekit.DeviceRecord, inUse bool) bool {
+	return inUse || rec.Provisioned()
+}
+
+func DeviceSummary(entry vault.DeviceEntry, current, inUse bool) wire.DeviceSummary {
+	prof := applekit.DeviceProfileOf(entry.Record)
 	return wire.DeviceSummary{
-		Id:          row.Id,
+		Id:          entry.Id,
 		DeviceId:    prof.Id,
 		Guid:        prof.Guid,
 		MachineName: prof.MachineName,
 		ModelName:   applekit.DeviceModelName(prof.Settings.Model),
 		Settings:    DeviceSettings(prof.Settings),
-		UpdatedAt:   row.UpdatedAt,
+		UpdatedAt:   entry.UpdatedAt,
 		Current:     current,
+		ModelLocked: DeviceModelLocked(entry.Record, inUse),
 	}
 }

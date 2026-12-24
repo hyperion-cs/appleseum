@@ -124,7 +124,11 @@ func TestWorkerSkipsLegacyQueuedDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("INSERT INTO packages(id,app_id,account_id,name,created_at) VALUES(?,1,'first','Legacy duplicate','2026-01-01T00:00:00Z')", legacyId); err != nil {
+	var firstAnch string
+	if err := db.QueryRow("SELECT anch FROM accounts LIMIT 1").Scan(&firstAnch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO packages(id,app_id,account_anch,name,created_at) VALUES(?,1,?,'Legacy duplicate','2026-01-01T00:00:00Z')", legacyId, firstAnch); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES(?,'local','queued')", legacyId); err != nil {

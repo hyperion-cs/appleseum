@@ -2,7 +2,6 @@
 package db
 
 import (
-	"appleseum/backend/internal/fault"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -14,12 +13,17 @@ import (
 
 	"github.com/google/uuid"
 
+	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
 type Db struct {
-	conn       *sql.DB
-	dir        string
+	conn          *sql.DB
+	dir           string
+	public        bool
+	kdfSalt       []byte
+	kdfParams     vault.KdfParams
 	terminalMu    sync.Mutex
 	terminal      map[string]transferEnd
 	progressMu    sync.Mutex // Always acquired before terminalMu when both are held.

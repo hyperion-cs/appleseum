@@ -14,7 +14,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -56,7 +55,7 @@ func TestCatalogRefreshPersistsAndClearsPlatformCache(t *testing.T) {
 		DataDir: dir,
 		Apple: &testApple{
 			signIn: func(context.Context, string, string, string) (account.Session, error) { return client, nil },
-			open:   func(db.Identity) (account.Session, error) { return client, nil },
+			open:   func(account.Identity) (account.Session, error) { return client, nil },
 		},
 	}
 

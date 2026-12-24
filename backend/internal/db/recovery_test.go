@@ -23,7 +23,7 @@ import (
 func publishedFixture(t *testing.T, s *Db) string {
 	t.Helper()
 	id := NewId()
-	if _, err := s.conn.Exec("INSERT OR IGNORE INTO accounts(id) VALUES('owner'); INSERT INTO packages(id,account_id,app_id,name,created_at,size) VALUES(?,'owner',1,'Fixture','',1)", id); err != nil {
+	if _, err := s.conn.Exec("INSERT OR IGNORE INTO accounts(anch,vault) VALUES('owner',X''); INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES(?,'owner',1,'Fixture','',1)", id); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(s.PackagePath(id), []byte("x"), 0600); err != nil {
@@ -68,7 +68,7 @@ func TestStartupRecoversFilesAndKeepsWaitingQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	for i, status := range []wire.DownloadStatus{wire.Queued, wire.Downloading} {
@@ -367,11 +367,11 @@ func TestStartupRecoversBlobOrphansAndStagedDeletes(t *testing.T) {
 	orphanSha := strings.Repeat("c", 64)
 	deletedOrphanSha := strings.Repeat("d", 64)
 
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('owner',X'')"); err != nil {
 		t.Fatal(err)
 	}
 	for _, pair := range [][2]string{{NewId(), keptSha}, {NewId(), restoredSha}} {
-		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,blob_sha256,size) VALUES(?,'owner',1,'App','',?,4)", pair[0], pair[1]); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,blob_sha256,size) VALUES(?,'owner',1,'App','',?,4)", pair[0], pair[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -405,11 +405,11 @@ func TestDeletePackagesBlobRefcount(t *testing.T) {
 	ctx := context.Background()
 	sharedSha := strings.Repeat("e", 64)
 	idA, idB := NewId(), NewId()
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('a'),('b')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('a',X''),('b',X'')"); err != nil {
 		t.Fatal(err)
 	}
 	for _, pair := range [][2]string{{idA, "a"}, {idB, "b"}} {
-		if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,blob_sha256,size) VALUES(?,?,1,'App','',?,5)", pair[0], pair[1], sharedSha); err != nil {
+		if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,blob_sha256,size) VALUES(?,?,1,'App','',?,5)", pair[0], pair[1], sharedSha); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -443,10 +443,10 @@ func TestDeletePackagesRemovesSymlinkWithoutTouchingTarget(t *testing.T) {
 	if err := os.WriteFile(target, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.Exec("INSERT INTO accounts(id) VALUES('owner')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('owner',X'')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,blob_sha256,size) VALUES(?,'owner',1,'App','',?,?)", id, sha, len(content)); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,blob_sha256,size) VALUES(?,'owner',1,'App','',?,?)", id, sha, len(content)); err != nil {
 		t.Fatal(err)
 	}
 	linkPath := s.BlobPath(sha)

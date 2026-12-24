@@ -18,7 +18,7 @@ import (
 func TestStoreDownloadLifecycleAndSourceDetails(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	scope := Scope{}
@@ -104,7 +104,7 @@ func TestStoreDownloadLifecycleAndSourceDetails(t *testing.T) {
 func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.conn.Exec("INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')"); err != nil {
+	if _, err := s.conn.Exec("INSERT INTO sessions(id,csrf) VALUES('local','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	scope := Scope{}
@@ -353,12 +353,11 @@ func TestStoreProjectionGroupingSearchFallbackAndIsolation(t *testing.T) {
 	// Create hosting on mimicId and verify HostingPackages + Hostings search by product alias.
 	hostingId := NewId()
 	if _, err := s.CreateHosting(ctx, Scope{}, NewHosting{
-		Id:        hostingId,
-		SessionId: "local",
-		Owner:     "local-user",
-		Name:      "Local",
-		Packages:  []string{mimicId},
-		Limit:     8,
+		Id:       hostingId,
+		Owner:    "local-user",
+		Name:     "Local",
+		Packages: []string{mimicId},
+		Limit:    8,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +393,7 @@ func TestLegacyStoreSortPreferencesNormalized(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	sessionId := NewId()
-	if _, err := s.conn.ExecContext(ctx, `INSERT INTO sessions(id,scope,csrf) VALUES(?,'local','fixture')`, sessionId); err != nil {
+	if _, err := s.conn.ExecContext(ctx, `INSERT INTO sessions(id,csrf) VALUES(?,'fixture')`, sessionId); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.conn.ExecContext(ctx, `INSERT INTO table_preferences(session_id,resource,sort,direction,delisted,mine,revision) VALUES(?,?,?,?,0,1,1)`, sessionId, string(wire.StoreTable), "status", "desc"); err != nil {
@@ -419,7 +418,7 @@ func TestPublishStoreDownloadRespectsPublicIsolation(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	for _, sid := range []string{"sess-a", "sess-b"} {
-		if _, err := s.conn.ExecContext(ctx, `INSERT INTO sessions(id,scope,csrf) VALUES(?,'public','fixture')`, sid); err != nil {
+		if _, err := s.conn.ExecContext(ctx, `INSERT INTO sessions(id,csrf) VALUES(?,'fixture')`, sid); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -489,7 +488,7 @@ func TestPublishStoreDownloadRespectsPublicIsolation(t *testing.T) {
 
 	// Same-account duplicate publish must still cancel.
 	dupId := NewId()
-	if _, err := s.conn.ExecContext(ctx, "INSERT INTO packages(id,account_id,app_id,name,created_at,source,source_store) VALUES(?,?,?,?,?,'store','hyperion-cs/appleseum-store')", dupId, "acc-b", 777_001, "Yaqin Messenger", now()); err != nil {
+	if _, err := s.conn.ExecContext(ctx, "INSERT INTO packages(id,account_anch,app_id,name,created_at,source,source_store) VALUES(?,?,?,?,?,'store','hyperion-cs/appleseum-store')", dupId, "acc-b", 777_001, "Yaqin Messenger", now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.conn.ExecContext(ctx, "INSERT INTO downloads(package_id,session_id,status,total,store_id,store_bundle,store_version,store_build,store_cd_hash) VALUES(?,?,?,?,?,?,?,?,?)", dupId, "sess-b", wire.Queued, 9, "hyperion-cs/appleseum-store", bundle, version, build, cdHash); err != nil {
@@ -509,10 +508,10 @@ func TestPublishStoreDownloadRespectsPublicIsolation(t *testing.T) {
 
 	// Shared-library public mode must still deduplicate across accounts.
 	sharedId := NewId()
-	if _, err := s.conn.ExecContext(ctx, "INSERT INTO accounts(id) VALUES('acc-c')"); err != nil {
+	if _, err := s.conn.ExecContext(ctx, "INSERT INTO accounts(anch,vault) VALUES('acc-c',X'')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.ExecContext(ctx, "INSERT INTO packages(id,account_id,app_id,name,created_at,source,source_store) VALUES(?,?,?,?,?,'store','hyperion-cs/appleseum-store')", sharedId, "acc-c", 777_001, "Yaqin Messenger", now()); err != nil {
+	if _, err := s.conn.ExecContext(ctx, "INSERT INTO packages(id,account_anch,app_id,name,created_at,source,source_store) VALUES(?,?,?,?,?,'store','hyperion-cs/appleseum-store')", sharedId, "acc-c", 777_001, "Yaqin Messenger", now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.conn.ExecContext(ctx, "INSERT INTO downloads(package_id,session_id,status,total,store_id,store_bundle,store_version,store_build,store_cd_hash) VALUES(?,?,?,?,?,?,?,?,?)", sharedId, "sess-b", wire.Queued, 9, "hyperion-cs/appleseum-store", bundle, version, build, cdHash); err != nil {

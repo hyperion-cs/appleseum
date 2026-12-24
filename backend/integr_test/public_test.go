@@ -16,7 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,7 +27,6 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
 	"appleseum/backend/internal/wire"
 )
 
@@ -55,8 +56,8 @@ func publicAppWithSharedApps(t *testing.T, shared bool) (*server.App, *httptest.
 	app, err := newTestServer(server.Config{DataDir: dir, Public: true, SharedLibrary: shared, Admin: true,
 		Apple: &testApple{signIn: func(_ context.Context, login, password, code string) (account.Session, error) {
 			return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
-		}, open: func(record db.Identity) (account.Session, error) {
-			return &fakeApple{owner: record.Owner}, nil
+		}, open: func(record account.Identity) (account.Session, error) {
+			return &fakeApple{owner: record.Dsid}, nil
 		}},
 		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
 	})
@@ -197,7 +198,7 @@ func TestPublicBrowserIsolationAndSharedLibraryRights(t *testing.T) {
 		t.Fatal("public mode created a local encryption key")
 	}
 	var raw []byte
-	if err := deviceDb(t, dir).QueryRow("SELECT secrets FROM sessions WHERE secrets IS NOT NULL LIMIT 1").Scan(&raw); err != nil {
+	if err := deviceDb(t, dir).QueryRow("SELECT vault FROM sessions WHERE vault IS NOT NULL LIMIT 1").Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	for _, marker := range []string{"synthetic-one", "synthetic-two", "session-secret-marker"} {
@@ -289,12 +290,37 @@ func TestPublicSessionExpiryAndMissingKey(t *testing.T) {
 	_, ts, dir := publicApp(t)
 	b := newBrowser(t, ts)
 	b.login("one@example.test", "fixture")
+	item := b.download("1")
+	var hosting wire.Hosting
+	b.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
+	b.request("POST", "/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{"32"}}}, 202, nil)
+	savedKey := b.key
 	b.key = ""
-	if b.state().Account == nil {
-		t.Fatal("missing encryption key erased account metadata")
+	st := b.state()
+	if !st.SessionLocked || st.Account != nil || st.Catalog.Cached || st.DownloadsActive || st.HostingCount != 0 {
+		t.Fatalf("missing session key leaked protected state: %+v", st)
 	}
 	b.request("POST", "/api/catalog/refresh", nil, 401, nil)
-	if _, err := deviceDb(t, dir).Exec("UPDATE sessions SET expires_at=? WHERE scope='public'", time.Now().Add(-time.Minute).Unix()); err != nil {
+	b.request("GET", "/api/catalog", nil, 401, nil)
+	b.request("GET", "/api/library", nil, 401, nil)
+	b.request("GET", "/api/profile", nil, 401, nil)
+	b.request("GET", "/api/admin/devices", nil, 401, nil)
+
+	// Wrong key also reports sessionLocked and rejects protected endpoints.
+	wrongKey := make([]byte, 32)
+	wrongKey[0] = 0x55
+	b.key = base64.RawURLEncoding.EncodeToString(wrongKey)
+	if st = b.state(); !st.SessionLocked || st.Catalog.Cached || st.DownloadsActive || st.HostingCount != 0 {
+		t.Fatalf("wrong session key leaked protected state: %+v", st)
+	}
+	b.request("GET", "/api/admin/devices", nil, 401, nil)
+
+	// Restoring the right key unlocks the session again.
+	b.key = savedKey
+	if st = b.state(); st.SessionLocked || st.Account == nil || !st.Catalog.Cached || st.HostingCount != 1 {
+		t.Fatalf("right key did not restore session state: %+v", st)
+	}
+	if _, err := deviceDb(t, dir).Exec("UPDATE sessions SET expires_at=? WHERE id!='local'", time.Now().Add(-time.Minute).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if b.state().Account != nil {
@@ -302,42 +328,117 @@ func TestPublicSessionExpiryAndMissingKey(t *testing.T) {
 	}
 }
 
-func TestPublicLocalActionsDoNotNeedSessionKey(t *testing.T) {
+func TestPublicConcurrentFirstLoginSharesSingleAccount(t *testing.T) {
 	_, ts, dir := publicApp(t)
-	b := newBrowser(t, ts)
-	b.login("one@example.test", "fixture")
-	item := b.download("1")
-	var sealed []byte
-	conn := deviceDb(t, dir)
-	if err := conn.QueryRow("SELECT secrets FROM sessions WHERE secrets IS NOT NULL LIMIT 1").Scan(&sealed); err != nil {
-		t.Fatal(err)
+	one, two := newBrowser(t, ts), newBrowser(t, ts)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, b := range []*browser{one, two} {
+		wg.Add(1)
+		go func(idx int, br *browser) {
+			defer wg.Done()
+			body, _ := json.Marshal(wire.LoginRequest{Email: "race@example.test", Password: "fixture", Remember: true})
+			req, err := http.NewRequest("POST", br.server.URL+"/api/login", bytes.NewReader(body))
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			req.Host = publicHost
+			req.Header.Set("Origin", "https://"+publicHost)
+			req.Header.Set("X-CSRF-Token", br.csrf)
+			req.Header.Set("X-Session-Key", br.key)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := br.client.Do(req)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			raw, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				errs[idx] = fmt.Errorf("browser %d login status=%d body=%s", idx, resp.StatusCode, raw)
+			}
+		}(i, b)
 	}
-	b.key = ""
-	b.state()
-	b.request("GET", "/api/catalog", nil, 200, nil)
-	b.request("GET", "/api/library", nil, 200, nil)
-	b.request("GET", "/api/profile", nil, 200, nil)
-	var deviceList wire.DeviceList
-	b.request("GET", "/api/admin/devices", nil, 200, &deviceList)
-	device := deviceList.Items[0]
-	device.Settings.Locale, device.Settings.TimeZone = "ru-KZ", "Asia/Almaty"
-	b.request("PUT", "/api/admin/devices/"+device.Id, device.Settings, 200, nil)
-	var hosting wire.Hosting
-	b.request("POST", "/api/hostings", wire.Selection{Ids: []string{item.Id}}, 201, &hosting)
-	b.request("POST", "/api/hostings/stop", wire.Selection{Ids: []string{hosting.Id}}, 204, nil)
-	var saved []byte
-	if err := conn.QueryRow("SELECT secrets FROM sessions WHERE secrets IS NOT NULL LIMIT 1").Scan(&saved); err != nil || !bytes.Equal(saved, sealed) {
-		t.Fatal("local operations rewrote Apple secrets", err)
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, path := range []string{"/api/catalog/refresh", "/api/downloads"} {
-		b.request("POST", path, wire.Selection{Ids: []string{"1"}}, 401, nil)
+	var count int
+	if err := deviceDb(t, dir).QueryRow("SELECT count(*) FROM accounts").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("concurrent first login created %d account rows (err=%v), want 1", count, err)
 	}
-	var second wire.DeviceSummary
-	b.request("POST", "/api/admin/devices", nil, 201, &second)
-	b.request("POST", "/api/admin/devices/"+second.Id+"/activate", nil, 200, nil)
-	if b.state().Account != nil {
-		t.Fatal("keyless device switch retained the Apple session")
+}
+
+func TestPublicRememberCookiePersistence(t *testing.T) {
+	_, ts, _ := publicApp(t)
+	checkCookie := func(remember bool, wantPersistent bool) {
+		t.Helper()
+		b := newBrowser(t, ts)
+		body, _ := json.Marshal(wire.LoginRequest{Email: "cookie@example.test", Password: "fixture", Remember: remember})
+		req, _ := http.NewRequest("POST", ts.URL+"/api/login", bytes.NewReader(body))
+		req.Host = publicHost
+		req.Header.Set("Origin", "https://"+publicHost)
+		req.Header.Set("X-CSRF-Token", b.csrf)
+		req.Header.Set("X-Session-Key", b.key)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := b.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("login status=%d", resp.StatusCode)
+		}
+		var sessCookie *http.Cookie
+		for _, c := range resp.Cookies() {
+			if c.Name == "__Host-appleseum" {
+				sessCookie = c
+			}
+		}
+		if sessCookie == nil {
+			t.Fatal("missing session cookie on login")
+		}
+		isPersistent := sessCookie.MaxAge > 0 && !sessCookie.Expires.IsZero()
+		if isPersistent != wantPersistent {
+			t.Fatalf("remember=%t: cookie persistent=%t (MaxAge=%d Expires=%v), want %t",
+				remember, isPersistent, sessCookie.MaxAge, sessCookie.Expires, wantPersistent)
+		}
+		// Follow-up state poll with key preserves the ephemeral vs persistent flag.
+		req2, _ := http.NewRequest("GET", ts.URL+"/api/state", nil)
+		req2.Host = publicHost
+		req2.Header.Set("X-Session-Key", b.key)
+		resp2, err := b.client.Do(req2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp2.Body.Close()
+		for _, c := range resp2.Cookies() {
+			if c.Name == "__Host-appleseum" {
+				stillPersistent := c.MaxAge > 0 && !c.Expires.IsZero()
+				if stillPersistent != wantPersistent {
+					t.Fatalf("remember=%t: state cookie persistent=%t, want %t", remember, stillPersistent, wantPersistent)
+				}
+			}
+		}
+		// Locked state poll (missing X-Session-Key) must never emit Set-Cookie or upgrade an ephemeral cookie.
+		req3, _ := http.NewRequest("GET", ts.URL+"/api/state", nil)
+		req3.Host = publicHost
+		resp3, err := b.client.Do(req3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp3.Body.Close()
+		for _, c := range resp3.Cookies() {
+			if c.Name == "__Host-appleseum" {
+				t.Fatalf("remember=%t: locked GET /api/state unexpectedly set session cookie (MaxAge=%d Expires=%v)", remember, c.MaxAge, c.Expires)
+			}
+		}
 	}
+	checkCookie(false, false)
+	checkCookie(true, true)
 }
 
 type datedApple struct {
@@ -351,78 +452,183 @@ func (c *datedApple) SessionParameters() applekit.SessionParameters {
 	return p
 }
 
-func TestPublicDevicesAreIsolatedPerBrowserSession(t *testing.T) {
+func TestPublicVaultGuestDevicesCrossBrowserAliasesAndCow(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	app, err := newTestServer(server.Config{DataDir: dir, Public: true, Admin: true, Apple: &testApple{signIn: func(_ context.Context, login, password, code string) (account.Session, error) {
-		if password == "wrong" {
+		switch password {
+		case "wrong":
 			return nil, applekit.ErrCredentialsRejected
+		case "acct-b":
+			return &datedApple{fakeApple: fakeApple{owner: "account-b"}, authenticated: time.Now()}, nil
+		default:
+			return &datedApple{fakeApple: fakeApple{owner: "unified"}, authenticated: time.Now()}, nil
 		}
-		return &datedApple{fakeApple: fakeApple{owner: "unified"}, authenticated: time.Now()}, nil
 	}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewTLSServer(app.Handler())
 	defer func() { ts.Close(); app.Close() }()
-	one, two, three, unknown := newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts), newBrowser(t, ts)
-	one.login("person@example.test", "fixture")
-	var firstList, secondList, thirdList, latestList wire.DeviceList
-	one.request("GET", "/api/admin/devices", nil, 200, &firstList)
-	two.request("GET", "/api/admin/devices", nil, 200, &secondList)
-	first, second := firstList.Items[0], secondList.Items[0]
-	second.Settings.Model, second.Settings.OsVersion = "Mac15,13", "26.5"
-	two.request("PUT", "/api/admin/devices/"+second.Id, second.Settings, 200, &second)
-	two.login("79990000000", "fixture")
-	three.login("person@example.test", "fixture")
-	three.request("GET", "/api/admin/devices", nil, 200, &thirdList)
-	third := thirdList.Items[0]
-	if first.DeviceId == second.DeviceId || first.DeviceId == third.DeviceId || second.DeviceId == third.DeviceId {
-		t.Fatal("different browser sessions shared a device")
-	}
-	unknown.request("POST", "/api/login", wire.LoginRequest{Email: "person@example.test", Password: "wrong"}, 401, nil)
-	unknown.request("GET", "/api/admin/devices", nil, 200, &latestList)
-	latest := latestList.Items[0]
-	if latest.DeviceId == first.DeviceId || latest.DeviceId == second.DeviceId || latest.DeviceId == third.DeviceId {
-		t.Fatal("failed login exposed or switched to another session's device")
-	}
-	latest.Settings.TimeZone = "Europe/London"
-	unknown.request("PUT", "/api/admin/devices/"+latest.Id, latest.Settings, 200, &latest)
 
-	// Two public sessions can import the exact same device UUID independently, and logout deletes only that session's devices.
-	var exported wire.DeviceExport
-	one.request("POST", "/api/admin/devices/export", wire.DeviceIdsRequest{Ids: []string{first.Id}}, 200, &exported)
-	var importedTwo wire.DeviceImportResult
-	two.request("POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: exported.Token}, 200, &importedTwo)
-	if len(importedTwo.Items) != 1 || importedTwo.Items[0].DeviceId != first.DeviceId || importedTwo.Items[0].Id == first.Id {
-		t.Fatalf("public cross-session import failed: %+v", importedTwo)
+	// Scenario 1: empty device list before login; create/import guest devices and delete even the selected guest device.
+	one := newBrowser(t, ts)
+	var list wire.DeviceList
+	one.request("GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("public guest device list should start empty, got %d", len(list.Items))
 	}
-	two.request("POST", "/api/admin/devices/"+importedTwo.Items[0].Id+"/activate", nil, 200, &latest)
-	if latest.DeviceId != first.DeviceId {
-		t.Fatal("activating imported device failed")
+	var g1, g2 wire.DeviceSummary
+	one.request("POST", "/api/admin/devices", nil, 201, &g1)
+	one.request("POST", "/api/admin/devices", nil, 201, &g2)
+	if !g1.Current || g2.Current {
+		t.Fatalf("unexpected guest selection: g1=%+v g2=%+v", g1, g2)
 	}
-	if two.state().Account != nil || one.state().Account == nil || three.state().Account == nil {
-		t.Fatal("device activation ended the wrong Apple sessions")
+	// Deleting even the currently selected guest device is allowed while signed out in public mode.
+	one.request("POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{g1.Id}}, 204, nil)
+	one.request("GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].Id != g2.Id || !list.Items[0].Current {
+		t.Fatalf("after deleting selected guest device, want [g2 current], got %+v", list.Items)
 	}
-	// Switching back to the previously signed-in device in the same session keeps it editable and reuses it on re-login.
-	two.request("POST", "/api/admin/devices/"+second.Id+"/activate", nil, 200, &latest)
-	latest.Settings.TimeZone = "Asia/Almaty"
-	two.request("PUT", "/api/admin/devices/"+latest.Id, latest.Settings, 200, &latest)
-	two.login("79990000000", "fixture")
-	two.request("GET", "/api/admin/devices", nil, 200, &secondList)
-	if secondList.Items[0].Id != second.Id || secondList.Items[0].DeviceId != second.DeviceId || secondList.Items[0].Settings.TimeZone != "Asia/Almaty" {
-		t.Fatal("previously used session device was replaced during re-login")
+	var g3 wire.DeviceSummary
+	one.request("POST", "/api/admin/devices", nil, 201, &g3)
+
+	// Scenario 6: unused guest device allows changing hardware model without rotating identity.
+	pickAlternateModel := func(cur wire.DeviceSettings) wire.DeviceSettings {
+		for _, m := range list.Models {
+			if m.Id == cur.Model {
+				continue
+			}
+			for _, osVer := range list.OsVersions {
+				major, _ := strconv.Atoi(strings.SplitN(osVer.Version, ".", 2)[0])
+				if major >= m.MinOs && major <= m.MaxOs {
+					next := cur
+					next.Model = m.Id
+					next.OsVersion = osVer.Version
+					return next
+				}
+			}
+		}
+		t.Fatal("no alternate compatible device model found")
+		return cur
 	}
-	two.request("POST", "/api/logout", nil, 204, nil)
-	var remaining int
-	if err = deviceDb(t, dir).QueryRow("SELECT count(*) FROM devices").Scan(&remaining); err != nil || remaining != 3 {
-		t.Fatalf("expected 3 devices remaining after two logout, got %d (%v)", remaining, err)
+	if g2.ModelLocked {
+		t.Fatalf("unused guest device should have modelLocked=false: %+v", g2)
 	}
-	var count int
-	if err = deviceDb(t, dir).QueryRow("SELECT count(*) FROM account_logins WHERE account_id='unified'").Scan(&count); err != nil || count != 3 {
-		t.Fatal("confirmed aliases lost", count, err)
+	altGuest := pickAlternateModel(g2.Settings)
+	var remodeledGuest wire.DeviceSummary
+	one.request("PUT", "/api/admin/devices/"+g2.Id, altGuest, 200, &remodeledGuest)
+	if remodeledGuest.DeviceId != g2.DeviceId || remodeledGuest.Guid != g2.Guid || remodeledGuest.Settings != altGuest || remodeledGuest.ModelLocked {
+		t.Fatalf("unexpected remodeled guest device: %+v", remodeledGuest)
+	}
+
+	// Scenario 2: all GuestDevices transfer into accounts.vault on login.
+	one.login("person@example.test", "fixture")
+	one.request("GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 2 {
+		t.Fatalf("expected both guest devices transferred into accountVault, got %d", len(list.Items))
+	}
+	devIds := map[string]bool{list.Items[0].DeviceId: true, list.Items[1].DeviceId: true}
+	if !devIds[g2.DeviceId] || !devIds[g3.DeviceId] {
+		t.Fatalf("transferred devices mismatch: %+v", list.Items)
+	}
+	var activeDev, spareDev wire.DeviceSummary
+	for _, item := range list.Items {
+		if item.Current {
+			activeDev = item
+		} else {
+			spareDev = item
+		}
+	}
+	if !activeDev.ModelLocked || spareDev.ModelLocked {
+		t.Fatalf("expected active modelLocked=true and spare modelLocked=false: active=%+v spare=%+v", activeDev, spareDev)
+	}
+	var fail struct{ Code string }
+	one.request("PUT", "/api/admin/devices/"+activeDev.Id, pickAlternateModel(activeDev.Settings), 400, &fail)
+	if fail.Code != "invalid_device_settings" {
+		t.Fatalf("expected invalid_device_settings on locked model change, got %+v", fail)
+	}
+	altSpare := pickAlternateModel(spareDev.Settings)
+	var remodeledSpare wire.DeviceSummary
+	one.request("PUT", "/api/admin/devices/"+spareDev.Id, altSpare, 200, &remodeledSpare)
+	if remodeledSpare.Settings != altSpare || remodeledSpare.DeviceId != spareDev.DeviceId {
+		t.Fatalf("unused spare device failed to update model: %+v", remodeledSpare)
+	}
+
+	// Scenario 3: Browser B logs in with the same email and shares the account's virtual devices.
+	two := newBrowser(t, ts)
+	two.login("person@example.test", "fixture")
+	var listTwo wire.DeviceList
+	two.request("GET", "/api/admin/devices", nil, 200, &listTwo)
+	if len(listTwo.Items) != 2 {
+		t.Fatalf("browser B should see shared account devices, got %d", len(listTwo.Items))
+	}
+	// Scenario 5: ActivateDevice in Browser B switches device cleanly.
+	var otherId string
+	for _, item := range listTwo.Items {
+		if !item.Current {
+			otherId = item.Id
+		}
+	}
+	var switched wire.DeviceSummary
+	two.request("POST", "/api/admin/devices/"+otherId+"/activate", nil, 200, &switched)
+	if !switched.Current || two.state().Account != nil || one.state().Account == nil {
+		t.Fatal("ActivateDevice did not cleanly end only Browser B's Apple session")
+	}
+
+	// Scenario 7a: Wrong password leaves accounts.vault unmodified (copy-on-write staging).
+	var accountRowsBefore int
+	conn := deviceDb(t, dir)
+	if err := conn.QueryRow("SELECT count(*) FROM accounts").Scan(&accountRowsBefore); err != nil || accountRowsBefore != 1 {
+		t.Fatalf("expected 1 account row, got %d (%v)", accountRowsBefore, err)
+	}
+	bad := newBrowser(t, ts)
+	bad.request("POST", "/api/login", wire.LoginRequest{Email: "person@example.test", Password: "wrong"}, 401, nil)
+	var badList wire.DeviceList
+	bad.request("GET", "/api/admin/devices", nil, 200, &badList)
+	if len(badList.Items) != 0 {
+		t.Fatalf("wrong password leaked account devices: %+v", badList.Items)
+	}
+
+	// Scenario 4: First login via an unseen phone alias for the same DSID merges into same accountAnch via dsid envelope and keeps Mac #2 (Option A).
+	three := newBrowser(t, ts)
+	var phoneGuest wire.DeviceSummary
+	three.request("POST", "/api/admin/devices", nil, 201, &phoneGuest)
+	three.login("79990000000", "fixture")
+	var listThree wire.DeviceList
+	three.request("GET", "/api/admin/devices", nil, 200, &listThree)
+	if len(listThree.Items) != 3 {
+		t.Fatalf("expected 3 devices after phone alias merge (keeping phone guest device), got %d", len(listThree.Items))
+	}
+	var accountRowsAfter int
+	if err := conn.QueryRow("SELECT count(*) FROM accounts").Scan(&accountRowsAfter); err != nil || accountRowsAfter != 1 {
+		t.Fatalf("phone alias created duplicate account row: %d (%v)", accountRowsAfter, err)
+	}
+
+	// Scenario 7b: Reassigned phone (candidateAnch != actualAnch) leaves previous account untouched.
+	four := newBrowser(t, ts)
+	four.login("79990000000", "acct-b")
+	var listFour wire.DeviceList
+	four.request("GET", "/api/admin/devices", nil, 200, &listFour)
+	if len(listFour.Items) != 1 || listFour.Items[0].DeviceId == phoneGuest.DeviceId || listFour.Items[0].DeviceId == g2.DeviceId {
+		t.Fatalf("reassigned phone leaked previous account's devices: %+v", listFour.Items)
+	}
+	// Original account still has its 3 devices intact.
+	one.request("GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 3 {
+		t.Fatalf("reassigned phone mutated original account: got %d devices", len(list.Items))
+	}
+
+	// Browser A logout wipes only Browser A's sessions.vault; Browser C (three) stays alive and accounts.vault remains.
+	one.request("POST", "/api/logout", nil, 204, nil)
+	if three.state().Account == nil {
+		t.Fatal("logout in Browser A affected Browser C")
+	}
+	var liveVaults int
+	if err := conn.QueryRow("SELECT count(*) FROM sessions WHERE id!='local' AND vault IS NOT NULL").Scan(&liveVaults); err != nil || liveVaults < 2 {
+		t.Fatalf("expected live public session vaults after Browser A logout, got %d (%v)", liveVaults, err)
 	}
 }
 
@@ -433,7 +639,7 @@ func TestPublicRestartRestoresAppleButInvalidatesTemporaryRoot(t *testing.T) {
 	}
 	cfg := server.Config{DataDir: dir, Public: true, Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
 		return &fakeApple{owner: "returning"}, nil
-	}, open: func(r db.Identity) (account.Session, error) { return &fakeApple{owner: r.Owner}, nil }}}
+	}, open: func(r account.Identity) (account.Session, error) { return &fakeApple{owner: r.Dsid}, nil }}}
 	app, err := newTestServer(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -744,6 +950,9 @@ func TestPublicLibraryDeduplicatesBlobsAcrossAccountsAndSharedLibrary(t *testing
 		r := importRequest(t, ts.URL, b.csrf, name, raw)
 		r.Host = publicHost
 		r.Header.Set("Origin", "https://"+publicHost)
+		if b.key != "" {
+			r.Header.Set("X-Session-Key", b.key)
+		}
 		return doImport(t, b.client, r, 201)
 	}
 
@@ -882,6 +1091,7 @@ func TestPublicServiceAccountCannotCreateHostingsButCanExportAndManageHostings(t
 	r := importRequest(t, ts.URL, user.csrf, "open.ipa", openRaw)
 	r.Host = publicHost
 	r.Header.Set("Origin", "https://"+publicHost)
+	r.Header.Set("X-Session-Key", user.key)
 	pkgId := doImport(t, user.client, r, 201)
 
 	var hosting wire.Hosting
@@ -919,8 +1129,8 @@ func TestPublicModeCapsPageSizeAt256(t *testing.T) {
 			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
 				return &versionsApple{fakeApple: &fakeApple{owner: strings.Split(login, "@")[0]}}, nil
 			},
-			open: func(record db.Identity) (account.Session, error) {
-				return &versionsApple{fakeApple: &fakeApple{owner: record.Owner}}, nil
+			open: func(record account.Identity) (account.Session, error) {
+				return &versionsApple{fakeApple: &fakeApple{owner: record.Dsid}}, nil
 			},
 		},
 		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
@@ -958,6 +1168,9 @@ func TestPublicModePrivatePerOwnerRename(t *testing.T) {
 		r := importRequest(t, ts.URL, b.csrf, "pub.ipa", raw)
 		r.Host = publicHost
 		r.Header.Set("Origin", "https://"+publicHost)
+		if b.key != "" {
+			r.Header.Set("X-Session-Key", b.key)
+		}
 		return doImport(t, b.client, r, 201)
 	}
 	idOne := uploadFor(one)
@@ -996,6 +1209,7 @@ func TestPublicModePrivatePerOwnerRename(t *testing.T) {
 	one.request("POST", "/api/library/export", wire.ExportRequest{Ids: []string{idOne}, Mode: wire.ExportPortable}, 201, &exp)
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+exp.Url, nil)
 	req.Host = publicHost
+	req.Header.Set("X-Session-Key", one.key)
 	resp, err := one.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -1046,6 +1260,7 @@ func TestPublicSharedLibraryRenameFallbackAndOverride(t *testing.T) {
 	r := importRequest(t, ts.URL, two.csrf, "shared.ipa", raw)
 	r.Host = publicHost
 	r.Header.Set("Origin", "https://"+publicHost)
+	r.Header.Set("X-Session-Key", two.key)
 	id := doImport(t, two.client, r, 201)
 
 	var details wire.PackageDetails
@@ -1103,8 +1318,8 @@ func TestPublicModeStopsIdleHostings(t *testing.T) {
 			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
 				return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
 			},
-			open: func(record db.Identity) (account.Session, error) {
-				return &fakeApple{owner: record.Owner}, nil
+			open: func(record account.Identity) (account.Session, error) {
+				return &fakeApple{owner: record.Dsid}, nil
 			},
 		},
 		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
@@ -1132,6 +1347,7 @@ func TestPublicModeStopsIdleHostings(t *testing.T) {
 		}
 		r.Host = publicHost
 		r.Header.Set("Origin", "https://"+publicHost)
+		r.Header.Set("X-Session-Key", user.key)
 		resp, err := user.client.Do(r)
 		if err != nil {
 			t.Fatal(err)
@@ -1141,7 +1357,25 @@ func TestPublicModeStopsIdleHostings(t *testing.T) {
 			expired = true
 			break
 		}
-		user.request("GET", "/api/hostings/"+first.Id+"/progress/abc1234", nil, 200, nil)
+		rp, err := http.NewRequest("GET", ts.URL+"/api/hostings/"+first.Id+"/progress/abc1234", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rp.Host = publicHost
+		rp.Header.Set("Origin", "https://"+publicHost)
+		rp.Header.Set("X-Session-Key", user.key)
+		respP, err := user.client.Do(rp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		respP.Body.Close()
+		if respP.StatusCode == http.StatusNotFound {
+			expired = true
+			break
+		}
+		if respP.StatusCode != http.StatusOK {
+			t.Fatalf("GET progress: got %d, want 200 or 404", respP.StatusCode)
+		}
 		time.Sleep(35 * time.Millisecond)
 	}
 	if !expired {
@@ -1171,6 +1405,7 @@ func TestPublicModeStopsIdleHostings(t *testing.T) {
 		}
 		r.Host = publicHost
 		r.Header.Set("Origin", "https://"+publicHost)
+		r.Header.Set("X-Session-Key", user.key)
 		resp, err := user.client.Do(r)
 		if err != nil {
 			t.Fatal(err)
@@ -1245,5 +1480,94 @@ func TestPublicModeStopsIdleHostings(t *testing.T) {
 	checkResp.Body.Close()
 	if checkResp.StatusCode != 200 {
 		t.Fatalf("expected local hosting session to stay alive, got %d", checkResp.StatusCode)
+	}
+}
+
+func TestPublicModeCookieOnlyIconAndExport(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{
+		DataDir: dir,
+		Public:  true,
+		Admin:   true,
+		Apple: &testApple{
+			signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+				return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
+			},
+			open: func(record account.Identity) (account.Session, error) {
+				return &fakeApple{owner: record.Dsid}, nil
+			},
+		},
+		Artwork: func(context.Context, string) ([]byte, error) { return testIcon(), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(app.Handler())
+	t.Cleanup(func() { ts.Close(); app.Close() })
+
+	user := newBrowser(t, ts)
+	user.login("artwork@example.test", "fixture")
+	item := user.download("1")
+	deadline := time.Now().Add(5 * time.Second)
+	for item.Icon == "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected library icon path, got %q", item.Icon)
+		}
+		time.Sleep(10 * time.Millisecond)
+		var page wire.LibraryPage
+		user.request("GET", "/api/library", nil, 200, &page)
+		for _, entry := range page.Items {
+			if entry.Id == item.Id {
+				item = entry
+				break
+			}
+		}
+	}
+	if !strings.HasPrefix(item.Icon, "/api/icons/") {
+		t.Fatalf("expected library icon path, got %q", item.Icon)
+	}
+	var exported wire.FileExport
+	user.request("POST", "/api/library/export", wire.Selection{Ids: []string{item.Id}}, 201, &exported)
+
+	getCookieOnly := func(b *browser, path string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest("GET", ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = publicHost
+		req.Header.Set("Origin", "https://"+publicHost)
+		resp, err := b.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, body
+	}
+
+	iconResp, iconBody := getCookieOnly(user, item.Icon)
+	if iconResp.StatusCode != http.StatusOK || len(iconBody) == 0 {
+		t.Fatalf("cookie-only icon GET = %d (len=%d), want 200 non-empty", iconResp.StatusCode, len(iconBody))
+	}
+	if setCookie := iconResp.Header.Get("Set-Cookie"); setCookie != "" {
+		t.Fatalf("cookie-only icon GET must not emit Set-Cookie, got %q", setCookie)
+	}
+
+	exportResp, exportBody := getCookieOnly(user, exported.Url)
+	if exportResp.StatusCode != http.StatusOK || len(exportBody) == 0 {
+		t.Fatalf("cookie-only export GET = %d (len=%d), want 200 non-empty", exportResp.StatusCode, len(exportBody))
+	}
+
+	stranger := newBrowser(t, ts)
+	strangerResp, _ := getCookieOnly(stranger, item.Icon)
+	if strangerResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("stranger icon GET = %d, want 404", strangerResp.StatusCode)
 	}
 }

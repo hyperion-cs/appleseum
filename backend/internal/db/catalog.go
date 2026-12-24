@@ -28,7 +28,7 @@ func (d *Db) ReplaceCatalog(ctx context.Context, owner, sessionId string, apps [
 		rows, err := collect(ctx, tx, func(row scanner) (existing, error) {
 			var e existing
 			return e, row.Scan(&e.app, &e.key)
-		}, "SELECT app_id,id FROM catalog WHERE account_id=?", owner)
+		}, "SELECT app_id,id FROM catalog WHERE account_anch=?", owner)
 		if err != nil {
 			return err
 		}
@@ -36,10 +36,10 @@ func (d *Db) ReplaceCatalog(ctx context.Context, owner, sessionId string, apps [
 		for _, row := range rows {
 			keys[row.app] = row.key
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM catalog WHERE account_id=?", owner); err != nil {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM catalog WHERE account_anch=?", owner); err != nil {
 			return err
 		}
-		insert, err := tx.PrepareContext(ctx, "INSERT INTO catalog(id,account_id,app_id,name,delisted,size,purchased_at) VALUES(?,?,?,?,?,?,?)")
+		insert, err := tx.PrepareContext(ctx, "INSERT INTO catalog(id,account_anch,app_id,name,delisted,size,purchased_at) VALUES(?,?,?,?,?,?,?)")
 		if err != nil {
 			return err
 		}
@@ -80,14 +80,14 @@ func (s Scope) catalogSorts() map[string]sortKey {
 }
 
 func (d *Db) Catalog(ctx context.Context, scope Scope, q Query) (wire.CatalogPage, error) {
-	where := "WHERE account_id=?"
+	where := "WHERE account_anch=?"
 	if q.Delisted {
 		where += " AND delisted=1"
 	}
 	where, filter := searchFilter(catalogSearch, where, []any{scope.Owner}, q.Search)
 	return readPage(ctx, d.conn, list{
 		columns: "app_id,name,delisted," + scope.catalogSize() + ",purchased_at," +
-			"COALESCE((SELECT icon FROM app_assets a WHERE a.account_id=catalog.account_id AND a.app_id=catalog.app_id),'')," +
+			"COALESCE((SELECT icon FROM app_assets a WHERE a.account_anch=catalog.account_anch AND a.app_id=catalog.app_id),'')," +
 			"EXISTS(SELECT 1 " + scope.catalogPackages() + ")",
 		source: "catalog", where: where, filter: filter, sorts: scope.catalogSorts(),
 	}, q, func(item *wire.CatalogItem) ([]any, *string) {
@@ -96,17 +96,17 @@ func (d *Db) Catalog(ctx context.Context, scope Scope, q Query) (wire.CatalogPag
 }
 
 func (d *Db) CatalogName(ctx context.Context, owner string, appId int64) (string, error) {
-	name, err := value[string](d.conn.QueryRowContext(ctx, "SELECT name FROM catalog WHERE account_id=? AND app_id=?", owner, appId))
+	name, err := value[string](d.conn.QueryRowContext(ctx, "SELECT name FROM catalog WHERE account_anch=? AND app_id=?", owner, appId))
 	return name, found(err)
 }
 
 func (d *Db) CatalogCounts(ctx context.Context, owner string) (apps, delisted int64, err error) {
-	err = d.conn.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(delisted),0) FROM catalog WHERE account_id=?", owner).Scan(&apps, &delisted)
+	err = d.conn.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(delisted),0) FROM catalog WHERE account_anch=?", owner).Scan(&apps, &delisted)
 	return
 }
 
 func (d *Db) HasCatalog(ctx context.Context, owner string) (bool, error) {
-	return exists(ctx, d.conn, "SELECT 1 FROM catalog WHERE account_id=?", owner)
+	return exists(ctx, d.conn, "SELECT 1 FROM catalog WHERE account_anch=?", owner)
 }
 
 // ClearCatalog forgets the purchase list and returns icons no longer used by
@@ -114,15 +114,15 @@ func (d *Db) HasCatalog(ctx context.Context, owner string) (bool, error) {
 func (d *Db) ClearCatalog(ctx context.Context, owner string) ([]string, error) {
 	var unused []string
 	err := d.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM catalog WHERE account_id=?", owner); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM catalog WHERE account_anch=?", owner); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM app_platforms WHERE account_id=?", owner); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM app_platforms WHERE account_anch=?", owner); err != nil {
 			return err
 		}
-		removed, err := collect(ctx, tx, value[string], `DELETE FROM app_assets AS a WHERE account_id=?
- AND NOT EXISTS(SELECT 1 FROM ready_packages f WHERE f.account_id=a.account_id AND f.app_id=a.app_id)
- AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_id=a.account_id AND j.app_id=a.app_id)
+		removed, err := collect(ctx, tx, value[string], `DELETE FROM app_assets AS a WHERE account_anch=?
+ AND NOT EXISTS(SELECT 1 FROM ready_packages f WHERE f.account_anch=a.account_anch AND f.app_id=a.app_id)
+ AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_anch=a.account_anch AND j.app_id=a.app_id)
  RETURNING icon`, owner)
 		if err != nil {
 			return err
@@ -150,7 +150,7 @@ func (d *Db) AppPlatforms(ctx context.Context, owner string) (map[int64]bool, er
 	rows, err := collect(ctx, d.conn, func(s scanner) (row, error) {
 		var r row
 		return r, s.Scan(&r.appId, &r.isIos)
-	}, "SELECT app_id,is_ios FROM app_platforms WHERE account_id=?", owner)
+	}, "SELECT app_id,is_ios FROM app_platforms WHERE account_anch=?", owner)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func (d *Db) SaveAppPlatforms(ctx context.Context, owner string, platforms map[i
 		return nil
 	}
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx, "INSERT INTO app_platforms(account_id,app_id,is_ios) VALUES(?,?,?) ON CONFLICT(account_id,app_id) DO UPDATE SET is_ios=excluded.is_ios")
+		stmt, err := tx.PrepareContext(ctx, "INSERT INTO app_platforms(account_anch,app_id,is_ios) VALUES(?,?,?) ON CONFLICT(account_anch,app_id) DO UPDATE SET is_ios=excluded.is_ios")
 		if err != nil {
 			return err
 		}
@@ -184,7 +184,7 @@ func (d *Db) SaveAppPlatforms(ctx context.Context, owner string, platforms map[i
 // CatalogSelection resolves a selection to app ids, newest first.
 // Already-downloaded apps remain selectable so users can download other versions.
 func (d *Db) CatalogSelection(ctx context.Context, scope Scope, input wire.Selection) ([]int64, error) {
-	where, args := "WHERE account_id=?", []any{scope.Owner}
+	where, args := "WHERE account_anch=?", []any{scope.Owner}
 	if f := input.Filter; f != nil {
 		where, args = searchFilter(catalogSearch, where, args, f.Query)
 		if f.Delisted {

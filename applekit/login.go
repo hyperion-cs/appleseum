@@ -20,6 +20,14 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/storekit"
 )
 
+const (
+	maxInitialProvisioningAttempts = 16
+	initialProvisioningRetryMin    = 128 * time.Millisecond
+	initialProvisioningRetryMax    = 256 * time.Millisecond
+	initialProvisioning503Min      = 1_024 * time.Millisecond
+	initialProvisioning503Max      = 2_048 * time.Millisecond
+)
+
 var ErrCredentialsRejected = grandslam.ErrCredentialsRejected
 var ErrPasswordRejected = grandslam.ErrPasswordRejected
 var ErrVerificationCodeRejected = grandslam.ErrVerificationCodeRejected
@@ -27,14 +35,6 @@ var ErrVerificationCodeUnavailable = grandslam.ErrVerificationCodeUnavailable
 var ErrVerificationCodeLimit = grandslam.ErrVerificationCodeLimit
 
 var ErrVerificationExpired = errors.New("verification must be started again")
-
-const (
-	maxInitialProvisioningAttempts = 16
-	initialProvisioningRetryMin    = 128 * time.Millisecond
-	initialProvisioningRetryMax    = 256 * time.Millisecond
-	initialProvisioning503Min      = 1024 * time.Millisecond
-	initialProvisioning503Max      = 2048 * time.Millisecond
-)
 
 func randomBackoff(min, max time.Duration) time.Duration {
 	if max <= min {

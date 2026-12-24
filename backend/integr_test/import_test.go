@@ -153,7 +153,9 @@ func TestImportPublicOwnershipAndSharedLibrary(t *testing.T) {
 				r := importRequest(t, ts.URL, csrf, "custom.ipa", raw)
 				r.Host = publicHost
 				r.Header.Set("Origin", "https://"+publicHost)
-				// Import uses the browser session, without Apple secrets or a session key.
+				if b.key != "" {
+					r.Header.Set("X-Session-Key", b.key)
+				}
 				return doImport(t, b.client, r, status)
 			}
 
@@ -443,6 +445,7 @@ func TestImportProgressPublicIsolationAndAdminCancellation(t *testing.T) {
 			r := importRequest(t, ts.URL, owner.csrf, "public.ipa", raw)
 			r.Host = publicHost
 			r.Header.Set("Origin", "https://"+publicHost)
+			r.Header.Set("X-Session-Key", owner.key)
 			writer, _, result := streamingImport(t, owner.client, r)
 			item := awaitImportProgress(t, func() wire.LibraryPage {
 				var page wire.LibraryPage

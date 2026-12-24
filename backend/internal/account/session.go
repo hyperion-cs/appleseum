@@ -8,9 +8,29 @@ import (
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
-
-	"appleseum/backend/internal/db"
 )
+
+// Identity describes the signed-in Apple account and its opaque server anchor.
+type Identity struct {
+	Anch          string
+	Dsid          string
+	Login         string
+	Name          string
+	Parameters    applekit.SessionParameters
+	DeviceId      string
+	PasswordSaved bool
+	Ephemeral     bool
+	AvInnerKey    []byte
+}
+
+// Clear wipes sensitive fields from Identity.
+func (id *Identity) Clear() {
+	if id == nil {
+		return
+	}
+	clear(id.AvInnerKey)
+	id.AvInnerKey = nil
+}
 
 // Session is a signed-in Apple session; *applekit.Client implements it.
 type Session interface {
@@ -32,7 +52,7 @@ type CatalogCacheSession interface {
 // Apple signs in on a device and reopens saved sessions; tests substitute synthetic sessions.
 type Apple interface {
 	SignIn(ctx context.Context, device *applekit.Authenticator, login, password, code string) (Session, error)
-	Open(device *applekit.Authenticator, identity db.Identity, secrets applekit.SessionSecrets, transport *http.Client) (Session, error)
+	Open(device *applekit.Authenticator, identity Identity, secrets applekit.SessionSecrets, transport *http.Client) (Session, error)
 }
 
 // FairPlayFetcher is optionally implemented by Apple backends that support FairPlay machine authorization.
@@ -51,8 +71,14 @@ func (AppleKit) SignIn(ctx context.Context, device *applekit.Authenticator, logi
 	return client, err
 }
 
-func (AppleKit) Open(device *applekit.Authenticator, identity db.Identity, secrets applekit.SessionSecrets, transport *http.Client) (Session, error) {
-	client, err := device.OpenSession(identity.Account, identity.Owner, identity.Parameters, secrets, transport)
+func (AppleKit) Open(device *applekit.Authenticator, identity Identity, secrets applekit.SessionSecrets, transport *http.Client) (Session, error) {
+	acct := applekit.Account{
+		Email:      identity.Login,
+		Name:       identity.Name,
+		StoreFront: identity.Parameters.Storefront,
+		Country:    applekit.CountryFromStorefront(identity.Parameters.Storefront),
+	}
+	client, err := device.OpenSession(acct, identity.Dsid, identity.Parameters, secrets, transport)
 	if client == nil {
 		return nil, err
 	}
@@ -85,12 +111,8 @@ func Release(session Session) *http.Client {
 	return nil
 }
 
-func IdentityOf(session Session) db.Identity {
-	return db.Identity{Owner: session.OwnerId(), Account: session.Account(), Parameters: session.SessionParameters()}
-}
-
 // SignedInAt is when Apple last accepted the password, or "" when unknown.
-func SignedInAt(identity db.Identity) string {
+func SignedInAt(identity Identity) string {
 	if identity.Parameters.AuthenticatedAt.IsZero() {
 		return ""
 	}

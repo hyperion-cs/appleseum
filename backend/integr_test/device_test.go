@@ -6,11 +6,14 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,7 +21,7 @@ import (
 
 	"appleseum/backend/internal/account"
 	server "appleseum/backend/internal/app"
-	"appleseum/backend/internal/db"
+	"appleseum/backend/internal/vault"
 	"appleseum/backend/internal/wire"
 )
 
@@ -71,6 +74,7 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 	}
 	assertNoStoredDevice(t, dir)
 	off.close()
+	seedDevice(t, dir, applekit.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Language: "en-us", Locale: "en_US", ComplianceId: "US", TimeZone: "UTC"})
 	h := adminHarness(t, dir, true)
 	defer func() {
 		if h != nil {
@@ -83,7 +87,7 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 		t.Fatalf("expected 1 initial device, got %d", len(list.Items))
 	}
 	first := list.Items[0]
-	if first.Id == "" || first.DeviceId == "" || first.Settings.Model == "" || first.Settings.OsVersion == "" || first.Settings.Locale != "en-US" || first.Settings.TimeZone != "UTC" || !first.Current {
+	if first.Id == "" || first.DeviceId == "" || first.Settings.Model != "MacBookPro18,1" || first.Settings.OsVersion != "26.5" || first.Settings.Locale != "en-US" || first.Settings.TimeZone != "UTC" || !first.Current {
 		t.Fatal("missing initial device settings")
 	}
 	req, _ := http.NewRequest("POST", h.http.URL+"/api/admin/devices", nil)
@@ -99,18 +103,30 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 	d.TimeZone = "Missing/Zone"
 	h.request(t, "PUT", "/api/admin/devices/"+first.Id, d, 400, nil)
 	h.request(t, "PUT", "/api/admin/devices/"+first.Id, map[string]any{"language": "en-us", "locale": "en_US", "timeZone": "UTC", "complianceId": "US", "model": "injected"}, 400, nil)
+	// Unprovisioned, signed-out device allows changing hardware model without rotating identity.
+	if first.ModelLocked {
+		t.Fatal("fresh unprovisioned device should not have modelLocked")
+	}
 	d = first.Settings
 	nextModel := "Mac15,13"
 	if first.Settings.Model == nextModel {
 		nextModel = "Mac14,2"
 	}
 	d.Model, d.OsVersion = nextModel, "26.5"
+	var remodeled wire.DeviceSummary
+	h.request(t, "PUT", "/api/admin/devices/"+first.Id, d, 200, &remodeled)
+	if remodeled.DeviceId != first.DeviceId || remodeled.Guid != first.Guid || remodeled.Settings != d || remodeled.ModelLocked {
+		t.Fatalf("unexpected remodeled device: %+v", remodeled)
+	}
+	if remodeled.ModelName == first.ModelName || remodeled.MachineName != first.MachineName {
+		t.Fatalf("unexpected display names after model change: before=%+v after=%+v", first, remodeled)
+	}
 	d.Locale = "ru-KZ"
 	d.TimeZone = "Asia/Almaty"
 	var updated wire.DeviceSummary
 	h.request(t, "PUT", "/api/admin/devices/"+first.Id, d, 200, &updated)
-	if updated.DeviceId == first.DeviceId || updated.Guid == first.Guid || updated.Settings != d {
-		t.Fatal("model change failed to replace identity")
+	if updated.DeviceId != first.DeviceId || updated.Guid != first.Guid || updated.Settings != d {
+		t.Fatal("settings update replaced identity or failed to persist", updated)
 	}
 	rawDevice := storedDeviceProfile(t, dir)
 	if rawDevice.Settings != (applekit.DeviceSettings{Model: nextModel, OsVersion: "26.5", Language: "ru-kz", Locale: "ru_KZ", ComplianceId: "KZ", TimeZone: "Asia/Almaty"}) {
@@ -131,10 +147,33 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 	if stored := storedDeviceProfile(t, dir); !activated.Current || activated.DeviceId != created.DeviceId || stored.IdmsProvisioned || stored.AmdProvisioned {
 		t.Fatal("activate did not switch current device")
 	}
+	// Once signed in on the active device, modelLocked becomes true and model changes are rejected.
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "person@example.test", Password: "fixture"}, 200, nil)
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	var signedInDev wire.DeviceSummary
+	for _, item := range list.Items {
+		if item.Id == activated.Id {
+			signedInDev = item
+		}
+	}
+	if !signedInDev.ModelLocked {
+		t.Fatalf("signed-in active device should have modelLocked=true: %+v", signedInDev)
+	}
+	badModel := signedInDev.Settings
+	badModel.Model, badModel.OsVersion = "Mac15,13", "26.5"
+	if badModel.Model == signedInDev.Settings.Model {
+		badModel.Model, badModel.OsVersion = "MacBookPro18,1", "26.5"
+	}
+	var fail struct{ Code string }
+	h.request(t, "PUT", "/api/admin/devices/"+signedInDev.Id, badModel, 400, &fail)
+	if fail.Code != "invalid_device_settings" {
+		t.Fatalf("expected invalid_device_settings on locked model change, got %+v", fail)
+	}
 }
 
 func TestUnifiedDeviceLocaleValidationAndMetadata(t *testing.T) {
 	dir := t.TempDir()
+	seedDevice(t, dir, applekit.DeviceSettings{Model: "MacBookPro18,1", OsVersion: "26.5", Language: "en-us", Locale: "en_US", ComplianceId: "US", TimeZone: "UTC"})
 	h := adminHarness(t, dir, true)
 	defer h.close()
 	var list wire.DeviceList
@@ -196,8 +235,8 @@ func TestDeviceChangesIgnoreAnotherSessionsQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_, _ = conn.Exec("INSERT OR IGNORE INTO accounts(id) VALUES('other')")
-	_, err = conn.Exec("INSERT INTO packages(id,app_id,account_id,name,created_at) VALUES('fixture',1,'other','Fixture','2026-11-03T00:00:00Z')")
+	_, _ = conn.Exec("INSERT OR IGNORE INTO accounts(anch,vault) VALUES('other',X'')")
+	_, err = conn.Exec("INSERT INTO packages(id,app_id,account_anch,name,created_at) VALUES('fixture',1,'other','Fixture','2026-11-03T00:00:00Z')")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,12 +257,16 @@ func TestProfileSummaryIsLocalAndScopedToAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_, err = conn.Exec("INSERT INTO catalog(id,account_id,app_id,name,delisted) VALUES('first','owner',1,'First',1),('second','owner',2,'Second',0),('other','other',3,'Other',1)")
+	var ownerAnch string
+	if err := conn.QueryRow("SELECT anch FROM accounts LIMIT 1").Scan(&ownerAnch); err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec("INSERT INTO catalog(id,account_anch,app_id,name,delisted) VALUES('first',?,1,'First',1),('second',?,2,'Second',0),('other','other',3,'Other',1)", ownerAnch, ownerAnch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = conn.Exec("INSERT OR IGNORE INTO accounts(id) VALUES('other')")
-	_, err = conn.Exec("INSERT INTO packages(id,app_id,name,account_id,bundle,version,size,created_at) VALUES('file1',1,'First','owner','test.first','1',123,'2026-11-03T00:00:00Z'),('file2',3,'Other','other','test.other','1',999,'2026-11-03T00:00:00Z')")
+	_, _ = conn.Exec("INSERT OR IGNORE INTO accounts(anch,vault) VALUES('other',X'')")
+	_, err = conn.Exec("INSERT INTO packages(id,app_id,name,account_anch,bundle,version,size,created_at) VALUES('file1',1,'First',?,'test.first','1',123,'2026-11-03T00:00:00Z'),('file2',3,'Other','other','test.other','1',999,'2026-11-03T00:00:00Z')", ownerAnch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +293,7 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 	app, err := newTestServer(server.Config{DataDir: dir, Admin: true,
 		Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
 			return client, nil
-		}, open: func(db.Identity) (account.Session, error) {
+		}, open: func(account.Identity) (account.Session, error) {
 			restores++
 			restoredSettings = storedDeviceProfile(t, dir).Settings
 			return client, nil
@@ -285,7 +328,7 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 	}
 	stored := storedDeviceState(t, dir)
 	conn := deviceDb(t, dir)
-	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON devices BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
+	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON accounts BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
 		t.Fatal(err)
 	}
 	settings.Locale, settings.TimeZone = "en-GB", "Europe/London"
@@ -296,61 +339,53 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 }
 
 func TestLocalIdentityChangesSignOutAtomically(t *testing.T) {
-	defaults := account.DeviceSettings(applekit.DefDeviceSettings())
-	for _, action := range []string{"model", "activate"} {
-		t.Run(action, func(t *testing.T) {
-			dir := t.TempDir()
-			h := adminHarness(t, dir, true)
-			defer h.close()
-			var list wire.DeviceList
-			h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
-			activeId := list.Items[0].Id
-			settings := wire.DeviceSettings{Model: "Mac15,13", OsVersion: "26.5", Locale: "en-US", TimeZone: "UTC"}
-			var before, second, after wire.DeviceSummary
-			h.request(t, "PUT", "/api/admin/devices/"+activeId, settings, 200, &before)
-			if action == "activate" {
-				h.request(t, "POST", "/api/admin/devices", nil, 201, &second)
-			}
-			h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
-			conn := deviceDb(t, dir)
-			if _, err := conn.Exec("INSERT INTO packages(id,app_id,account_id,name,created_at) VALUES('fixture',1,'owner','Fixture','2026-11-03T00:00:00Z')"); err != nil {
-				t.Fatal(err)
-			}
-			// Keep the fixture queued even if the login wake reaches the worker late.
-			if _, err := conn.Exec("CREATE TRIGGER hold_fixture_queue BEFORE UPDATE OF status ON downloads WHEN OLD.package_id='fixture' AND NEW.status='downloading' BEGIN SELECT RAISE(FAIL,'hold synthetic queue'); END"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := conn.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES('fixture','local','queued')"); err != nil {
-				t.Fatal(err)
-			}
-			method, path := "POST", "/api/admin/devices/"+second.Id+"/activate"
-			var body any
-			if action == "model" {
-				method, path, body = "PUT", "/api/admin/devices/"+activeId, defaults
-			}
-			stored := storedDeviceState(t, dir)
-			if _, err := conn.Exec("CREATE TRIGGER reject_signout BEFORE UPDATE OF secrets ON sessions WHEN NEW.secrets IS NULL BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
-				t.Fatal(err)
-			}
-			h.request(t, method, path, body, 500, nil)
-			var state wire.State
-			h.request(t, "GET", "/api/state", nil, 200, &state)
-			if state.Account == nil || credentialCount(t, dir) != 1 || !bytes.Equal(stored, storedDeviceState(t, dir)) {
-				t.Fatal("failed identity change modified the device or signed out")
-			}
-			if _, err := conn.Exec("DROP TRIGGER reject_signout"); err != nil {
-				t.Fatal(err)
-			}
-			h.request(t, method, path, body, 200, &after)
-			h.request(t, "GET", "/api/state", nil, 200, &state)
-			if after.DeviceId == before.DeviceId || after.Guid == before.Guid || state.Account != nil || credentialCount(t, dir) != 0 {
-				t.Fatal("identity change retained the old identity or session")
-			}
-			var status string
-			if err := conn.QueryRow("SELECT status FROM downloads WHERE package_id='fixture'").Scan(&status); err != nil || status != "canceled" {
-				t.Fatal("identity change did not cancel the old queue", status, err)
-			}
-		})
+	dir := t.TempDir()
+	seedDevice(t, dir, applekit.DeviceSettings{Model: "Mac15,13", OsVersion: "26.5", Language: "en-us", Locale: "en_US", ComplianceId: "US", TimeZone: "UTC"})
+	h := adminHarness(t, dir, true)
+	defer h.close()
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	before := list.Items[0]
+	var second, after wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &second)
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
+	conn := deviceDb(t, dir)
+	var ownerAnch string
+	if err := conn.QueryRow("SELECT anch FROM accounts LIMIT 1").Scan(&ownerAnch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("INSERT INTO packages(id,app_id,account_anch,name,created_at) VALUES('fixture',1,?,'Fixture','2026-11-03T00:00:00Z')", ownerAnch); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the fixture queued even if the login wake reaches the worker late.
+	if _, err := conn.Exec("CREATE TRIGGER hold_fixture_queue BEFORE UPDATE OF status ON downloads WHEN OLD.package_id='fixture' AND NEW.status='downloading' BEGIN SELECT RAISE(FAIL,'hold synthetic queue'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("INSERT INTO downloads(package_id,session_id,status) VALUES('fixture','local','queued')"); err != nil {
+		t.Fatal(err)
+	}
+	method, path := "POST", "/api/admin/devices/"+second.Id+"/activate"
+	stored := storedDeviceState(t, dir)
+	if _, err := conn.Exec("CREATE TRIGGER reject_signout BEFORE UPDATE OF vault ON sessions BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	h.request(t, method, path, nil, 500, nil)
+	var state wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if state.Account == nil || credentialCount(t, dir) != 1 || !bytes.Equal(stored, storedDeviceState(t, dir)) {
+		t.Fatal("failed identity change modified the device or signed out")
+	}
+	if _, err := conn.Exec("DROP TRIGGER reject_signout"); err != nil {
+		t.Fatal(err)
+	}
+	h.request(t, method, path, nil, 200, &after)
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	if after.DeviceId == before.DeviceId || after.Guid == before.Guid || state.Account != nil || credentialCount(t, dir) != 0 {
+		t.Fatal("identity change retained the old identity or session")
+	}
+	var status string
+	if err := conn.QueryRow("SELECT status FROM downloads WHERE package_id='fixture'").Scan(&status); err != nil || status != "canceled" {
+		t.Fatal("identity change did not cancel the old queue", status, err)
 	}
 }
 
@@ -367,7 +402,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 			Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
 				logins++
 				return client, nil
-			}, open: func(record db.Identity) (account.Session, error) {
+			}, open: func(record account.Identity) (account.Session, error) {
 				restoredVersion = storedDeviceProfile(t, dir).Settings.OsVersion
 				return client, nil
 			}},
@@ -423,7 +458,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 	defer conn.Close()
 	var session []byte
 
-	if err := conn.QueryRow("SELECT secrets FROM sessions WHERE id='local'").Scan(&session); err != nil {
+	if err := conn.QueryRow("SELECT vault FROM sessions WHERE id='local'").Scan(&session); err != nil {
 		t.Fatal(err)
 	}
 	if credentialCount(t, dir) != 1 {
@@ -437,7 +472,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 		failed.TimeZone = "Europe/Berlin"
 	}
 	// A failed device write must roll back session metadata too.
-	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON devices BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
+	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON accounts BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
 		t.Fatal(err)
 	}
 	h.request(t, "PUT", "/api/admin/devices/"+before.Id, failed, 500, nil)
@@ -451,7 +486,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 		t.Fatal("failed OS update published draft device settings")
 	}
 	var saved []byte
-	if err := conn.QueryRow("SELECT secrets FROM sessions WHERE id='local'").Scan(&saved); err != nil {
+	if err := conn.QueryRow("SELECT vault FROM sessions WHERE id='local'").Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
 	if restoredVersion != targetOs || !bytes.Equal(raw, current) || !bytes.Equal(session, saved) {
@@ -562,6 +597,156 @@ func TestDeviceManagerLifecycleExportImportAndDelete(t *testing.T) {
 	}
 }
 
+func TestLocalSignedInDeleteGuestAndOtherAccountDevices(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{DataDir: dir, Admin: true, Apple: &testApple{signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+		return &timedApple{fakeApple{owner: strings.Split(login, "@")[0]}}, nil
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{app: app, http: httptest.NewServer(app.Handler()), dist: httptest.NewServer(app.Distribution()), client: &http.Client{Timeout: 5 * time.Second}}
+	defer h.close()
+	var state wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	h.csrf = state.Csrf
+
+	// Sign in as account alpha and create a spare device owned by alpha.
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "alpha@example.test", Password: "fixture", Remember: true}, 200, nil)
+	var alphaSpare wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &alphaSpare)
+
+	// Sign out, create and activate a fresh device, then sign in as beta.
+	h.request(t, "POST", "/api/logout", nil, 204, nil)
+	var betaDev wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &betaDev)
+	h.request(t, "POST", "/api/admin/devices/"+betaDev.Id+"/activate", nil, 200, nil)
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "beta@example.test", Password: "fixture", Remember: true}, 200, nil)
+
+	// Seed a guest device directly into local sessionVault while signed in as beta.
+	localKey, err := vault.LoadLocalKey(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := deviceDb(t, dir)
+	var sealedSv []byte
+	if err := conn.QueryRow("SELECT vault FROM sessions WHERE id='local'").Scan(&sealedSv); err != nil {
+		t.Fatal(err)
+	}
+	sv, err := vault.OpenSessionVault(localKey, "local", sealedSv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestRec, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestId := "01900000-0000-7000-8000-000000000099"
+	sv.GuestDevices = append(sv.GuestDevices, vault.DeviceEntry{Id: guestId, Record: guestRec, UpdatedAt: "2026-11-03T00:00:00Z"})
+	updatedSv, err := vault.SealSessionVault(localKey, "local", sv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE sessions SET vault=? WHERE id='local'", updatedSv); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting both another local account's device and a guest device succeeds while signed in.
+	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{alphaSpare.Id, guestId}}, 204, nil)
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	for _, item := range list.Items {
+		if item.Id == alphaSpare.Id || item.Id == guestId {
+			t.Fatalf("deleted device still listed: %+v", item)
+		}
+	}
+}
+
+func TestLocalSwitchAccountDoesNotDuplicateDevice(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{DataDir: dir, Admin: true, Apple: &testApple{signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+		return &timedApple{fakeApple{owner: strings.Split(login, "@")[0]}}, nil
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{app: app, http: httptest.NewServer(app.Handler()), dist: httptest.NewServer(app.Distribution()), client: &http.Client{Timeout: 5 * time.Second}}
+	defer h.close()
+	var state wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	h.csrf = state.Csrf
+
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "alpha@example.test", Password: "fixture", Remember: true}, 200, nil)
+	var listAlpha wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &listAlpha)
+	if len(listAlpha.Items) != 1 {
+		t.Fatalf("expected 1 device for alpha, got %d", len(listAlpha.Items))
+	}
+	alphaDev := listAlpha.Items[0]
+
+	h.request(t, "POST", "/api/logout", nil, 204, nil)
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "beta@example.test", Password: "fixture", Remember: true}, 200, nil)
+
+	var listBeta wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &listBeta)
+	if len(listBeta.Items) != 2 {
+		t.Fatalf("expected 2 distinct devices after switching local account, got %d: %+v", len(listBeta.Items), listBeta.Items)
+	}
+	if listBeta.Items[0].Id == listBeta.Items[1].Id || listBeta.Items[0].DeviceId == listBeta.Items[1].DeviceId {
+		t.Fatalf("switching local account cloned device id/uuid: %+v", listBeta.Items)
+	}
+	// Deleting alpha's device while signed in as beta succeeds instead of returning 404 from duplicate ids.
+	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{alphaDev.Id}}, 204, nil)
+}
+
+func TestLocalConcurrentListDevicesCreatesSingleDevice(t *testing.T) {
+	const n = 4
+	dir := t.TempDir()
+	h := adminHarness(t, dir, true)
+	defer h.close()
+
+	results := make([]wire.DeviceList, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			req, err := http.NewRequest("GET", h.http.URL+"/api/admin/devices", nil)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			resp, err := h.client.Do(req)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != 200 {
+				errs[idx] = fmt.Errorf("status %d", resp.StatusCode)
+				return
+			}
+			errs[idx] = json.NewDecoder(resp.Body).Decode(&results[idx])
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("goroutine %d error: %v", i, err)
+		}
+		if len(results[i].Items) != 1 || results[i].Items[0].Id != results[0].Items[0].Id {
+			t.Fatalf("goroutine %d got %+v, want single shared device %q", i, results[i].Items, results[0].Items[0].Id)
+		}
+	}
+}
+
 func TestTrustedUnsafeDeviceImportUpdateAndExport(t *testing.T) {
 	dir := t.TempDir()
 	h := adminHarness(t, dir, true)
@@ -624,6 +809,9 @@ func TestTrustedUnsafeDeviceImportUpdateAndExport(t *testing.T) {
 		t.Fatalf("unexpected imported legacy device: %+v", imported.Items)
 	}
 	legacyDev := imported.Items[0]
+	if !legacyDev.ModelLocked {
+		t.Fatalf("provisioned imported device should have modelLocked=true: %+v", legacyDev)
+	}
 
 	var list wire.DeviceList
 	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
