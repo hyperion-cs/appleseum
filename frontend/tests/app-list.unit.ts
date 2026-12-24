@@ -836,3 +836,39 @@ test('catalog delisted view normalizes and resets size sort to name ascending', 
   assert.equal(live.list.sort.value, 'name')
   assert.equal(live.list.direction.value, 'asc')
 })
+
+test('catalog refresh clearing delisted syncs without writing table settings back', async (t) => {
+  const { list, state, requests } = catalog(t, {
+    catalog: { status: 'loading', cached: false, progress: 50, error: '' },
+    tables: {
+      catalog: {
+        revision: 1,
+        value: { sort: 'purchasedAt', direction: 'desc', delisted: true },
+      },
+    },
+  })
+  requests[0]!.finish({ total: 0, items: [], next: false, previous: false })
+  await setImmediate()
+  assert.equal(list.delisted.value, true)
+
+  state.value = {
+    ...state.value,
+    catalog: { status: 'ready', cached: true, progress: 100, error: '' },
+    tables: {
+      catalog: {
+        revision: 2,
+        value: { sort: 'purchasedAt', direction: 'desc', delisted: false },
+      },
+    },
+  }
+  await setImmediate()
+  assert.equal(list.delisted.value, false)
+  assert.equal(
+    requests.some((r) => r.path === '/api/table-settings/catalog'),
+    false,
+  )
+  const lastGet = requests.filter((r) => r.path.startsWith('/api/catalog?')).at(-1)
+  assert.ok(lastGet)
+  const params = new URL(lastGet.path, 'http://test').searchParams
+  assert.equal(params.has('delisted'), false)
+})

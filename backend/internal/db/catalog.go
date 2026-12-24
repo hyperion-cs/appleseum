@@ -17,7 +17,8 @@ const (
 )
 
 // ReplaceCatalog stores the account's purchases, keeping each app's row key,
-// and resets this session's catalog sorting to the newest purchases.
+// resets this session's catalog sorting to the newest purchases, and clears
+// the delisted-only filter when the catalog has no delisted apps.
 func (d *Db) ReplaceCatalog(ctx context.Context, owner, sessionId string, apps []applekit.CatalogApp) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		type existing struct {
@@ -43,7 +44,11 @@ func (d *Db) ReplaceCatalog(ctx context.Context, owner, sessionId string, apps [
 			return err
 		}
 		defer insert.Close()
+		hasDelisted := false
 		for _, app := range apps {
+			if app.Delisted {
+				hasDelisted = true
+			}
 			key := keys[app.Id]
 			if key == "" {
 				key = NewId()
@@ -52,7 +57,11 @@ func (d *Db) ReplaceCatalog(ctx context.Context, owner, sessionId string, apps [
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE table_preferences SET sort='purchasedAt',direction=?,revision=revision+1 WHERE session_id=? AND resource=?", wire.Descending, sessionId, wire.CatalogTable)
+		if hasDelisted {
+			_, err = tx.ExecContext(ctx, "UPDATE table_preferences SET sort='purchasedAt',direction=?,revision=revision+1 WHERE session_id=? AND resource=?", wire.Descending, sessionId, wire.CatalogTable)
+		} else {
+			_, err = tx.ExecContext(ctx, "UPDATE table_preferences SET sort='purchasedAt',direction=?,delisted=0,revision=revision+1 WHERE session_id=? AND resource=?", wire.Descending, sessionId, wire.CatalogTable)
+		}
 		return err
 	})
 }

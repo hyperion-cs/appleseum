@@ -1,8 +1,7 @@
 <script setup lang="ts">
+import { onBeforeUnmount } from 'vue'
 import Icon from './Icon.vue'
-
-const doubleTapMs = 350
-const doubleTapDistancePx = 24
+import { rowActivator } from './rowActivation.ts'
 
 const props = defineProps<{
   selection?: boolean
@@ -14,33 +13,40 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ toggle: []; activate: [] }>()
 
-let lastTapAt = 0
-let lastTapX = 0
-let lastTapY = 0
+const rowKey = {}
+onBeforeUnmount(() => rowActivator.cancel(rowKey))
+
+const stamp = (e: MouseEvent) => (e.timeStamp > 0 ? e.timeStamp : performance.now())
+const interactive = (e: MouseEvent) =>
+  Boolean((e.target as Element | null)?.closest('button, a, input, label'))
+
+function activate() {
+  window.getSelection()?.removeAllRanges()
+  emit('activate')
+}
 
 function onRowClick(event: MouseEvent) {
   if (props.disabled) return
-  if ((event.target as Element | null)?.closest('button, a, input, label')) return
+  if (interactive(event)) return rowActivator.cancel()
   if (props.selectable) emit('toggle')
-  if (!props.activatable) return
-  const now = performance.now()
-  if (
-    now - lastTapAt <= doubleTapMs &&
-    Math.hypot(event.clientX - lastTapX, event.clientY - lastTapY) <= doubleTapDistancePx
-  ) {
-    lastTapAt = 0
-    window.getSelection()?.removeAllRanges()
-    emit('activate')
-    return
-  }
-  lastTapAt = now
-  lastTapX = event.clientX
-  lastTapY = event.clientY
+  if (!props.activatable) return rowActivator.cancel()
+  if (rowActivator.click(rowKey, stamp(event))) activate()
+}
+
+function onRowDblClick(event: MouseEvent) {
+  if (props.disabled || !props.activatable) return
+  if (interactive(event)) return rowActivator.cancel()
+  if (rowActivator.dblclick(stamp(event))) activate()
 }
 </script>
 
 <template>
-  <tr :class="{ selected, selectable: selectable || activatable }" @click="onRowClick">
+  <tr
+    :class="{ selected, selectable: selectable || activatable }"
+    @pointerdown="rowActivator.pointer($event.pointerType)"
+    @click="onRowClick"
+    @dblclick="onRowDblClick"
+  >
     <td v-if="selection" class="check-col">
       <button
         v-if="selectable"
@@ -50,7 +56,8 @@ function onRowClick(event: MouseEvent) {
         :aria-checked="!!selected"
         :class="{ checked: selected }"
         :disabled="disabled"
-        @click.stop="$emit('toggle')"
+        @click.stop="(rowActivator.cancel(), emit('toggle'))"
+        @dblclick.stop
       >
         <Icon v-if="selected" name="check" :size="14" />
       </button>

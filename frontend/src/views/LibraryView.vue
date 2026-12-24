@@ -298,6 +298,20 @@ function startHosting() {
   return runHost(list.readyIds)
 }
 
+function activateRow(row: LibraryItem) {
+  if (busy.value || row.status !== 'done') return
+  if (props.state.mode.service) {
+    openDetailsFor(row)
+    return
+  }
+  list.setSelection([row.id])
+  if ((row.versionCount ?? 1) > 1) {
+    void openVersionPicker('host', [row.id])
+    return
+  }
+  void runHost([row.id])
+}
+
 function showHosting(active: Hosting) {
   hostingModal.value = { hosting: active, selection: null, preflight: null }
   notice.value = ''
@@ -563,7 +577,7 @@ function retryDownloads(ids: string[], task: string) {
           @toggle="toggle(row)"
           @cancel="cancelDownload(row.id)"
           @retry="retryDownloads([row.id], 'retry:' + row.id)"
-          @activate="row.status === 'done' && openDetailsFor(row)"
+          @activate="activateRow(row)"
         />
       </AppTable>
     </section>

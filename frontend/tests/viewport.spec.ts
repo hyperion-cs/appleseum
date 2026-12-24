@@ -103,7 +103,7 @@ test('scrollbar follows a zoomed visual viewport after horizontal and vertical p
       },
       [left, top],
     )
-    await expect.poll(async () => Math.abs((await metrics(page)).right - 1)).toBeLessThan(0.1)
+    await expect.poll(async () => Math.abs((await metrics(page)).right)).toBeLessThan(0.1)
     expect((await metrics(page)).width).toBeCloseTo(10, 1)
   }
 })
@@ -159,7 +159,7 @@ test.describe('native mobile pinch', () => {
       }, left)
       await page.locator('#zoom-focus').scrollIntoViewIfNeeded()
       await expect.poll(async () => (await metrics(page)).left).toBe(left ? 195 : 0)
-      await expect.poll(async () => Math.abs((await metrics(page)).right - 1)).toBeLessThan(0.1)
+      await expect.poll(async () => Math.abs((await metrics(page)).right)).toBeLessThan(0.1)
       expect((await metrics(page)).width).toBeCloseTo(10, 1)
     }
   })

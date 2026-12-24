@@ -173,8 +173,8 @@ export function installPersistentScrollbars() {
         const offset = horizontal ? element.scrollLeft : element.scrollTop
         const geometry = scrollbarGeometry(view, content, offset, length)
         Object.assign(bar.track.style, {
-          left: (horizontal ? x1 + 8 / scale : x2 - 11 / scale) - origin.left + 'px',
-          top: (horizontal ? y2 - 11 / scale : y1 + 8 / scale) - origin.top + 'px',
+          left: (horizontal ? x1 + 8 / scale : x2 - 10 / scale) - origin.left + 'px',
+          top: (horizontal ? y2 - 10 / scale : y1 + 8 / scale) - origin.top + 'px',
           transform: `scale(${1 / scale})`,
           width: horizontal ? length + 'px' : '10px',
           height: horizontal ? '10px' : length + 'px',

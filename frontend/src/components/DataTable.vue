@@ -200,6 +200,7 @@ td {
 }
 tr.selectable {
   cursor: pointer;
+  touch-action: manipulation;
 }
 tbody tr:nth-child(even) {
   background: var(--bg);

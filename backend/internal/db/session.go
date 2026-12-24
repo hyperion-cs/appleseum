@@ -223,6 +223,15 @@ func (d *Db) InstallLogin(ctx context.Context, input Login) error {
 				return err
 			}
 		}
+		var total, delisted int64
+		if err := tx.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(delisted),0) FROM catalog WHERE account_id=?", input.Owner).Scan(&total, &delisted); err != nil {
+			return err
+		}
+		if total > 0 && delisted == 0 {
+			if _, err := tx.ExecContext(ctx, "UPDATE table_preferences SET delisted=0,revision=revision+1 WHERE session_id=? AND resource=? AND delisted=1", input.SessionId, wire.CatalogTable); err != nil {
+				return err
+			}
+		}
 		return input.Session.Apply(ctx, tx)
 	})
 }
