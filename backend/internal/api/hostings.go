@@ -401,7 +401,9 @@ func (a *Server) prepareHostingWebrtc(w http.ResponseWriter, r *http.Request, id
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Vary", "Origin")
 	if _, err := a.db.Hosting(r.Context(), db.Scope{SharedLibrary: a.cfg.SharedLibrary}, id); err != nil {
-		a.fail(w, err)
+		if r.Context().Err() == nil {
+			a.fail(w, err)
+		}
 		return
 	}
 	rawlog.Log("webrtc host verified host=%q", webrtcHost)

@@ -117,7 +117,7 @@ async function loadVersions() {
 }
 
 watch(
-  () => [props.storeId, props.ids.join(',')],
+  [() => props.storeId, () => props.ids.join(',')],
   () => {
     apps.value = []
     choices.value = {}

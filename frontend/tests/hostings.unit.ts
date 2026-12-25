@@ -2,11 +2,11 @@ import './httpEnvironment.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { ref } from 'vue'
+import { h, nextTick, ref } from 'vue'
 import { useHostings } from '../src/composables/useHostings.ts'
 import { canStartWithoutPrepare, tryStartHosting } from '../src/composables/useHostingDialog.ts'
-import type { HostingPreflight, State } from '../src/api/types.ts'
-import { createTestRenderer } from './sfc.ts'
+import type { Hosting, HostingPreflight, State } from '../src/api/types.ts'
+import { createTestRenderer, loadSetup } from './sfc.ts'
 
 test('unmount discards queued hosting table writes', async (t) => {
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -190,4 +190,113 @@ test('tryStartHosting returns null on prepare issues and posts default target wh
       replaceId: '',
     },
   })
+})
+
+test('HostingDialog keeps WebRTC preparation alive across state polls with identical hosting fields', async (t) => {
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      maxTouchPoints: 5,
+    },
+  })
+  t.after(() => {
+    if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+  })
+
+  const makeHosting = (): Hosting => ({
+    cursor: '',
+    owner: '',
+    targetDsid: '',
+    targetAccount: '',
+    autoStop: true,
+    createdAt: '2026-12-25T00:00:00Z',
+    name: 'App',
+    icon: '',
+    id: '01900000-0000-7000-8000-000000000010',
+    url: 'itms-services://?action=download-manifest&url=https%3A%2F%2F7f000001.nip.io%3A8443%2Fmanifests%2F01900000-0000-7000-8000-000000000010.plist',
+    qrUrl: '',
+    resolveWebrtc: true,
+    count: 1,
+    items: [],
+  })
+
+  const hostingGetUrls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+    hostingGetUrls.push(input instanceof Request ? input.url : String(input))
+    return Response.json(makeHosting())
+  })
+
+  const signals: AbortSignal[] = []
+  let closeCalls = 0
+  let resolvePeer!: (value: { url: string; close: () => void } | null) => void
+  const HostingDialog = loadSetup('views/HostingDialog.vue', {
+    '../platform/webrtcHost.ts': {
+      resolveWebrtcHosting: (_id: string, signal: AbortSignal) => {
+        signals.push(signal)
+        return new Promise((resolve) => {
+          resolvePeer = resolve
+        })
+      },
+    },
+  })
+
+  const makeState = (hostingCount: number) => ({ mode: { service: false }, hostingCount }) as State
+
+  const state = ref(makeState(1))
+  const hosting = makeHosting()
+  const initialPreflight = { items: [], keys: [], currentAccountUserHex: '' } as HostingPreflight
+
+  const renderer = createTestRenderer()
+  const dialogApp = renderer.createApp({
+    setup() {
+      return () => h(HostingDialog, { hosting, initialPreflight, state: state.value })
+    },
+  })
+  let mounted = true
+  dialogApp.mount({})
+  t.after(() => {
+    if (mounted) dialogApp.unmount()
+  })
+
+  await nextTick()
+  assert.equal(signals.length, 1)
+  assert.equal(signals[0]!.aborted, false)
+
+  // Simulate state poll -> GET /api/hostings/{id} -> syncHosting with a new object holding identical fields.
+  state.value = makeState(2)
+  await nextTick()
+  await setImmediate()
+  await nextTick()
+  assert.equal(hostingGetUrls.length, 1)
+  assert.ok(hostingGetUrls[0]!.endsWith(`/api/hostings/${hosting.id}`))
+  assert.equal(signals.length, 1)
+  assert.equal(signals[0]!.aborted, false)
+
+  resolvePeer({
+    url: 'itms-services://?action=download-manifest&url=https%3A%2F%2F12345678-1234-4123-8123-123456789abc.local%3A8443%2Fmanifests%2F01900000-0000-7000-8000-000000000010.plist',
+    close: () => {
+      closeCalls++
+    },
+  })
+  await setImmediate()
+  await nextTick()
+  assert.equal(closeCalls, 0)
+
+  // Another state poll after resolution must not close the active peer or restart preparation.
+  state.value = makeState(3)
+  await nextTick()
+  await setImmediate()
+  await nextTick()
+  assert.equal(hostingGetUrls.length, 2)
+  assert.ok(hostingGetUrls[1]!.endsWith(`/api/hostings/${hosting.id}`))
+  assert.equal(signals.length, 1)
+  assert.equal(closeCalls, 0)
+
+  dialogApp.unmount()
+  mounted = false
+  assert.equal(closeCalls, 1)
 })

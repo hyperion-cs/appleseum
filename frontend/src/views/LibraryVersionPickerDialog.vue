@@ -72,7 +72,7 @@ function applyPreset(next: ActivePreset) {
 }
 
 watch(
-  () => [props.groups, props.mode] as const,
+  [() => props.groups, () => props.mode],
   () => {
     const initial: Preset = props.mode === 'delete' ? 'all' : 'latest'
     for (const key of Object.keys(choices)) delete choices[key]

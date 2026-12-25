@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { apiErrorCode } from '../api/errors.ts'
 import { api } from '../api/http.ts'
@@ -216,26 +216,15 @@ const showHomeScreenHint = computed(
 const resolvedUrl = ref('')
 const preparing = ref(false)
 const prepareError = ref('')
-let prepareAbort: AbortController | undefined
-let closeWebrtcPeer: (() => void) | undefined
-
-function cleanupPrepare() {
-  prepareAbort?.abort()
-  prepareAbort = undefined
-  closeWebrtcPeer?.()
-  closeWebrtcPeer = undefined
-}
 
 watch(
-  () =>
-    [
-      dialog.activeHosting?.id ?? '',
-      dialog.activeHosting?.url ?? '',
-      Boolean(dialog.activeHosting?.resolveWebrtc),
-      showingActiveHosting.value,
-    ] as const,
-  ([id, url, resolveWebrtc, shown]) => {
-    cleanupPrepare()
+  [
+    () => dialog.activeHosting?.id ?? '',
+    () => dialog.activeHosting?.url ?? '',
+    () => Boolean(dialog.activeHosting?.resolveWebrtc),
+    showingActiveHosting,
+  ],
+  ([id, url, resolveWebrtc, shown], _prev, onCleanup) => {
     if (!id || !shown) {
       resolvedUrl.value = ''
       preparing.value = false
@@ -248,7 +237,11 @@ watch(
     prepareError.value = ''
     if (!needsPrepare) return
     const abort = new AbortController()
-    prepareAbort = abort
+    let closePeer: (() => void) | undefined
+    onCleanup(() => {
+      abort.abort()
+      closePeer?.()
+    })
     void (async () => {
       try {
         const result = await resolveWebrtcHosting(id, abort.signal)
@@ -258,7 +251,7 @@ watch(
         }
         if (result) {
           resolvedUrl.value = result.url
-          closeWebrtcPeer = result.close
+          closePeer = result.close
           return
         }
         const prepared = await api.post<HostingPrepared>(
@@ -276,13 +269,12 @@ watch(
           prepareError.value = apiErrorCode(err, 'delivery_verification_failed')
         }
       } finally {
-        if (alive() && prepareAbort === abort) preparing.value = false
+        if (!abort.signal.aborted && alive()) preparing.value = false
       }
     })()
   },
   { immediate: true },
 )
-onScopeDispose(cleanupPrepare)
 
 const linkTrace = ref(installationTrace())
 const qrSrc = computed(() => {
@@ -294,14 +286,13 @@ const qrSrc = computed(() => {
 let qrObserved = false
 
 watch(
-  () =>
-    [
-      dialog.activeHosting?.id ?? '',
-      dialog.activeHosting?.url ?? '',
-      Boolean(qrSrc.value),
-    ] as const,
+  [
+    () => dialog.activeHosting?.id ?? '',
+    () => dialog.activeHosting?.url ?? '',
+    () => Boolean(qrSrc.value),
+  ],
   ([id, url, hasQr], prev) => {
-    if (prev && id !== prev[0]) {
+    if (prev?.[0] !== undefined && id !== prev[0]) {
       installation.reset()
       stopInstallCooldown()
       linkTrace.value = installationTrace()
@@ -316,13 +307,12 @@ watch(
 )
 
 watch(
-  () =>
-    [
-      installation.error,
-      installation.stage === 'complete',
-      autoStopped.value,
-      installation.observing,
-    ] as const,
+  [
+    () => installation.error,
+    () => installation.stage === 'complete',
+    autoStopped,
+    () => installation.observing,
+  ],
   ([err, done, stopped]) => {
     const url = dialog.activeHosting?.url
     if (

@@ -63,14 +63,11 @@ function sortWithSelectedFirst(a: T, b: T, sort: string, dir: 1 | -1): number {
   return comparePinnedFirst(a, b, pinnedIds.value, props.getId, () => props.sortBy(a, b, sort, dir))
 }
 
-watch(
-  () => [props.initialSelected, props.items] as const,
-  () => {
-    if (props.mode === 'select' && tableRef.value) {
-      tableRef.value.setSelected(filterValid(props.initialSelected))
-    }
-  },
-)
+watch([() => props.initialSelected, () => props.items], () => {
+  if (props.mode === 'select' && tableRef.value) {
+    tableRef.value.setSelected(filterValid(props.initialSelected))
+  }
+})
 
 const selectedCount = computed(
   () => tableRef.value?.selected.size ?? initialValidSelected.value.length,

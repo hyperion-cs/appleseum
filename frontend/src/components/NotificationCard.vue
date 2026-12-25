@@ -61,7 +61,7 @@ function startTimer() {
 }
 
 watch(
-  () => [props.item.durationMs, dragging.value, hovered.value] as const,
+  [() => props.item.durationMs, dragging, hovered],
   ([duration, isDragging, isHovered]) => {
     if (duration === null || isDragging || isHovered) stopTimer()
     else startTimer()

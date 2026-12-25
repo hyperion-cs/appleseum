@@ -123,7 +123,7 @@ async function loadDetails() {
 }
 
 watch(
-  () => [props.storeId, props.itemId],
+  [() => props.storeId, () => props.itemId],
   () => {
     listModal.value = null
     pager.pageIndex.value = 0

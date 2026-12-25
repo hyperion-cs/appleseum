@@ -347,13 +347,17 @@ func (a *Server) serve(w http.ResponseWriter, r *http.Request, rt route) {
 	}
 	space, kept, fresh, err := a.admit(w, r)
 	if err != nil {
-		a.fail(w, err)
+		if r.Context().Err() == nil {
+			a.fail(w, err)
+		}
 		return
 	}
 	defer space.Finish()
 	release, locked, err := a.unlock(space, r)
 	if err != nil {
-		a.fail(w, err)
+		if r.Context().Err() == nil {
+			a.fail(w, err)
+		}
 		return
 	}
 	defer release()

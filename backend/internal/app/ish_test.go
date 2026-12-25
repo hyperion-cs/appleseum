@@ -442,3 +442,59 @@ func TestWebrtcPrepareManifestAndCsp(t *testing.T) {
 		})
 	}
 }
+
+func TestCanceledRequestDoesNotReturnStorageFailed(t *testing.T) {
+	t.Run("local_unlock", func(t *testing.T) {
+		a := newApp(t, dataDir(t), false)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/state", nil).WithContext(ctx)
+		out := httptest.NewRecorder()
+		a.Handler().ServeHTTP(out, req)
+		if out.Code == http.StatusInternalServerError || out.Body.Len() != 0 {
+			t.Fatalf("canceled local request: status=%d body=%q", out.Code, out.Body.String())
+		}
+	})
+
+	t.Run("public_admit", func(t *testing.T) {
+		a := newApp(t, dataDir(t), true)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/state", nil).WithContext(ctx)
+		out := httptest.NewRecorder()
+		a.Handler().ServeHTTP(out, req)
+		if out.Code == http.StatusInternalServerError || out.Body.Len() != 0 {
+			t.Fatalf("canceled public request: status=%d body=%q", out.Code, out.Body.String())
+		}
+	})
+
+	t.Run("webrtc_prepare", func(t *testing.T) {
+		const (
+			webrtcHost = "12345678-1234-4123-8123-123456789abc.local"
+			hostingId  = "00000000-0000-4000-8000-000000000001"
+		)
+		srv, err := New(Config{
+			DataDir:      dataDir(t),
+			Ish:          true,
+			Resolver:     hosting.Webrtc,
+			Hosts:        []string{"localhost", "127.0.0.1"},
+			HttpPort:     "8080",
+			ManifestPort: "8443",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer srv.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		ctx = context.WithValue(ctx, http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8_080})
+		req := httptest.NewRequest(http.MethodPost, "http://"+webrtcHost+":8080/api/hostings/"+hostingId+"/prepare", nil).WithContext(ctx)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Origin", "http://127.0.0.1:8080")
+		out := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(out, req)
+		if out.Code == http.StatusInternalServerError || out.Body.Len() != 0 {
+			t.Fatalf("canceled webrtc prepare: status=%d body=%q", out.Code, out.Body.String())
+		}
+	})
+}
