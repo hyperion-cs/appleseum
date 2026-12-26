@@ -212,6 +212,41 @@ func TestServiceAccountDetailsRejectedBeforePasswordProof(t *testing.T) {
 	}
 }
 
+func TestServiceAccountLocked(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		hsc        int64
+		deviceData string
+		wantLocked bool
+	}{
+		{"locked", 409, "", true},
+		{"device rejected overrides locked", 433, "", false},
+		{"device challenge overrides locked", 434, "private-sim", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			statusMap := map[string]any{"ec": -20_209, "hsc": tc.hsc, "em": "private-server-text"}
+			if tc.deviceData != "" {
+				statusMap["X-Apple-I-MD-DATA"] = tc.deviceData
+			}
+			s := testService(t, serviceStep(t, "locked@example.invalid", "init", nil, applebackemu.Response{Body: plistBody(t, map[string]any{"Status": statusMap})}))
+			_, err := s.Authenticate(context.Background(), "locked@example.invalid", "synthetic-password", testCpd())
+			var result *StatusError
+			if !errors.As(err, &result) || result.Code != -20_209 || result.ServerStatus != tc.hsc {
+				t.Fatalf("lost structured error: %v", err)
+			}
+			if errors.Is(err, ErrAccountLocked) != tc.wantLocked {
+				t.Fatalf("ErrAccountLocked = %t, want %t", errors.Is(err, ErrAccountLocked), tc.wantLocked)
+			}
+			if errors.Is(err, ErrCredentialsRejected) || errors.Is(err, ErrPasswordRejected) {
+				t.Fatalf("locked account matched credentials/password rejection: %v", err)
+			}
+			if strings.Contains(err.Error(), "private-") {
+				t.Fatal("private server text leaked")
+			}
+		})
+	}
+}
+
 func TestServiceRejectsMissingStatusAndInvalidChallenges(t *testing.T) {
 	for _, change := range []func(map[string]any){
 		func(r map[string]any) { delete(r, "Status") }, func(r map[string]any) { r["Status"] = map[string]any{} },

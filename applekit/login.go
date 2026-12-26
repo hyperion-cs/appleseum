@@ -30,6 +30,7 @@ const (
 
 var ErrCredentialsRejected = grandslam.ErrCredentialsRejected
 var ErrPasswordRejected = grandslam.ErrPasswordRejected
+var ErrAccountLocked = grandslam.ErrAccountLocked
 var ErrVerificationCodeRejected = grandslam.ErrVerificationCodeRejected
 var ErrVerificationCodeUnavailable = grandslam.ErrVerificationCodeUnavailable
 var ErrVerificationCodeLimit = grandslam.ErrVerificationCodeLimit
@@ -229,7 +230,7 @@ func (a *Authenticator) authenticatePassword(ctx context.Context, appleId, passw
 			return nil, configurator.Authentication{}, "grandslam", authErr
 		}
 		if !alreadyProvisioned {
-			if authErr == nil || errors.Is(authErr, ErrPasswordRejected) || errors.Is(authErr, ErrCredentialsRejected) {
+			if authErr == nil || errors.Is(authErr, ErrPasswordRejected) || errors.Is(authErr, ErrCredentialsRejected) || errors.Is(authErr, ErrAccountLocked) {
 				if a.isProvisioned() {
 					if saveErr := saveInstallation(a.options.Store, a.state); saveErr != nil {
 						a.clearFreshIdms()

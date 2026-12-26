@@ -112,6 +112,11 @@ func TestLoginRejectionsDistinguishPasswordCodeDeviceAndUnknown(t *testing.T) {
 		{"grandslam", -99_999, 433, false, "device_rejected", "hsc_433", "-99999"},
 		{"grandslam", -22_406, 433, false, "device_rejected", "hsc_433", "-22406"},
 		{"grandslam", -29_004, 434, true, "device_verification_required", "hsc_434", "-29004"},
+		{"grandslam", -20_209, 409, false, "account_locked", "hsc_409", "-20209"},
+		{"grandslam", -20_209, 0, false, "account_locked", "hsc_0", "-20209"},
+		{"grandslam", -20_209, 433, false, "device_rejected", "hsc_433", "-20209"},
+		{"grandslam", -20_209, 434, true, "device_verification_required", "hsc_434", "-20209"},
+		{"verification", -20_209, 409, false, "unrecognized_result", "hsc_409", "-20209"},
 		{"verification", -29_004, 433, false, "unrecognized_result", "hsc_433", "-29004"},
 		{"verification_request", -21_666_001, 423, false, "verification_code_limit", "hsc_423", "-21666001"},
 	} {
@@ -123,8 +128,14 @@ func TestLoginRejectionsDistinguishPasswordCodeDeviceAndUnknown(t *testing.T) {
 		if got.Reason != tc.want || got.Message != tc.wantMessage || got.Failure != tc.wantFailure || strings.Contains(got.Error(), "private-") {
 			t.Fatalf("stage %s ec %d hsc %d = %+v, want reason=%s msg=%s failure=%s", tc.stage, tc.code, tc.serverStatus, got, tc.want, tc.wantMessage, tc.wantFailure)
 		}
-		if tc.serverStatus == 433 && (errors.Is(status, grandslam.ErrPasswordRejected) || errors.Is(status, grandslam.ErrCredentialsRejected)) {
-			t.Fatalf("hsc=433 ec=%d matched credentials rejection", tc.code)
+		if tc.serverStatus == 433 && (errors.Is(status, grandslam.ErrPasswordRejected) || errors.Is(status, grandslam.ErrCredentialsRejected) || errors.Is(status, grandslam.ErrAccountLocked)) {
+			t.Fatalf("hsc=433 ec=%d matched credentials/locked rejection", tc.code)
+		}
+		if tc.challenge && errors.Is(status, grandslam.ErrAccountLocked) {
+			t.Fatalf("device challenge ec=%d matched account locked", tc.code)
+		}
+		if tc.code == -20_209 && (errors.Is(status, grandslam.ErrPasswordRejected) || errors.Is(status, grandslam.ErrCredentialsRejected)) {
+			t.Fatalf("ec=-20209 matched password/credentials rejection")
 		}
 	}
 }

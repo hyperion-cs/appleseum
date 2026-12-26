@@ -32,6 +32,8 @@ func LoginFailure(err error) fault.Code {
 		return fault.AppleDeviceVerificationFailed
 	case applekit.LoginDeviceRejected:
 		return fault.AppleDeviceRejected
+	case applekit.LoginAccountLocked:
+		return fault.AppleAccountLocked
 	case applekit.LoginUnavailable:
 		return fault.AppleUnavailable
 	case applekit.LoginResponseUnexpected:

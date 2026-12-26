@@ -105,6 +105,8 @@ func NewLoginError(stage string, err error) *LoginError {
 			result.Reason = "account_credentials_rejected"
 		case stage == "grandslam" && errors.Is(err, grandslam.ErrPasswordRejected):
 			result.Reason = "password_rejected"
+		case stage == "grandslam" && errors.Is(err, grandslam.ErrAccountLocked):
+			result.Reason = "account_locked"
 		case stage == "verification" && errors.Is(err, grandslam.ErrVerificationCodeRejected):
 			result.Reason = "verification_code_rejected"
 		case stage == "verification_request" && errors.Is(err, grandslam.ErrVerificationCodeUnavailable):

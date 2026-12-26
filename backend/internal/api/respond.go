@@ -39,6 +39,7 @@ var statuses = map[fault.Code]int{
 	fault.TwoFactorRequired:             http.StatusUnauthorized,
 	fault.PasswordRejected:              http.StatusUnauthorized,
 	fault.AccountCredentialsRejected:    http.StatusUnauthorized,
+	fault.AppleAccountLocked:            http.StatusUnauthorized,
 	fault.VerificationCodeRejected:      http.StatusUnauthorized,
 	fault.VerificationExpired:           http.StatusUnauthorized,
 	fault.ReauthenticationFailed:        http.StatusUnauthorized,

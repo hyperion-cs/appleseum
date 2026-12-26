@@ -612,6 +612,7 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 		}{
 			{"password_rejected", -22_406},
 			{"credentials_rejected", -20_101},
+			{"account_locked", -20_209},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				store := &recordingDeviceStore{}
@@ -623,6 +624,9 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 				_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
 				if err == nil {
 					t.Fatal("expected error")
+				}
+				if tc.code == -20_209 && (!errors.Is(err, ErrAccountLocked) || ClassifyLoginError(err) != LoginAccountLocked) {
+					t.Fatalf("expected LoginAccountLocked / ErrAccountLocked, got %v (class=%v)", err, ClassifyLoginError(err))
 				}
 				if *flowCalls != 1 {
 					t.Fatalf("flowCalls = %d, want 1", *flowCalls)
