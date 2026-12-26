@@ -148,6 +148,7 @@ export async function fakeApi(
       updatedAt: '2026-10-25T10:00:00Z',
       current: true,
       modelLocked: signed,
+      provisioning: signed ? 'full' : 'none',
     },
   ]
   const overrides: StateOverrides = {}
@@ -308,6 +309,7 @@ export async function fakeApi(
         updatedAt: '2026-10-25T10:05:00Z',
         current: false,
         modelLocked: false,
+        provisioning: 'none',
       }
       virtualDevices = [created, ...virtualDevices]
       await route.fulfill({ status: 201, json: created })
@@ -362,6 +364,7 @@ export async function fakeApi(
             updatedAt: '2026-10-25T10:06:00Z',
             current: false,
             modelLocked: false,
+            provisioning: 'none',
           }
           virtualDevices = [item, ...virtualDevices]
           imported.push(item)

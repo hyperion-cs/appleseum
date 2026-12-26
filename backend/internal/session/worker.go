@@ -345,12 +345,12 @@ func (w *Workspace) openDrmSecret(ctx context.Context, dsidStr string, report bo
 	}
 	var secret account.DrmKeySecret
 	var found bool
-	_, _, err = w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
-		idx := findDrmIndex(sv.DrmKeys, dsid)
-		if idx < 0 || len(sv.DrmKeys[idx].Keys) == 0 {
+	_, _, err = w.viewDrmKeys(ctx, func(drmKeys []vault.DrmKeyEntry) error {
+		idx := findDrmIndex(drmKeys, dsid)
+		if idx < 0 || len(drmKeys[idx].Keys) == 0 {
 			return nil
 		}
-		secret = drmSecretFromEntry(sv.DrmKeys[idx])
+		secret = drmSecretFromEntry(drmKeys[idx])
 		found = true
 		return nil
 	})

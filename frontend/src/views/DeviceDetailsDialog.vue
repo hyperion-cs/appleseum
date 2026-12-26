@@ -14,6 +14,7 @@ import { date } from '../i18n/format.ts'
 import { t, useErrorMessage } from '../i18n/index.ts'
 import ChoiceSelect from '../components/ChoiceSelect.vue'
 import FieldHelp from '../components/FieldHelp.vue'
+import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import { deviceOptions } from './deviceOptions.ts'
 
@@ -90,6 +91,12 @@ const choices = computed<Record<EditableDeviceField, { value: string; label: str
   }
 })
 
+const provisioningLabel = computed(() => {
+  if (props.device.provisioning === 'full') return t.value.deviceProvisioningFull
+  if (props.device.provisioning === 'idms') return t.value.deviceProvisioningIdms
+  return t.value.deviceProvisioningNone
+})
+
 function save() {
   if (busy.value || locked.value || !dirty.value) return
   return run(async () => {
@@ -127,6 +134,23 @@ function close() {
       <section class="device-section" :aria-labelledby="inputId + '-identity'">
         <h3 :id="inputId + '-identity'">{{ t.deviceIdentity }}</h3>
         <dl class="profile-details device-details">
+          <div class="profile-field">
+            <dt>
+              {{ t.deviceProvisioning }}
+              <FieldHelp :label="t.deviceProvisioning" :text="t.deviceProvisioningHelp" />
+            </dt>
+            <dd>
+              <div class="device-status-row">
+                <Icon
+                  v-if="device.provisioning !== 'none'"
+                  name="checkCircle"
+                  :size="18"
+                  class="device-status-ready"
+                />
+                <span>{{ provisioningLabel }}</span>
+              </div>
+            </dd>
+          </div>
           <div v-if="device.modelLocked" class="profile-field">
             <dt>
               {{ t.deviceModel }}
@@ -134,28 +158,28 @@ function close() {
             </dt>
             <dd>{{ device.modelName }}</dd>
           </div>
-          <div v-if="device.modelLocked" class="profile-field">
+          <div class="profile-field">
             <dt>
               {{ t.deviceId }}
               <FieldHelp :label="t.deviceId" :text="t.deviceIdHelp" />
             </dt>
             <dd class="device-identifier">{{ device.deviceId }}</dd>
           </div>
-          <div v-if="device.modelLocked" class="profile-field">
+          <div class="profile-field">
             <dt>
               GUID
               <FieldHelp label="GUID" :text="t.deviceGuidHelp" />
             </dt>
             <dd class="device-identifier">{{ device.guid }}</dd>
           </div>
-          <div v-if="device.modelLocked" class="profile-field">
+          <div class="profile-field">
             <dt>
               {{ t.deviceName }}
               <FieldHelp :label="t.deviceName" :text="t.deviceNameHelp" />
             </dt>
             <dd>{{ device.machineName }}</dd>
           </div>
-          <div v-if="device.modelLocked" class="profile-field">
+          <div class="profile-field">
             <dt>{{ t.devicesUpdatedAt }}</dt>
             <dd>{{ date(device.updatedAt) }}</dd>
           </div>
@@ -194,7 +218,7 @@ function close() {
 .device-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s2) var(--s3);
+  gap: var(--s3);
   min-width: 0;
 }
 .device-fields.model-locked {
@@ -203,7 +227,7 @@ function close() {
 .device-field {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: var(--s2);
   min-width: 0;
 }
 .device-field-label,
@@ -211,6 +235,7 @@ function close() {
   display: flex;
   align-items: center;
   gap: var(--s1);
+  min-height: var(--s5);
 }
 .device-field-label label {
   margin: 0;
@@ -220,15 +245,21 @@ function close() {
   padding-top: var(--s3);
 }
 .device-section h3 {
-  margin: 0 0 var(--s2);
+  margin: 0 0 var(--s3);
   font-size: var(--md);
 }
 .device-details {
   margin: 0;
-  gap: var(--s2) var(--s3);
+  gap: var(--s4) var(--s3);
 }
-.device-details .profile-field {
+.device-status-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: var(--s2);
+}
+.device-status-ready {
+  color: var(--success);
 }
 .device-identifier {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

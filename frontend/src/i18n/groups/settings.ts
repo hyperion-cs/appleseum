@@ -19,6 +19,12 @@ export const ru = {
     'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства.',
   deviceModelHelp:
     'Аппаратная модель виртуального устройства. Выбирается случайно при создании; можно изменить только до первого входа с этим устройством.',
+  deviceProvisioning: 'Активация в Apple',
+  deviceProvisioningHelp:
+    'Активация устройства в Apple проходит в два этапа: IdMS — когда Apple принимает устройство при входе, AMD — после завершения входа. После активации модель нельзя изменить.',
+  deviceProvisioningNone: 'Нет',
+  deviceProvisioningIdms: 'Частично (IdMS)',
+  deviceProvisioningFull: 'Готово (IdMS + AMD)',
   deviceLocale: 'Локаль',
   deviceLocaleHelp:
     'Язык и регион виртуального устройства в формате BCP 47. Не меняет регион App Store вашего аккаунта.',
@@ -112,6 +118,12 @@ export const en: typeof ru = {
     'Name of the virtual device used during machine authorization. Generated automatically from the device ID.',
   deviceModelHelp:
     'Hardware model of the virtual device. Chosen randomly on creation; editable only before the first sign-in with this device.',
+  deviceProvisioning: 'Apple provisioning',
+  deviceProvisioningHelp:
+    'Virtual device provisioning with Apple happens in two steps: IdMS when Apple accepts the device during sign-in, and AMD once sign-in completes. Once provisioned, the model can no longer be changed.',
+  deviceProvisioningNone: 'None',
+  deviceProvisioningIdms: 'Partial (IdMS)',
+  deviceProvisioningFull: 'Ready (IdMS + AMD)',
   deviceLocale: 'Locale',
   deviceLocaleHelp:
     'Language and region of the virtual device in BCP 47 format. Does not change your account’s App Store region.',

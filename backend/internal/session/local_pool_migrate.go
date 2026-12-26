@@ -8,7 +8,7 @@ import (
 )
 
 // migrateLocalDevicePool moves any legacy per-account devices (from v1.3.1 / 9122070)
-// into the single local SessionVault.GuestDevices pool and records each account's LastDeviceId.
+// into the single local SessionVault.Devices pool and records each account's LastDeviceId.
 func (r *Registry) migrateLocalDevicePool(ctx context.Context) error {
 	if r.cfg.Public || len(r.localKey) != vault.KeySize {
 		return nil
@@ -58,8 +58,8 @@ func (r *Registry) migrateLocalDevicePool(ctx context.Context) error {
 	}
 	defer sv.Clear()
 
-	preGuestIds := make(map[string]bool, len(sv.GuestDevices))
-	for _, d := range sv.GuestDevices {
+	preGuestIds := make(map[string]bool, len(sv.Devices))
+	for _, d := range sv.Devices {
 		preGuestIds[d.Id] = true
 	}
 
@@ -76,18 +76,18 @@ func (r *Registry) migrateLocalDevicePool(ctx context.Context) error {
 	}
 	mergeIntoPool := func(entry vault.DeviceEntry) {
 		cloned := entry.Clone()
-		dup := findDeviceIndexByUuid(sv.GuestDevices, cloned.Record.Uuid)
+		dup := findDeviceIndexByUuid(sv.Devices, cloned.Record.Uuid)
 		if dup < 0 {
-			sv.GuestDevices = append(sv.GuestDevices, cloned)
+			sv.Devices = append(sv.Devices, cloned)
 			return
 		}
-		cur := sv.GuestDevices[dup]
+		cur := sv.Devices[dup]
 		entryHasState := len(cloned.Record.Idms) > 0 || len(cloned.Record.Amd) > 0
 		curHasState := len(cur.Record.Idms) > 0 || len(cur.Record.Amd) > 0
 		if cloned.UpdatedAt > cur.UpdatedAt || (cloned.UpdatedAt == cur.UpdatedAt && entryHasState && !curHasState) {
 			clear(cur.Record.Idms)
 			clear(cur.Record.Amd)
-			sv.GuestDevices[dup] = cloned
+			sv.Devices[dup] = cloned
 			remap[cur.Id] = cloned.Id
 		} else {
 			clear(cloned.Record.Idms)
@@ -106,9 +106,9 @@ func (r *Registry) migrateLocalDevicePool(ctx context.Context) error {
 	for i := range opened {
 		latestId := resolveRemap(opened[i].av.Devices[latestDeviceIndex(opened[i].av.Devices)].Id)
 		mappedLast := resolveRemap(opened[i].av.LastDeviceId)
-		if opened[i].av.LastDeviceId == "" || !hasDevice(sv.GuestDevices, mappedLast) {
+		if opened[i].av.LastDeviceId == "" || !hasDevice(sv.Devices, mappedLast) {
 			if sv.Auth != nil && sv.Auth.AccountAnch == opened[i].anch && sv.DeviceId != "" {
-				if mappedActive := resolveRemap(sv.DeviceId); hasDevice(sv.GuestDevices, mappedActive) {
+				if mappedActive := resolveRemap(sv.DeviceId); hasDevice(sv.Devices, mappedActive) {
 					opened[i].av.LastDeviceId = mappedActive
 				} else {
 					opened[i].av.LastDeviceId = latestId

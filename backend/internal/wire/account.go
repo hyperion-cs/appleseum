@@ -36,8 +36,9 @@ type DeviceSummary struct {
 	ModelName   string         `json:"modelName"`
 	Settings    DeviceSettings `json:"settings"`
 	UpdatedAt   string         `json:"updatedAt"`
-	Current     bool           `json:"current"`
-	ModelLocked bool           `json:"modelLocked"`
+	Current      bool               `json:"current"`
+	ModelLocked  bool               `json:"modelLocked"`
+	Provisioning DeviceProvisioning `json:"provisioning"`
 }
 
 // DeviceList returns the session's virtual devices and valid hardware choices.

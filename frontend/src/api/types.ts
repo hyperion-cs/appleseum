@@ -27,6 +27,7 @@ export type MetadataPrivacy = "absent" | "catalog" | "account"
 export type PortableManifestStatus = "absent" | "valid" | "invalid"
 export type DrmKeyStatus = "absent" | "pending" | "ready" | "failed" | "limit_reached"
 export type DrmKeySource = "auto" | "imported" | "one_time"
+export type DeviceProvisioning = "none" | "idms" | "full"
 export type FilePrivacy = "clean" | "sinf_traces" | "account_data"
 export type PreflightFairPlay = "open" | "portable" | "bound" | "missing_license"
 export type PreflightSignature = "ok" | "warning" | "invalid"
@@ -677,6 +678,7 @@ export interface DeviceSummary {
   updatedAt: string
   current: boolean
   modelLocked: boolean
+  provisioning: DeviceProvisioning
 }
 export interface DeviceModel {
   id: string

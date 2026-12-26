@@ -117,6 +117,12 @@ const (
 )
 
 const (
+	DeviceProvisioningNone DeviceProvisioning = "none"
+	DeviceProvisioningIdms DeviceProvisioning = "idms"
+	DeviceProvisioningFull DeviceProvisioning = "full"
+)
+
+const (
 	FilePrivacyClean       FilePrivacy = "clean"
 	FilePrivacySinfTraces  FilePrivacy = "sinf_traces"
 	FilePrivacyAccountData FilePrivacy = "account_data"
@@ -230,6 +236,10 @@ var DrmKeyStatuses = []DrmKeyStatus{DrmAbsent, DrmPending, DrmReady, DrmFailed, 
 type DrmKeySource string
 
 var DrmKeySources = []DrmKeySource{DrmSourceAuto, DrmSourceImported, DrmSourceOneTime}
+
+type DeviceProvisioning string
+
+var DeviceProvisionings = []DeviceProvisioning{DeviceProvisioningNone, DeviceProvisioningIdms, DeviceProvisioningFull}
 
 type FilePrivacy string
 

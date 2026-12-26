@@ -665,7 +665,7 @@ func TestLocalSignedInDeleteGuestAndOtherAccountDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	guestId := "01900000-0000-7000-8000-000000000099"
-	sv.GuestDevices = append(sv.GuestDevices, vault.DeviceEntry{Id: guestId, Record: guestRec, UpdatedAt: "2026-11-03T00:00:00Z"})
+	sv.Devices = append(sv.Devices, vault.DeviceEntry{Id: guestId, Record: guestRec, UpdatedAt: "2026-11-03T00:00:00Z"})
 	updatedSv, err := vault.SealSessionVault(localKey, "local", sv)
 	if err != nil {
 		t.Fatal(err)

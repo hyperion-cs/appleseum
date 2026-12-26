@@ -24,6 +24,7 @@ const open = ref(false)
 .field-help {
   width: var(--control);
   min-height: var(--control);
+  margin: calc((var(--s5) - var(--control)) / 2) 0;
   padding: 0;
   border: 0;
   background: transparent;

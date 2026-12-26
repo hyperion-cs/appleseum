@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/hyperion-cs/appleseum/applekit"
 
@@ -28,7 +29,7 @@ const (
 var ErrKey = errors.New("session key does not match")
 
 // DeviceEntry is one virtual Apple device stored inside accountVault.Devices (public)
-// or sessionVault.GuestDevices (guest in public mode, unified device pool in local mode).
+// or sessionVault.Devices (guest in public mode, unified device pool in local mode).
 type DeviceEntry struct {
 	Id        string
 	Record    applekit.DeviceRecord
@@ -43,14 +44,15 @@ func (e DeviceEntry) Clone() DeviceEntry {
 }
 
 // AccountVault is the semi-private per-account blob encrypted under avInnerKey.
-// In public mode Devices holds the account's virtual devices; in local mode devices live
-// in the unified local SessionVault.GuestDevices pool and LastDeviceId tracks the last used device.
+// In public mode Devices and DrmKeys hold the account's virtual devices and FairPlay DRM keyring;
+// in local mode both pools live in SessionVault (Devices and DrmKeys) and AccountVault only tracks LastDeviceId.
 type AccountVault struct {
 	Devices      []DeviceEntry
+	DrmKeys      []DrmKeyEntry
 	LastDeviceId string
 }
 
-// Clear overwrites sensitive device provisioning material inside AccountVault.
+// Clear overwrites sensitive device provisioning and DRM key material inside AccountVault.
 func (v *AccountVault) Clear() {
 	if v == nil {
 		return
@@ -60,6 +62,10 @@ func (v *AccountVault) Clear() {
 		clear(v.Devices[i].Record.Amd)
 	}
 	v.Devices = nil
+	for i := range v.DrmKeys {
+		v.DrmKeys[i].Clear()
+	}
+	v.DrmKeys = nil
 	v.LastDeviceId = ""
 }
 
@@ -100,7 +106,8 @@ type DrmKeyModel struct {
 	ModelKey [16]byte
 }
 
-// DrmKeyEntry stores one account's FairPlay DRM keyring entry inside sessionVault.
+// DrmKeyEntry stores one account's FairPlay DRM keyring entry inside AccountVault (public)
+// or SessionVault (local unified pool, or legacy v1.3.1 public sessions until migrated on Acquire).
 // An entry with len(Keys)==0 is an explicit deletion tombstone preventing auto-fetch.
 type DrmKeyEntry struct {
 	Dsid      uint64
@@ -109,6 +116,12 @@ type DrmKeyEntry struct {
 	Source    wire.DrmKeySource
 	Keys      []DrmKeyModel
 	UpdatedAt string
+}
+
+// Clone returns a deep copy of DrmKeyEntry's key slice.
+func (e DrmKeyEntry) Clone() DrmKeyEntry {
+	e.Keys = slices.Clone(e.Keys)
+	return e
 }
 
 // Clear overwrites sensitive key material inside DrmKeyEntry.
@@ -136,16 +149,18 @@ func (e DrmKeyEntry) KeyIds() []int64 {
 }
 
 // SessionVault is the private per-browser blob encrypted under sessionKey (or local.key).
-// In local mode GuestDevices serves as the persistent unified device pool alongside DrmKeys.
+// In local mode Devices and DrmKeys serve as the persistent unified pools;
+// in public mode Devices holds ephemeral pre-login devices cleared/merged on login,
+// and DrmKeys is retained only to lazily migrate legacy v1.3.1 sessions on Acquire.
 type SessionVault struct {
-	DeviceId     string
-	GuestDevices []DeviceEntry
-	Auth         *AuthState
-	DrmKeys      []DrmKeyEntry
+	DeviceId string
+	Devices  []DeviceEntry
+	Auth     *AuthState
+	DrmKeys  []DrmKeyEntry
 }
 
 // ClearAuth wipes the active Apple session credentials and, in public mode,
-// the browser's DRM keyring so a dropped/expired session leaves no secret behind.
+// any legacy DrmKeys left in SessionVault so a dropped/expired session leaves no secret behind.
 func (s *SessionVault) ClearAuth(public bool) {
 	if s == nil {
 		return
@@ -168,11 +183,11 @@ func (s *SessionVault) Clear() {
 		return
 	}
 	s.ClearAuth(true)
-	for i := range s.GuestDevices {
-		clear(s.GuestDevices[i].Record.Idms)
-		clear(s.GuestDevices[i].Record.Amd)
+	for i := range s.Devices {
+		clear(s.Devices[i].Record.Idms)
+		clear(s.Devices[i].Record.Amd)
 	}
-	s.GuestDevices = nil
+	s.Devices = nil
 	s.DeviceId = ""
 }
 
@@ -292,11 +307,33 @@ func SealSessionVault(sessionKey []byte, sessionId string, v SessionVault) ([]by
 	return sealGob(sessionKey, sessionAadPrefix+sessionId, v)
 }
 
-// OpenSessionVault decrypts a SessionVault sealed for sessionId.
+// OpenSessionVault decrypts a SessionVault sealed for sessionId, accepting
+// the legacy v1.3.1 GuestDevices field name for backward compatibility.
 func OpenSessionVault(sessionKey []byte, sessionId string, sealed []byte) (SessionVault, error) {
-	var v SessionVault
-	if err := openGob(sessionKey, sessionAadPrefix+sessionId, sealed, &v); err != nil {
-		return v, err
+	type sessionVaultWire struct {
+		DeviceId     string
+		Devices      []DeviceEntry
+		GuestDevices []DeviceEntry
+		Auth         *AuthState
+		DrmKeys      []DrmKeyEntry
+	}
+	var w sessionVaultWire
+	if err := openGob(sessionKey, sessionAadPrefix+sessionId, sealed, &w); err != nil {
+		return SessionVault{}, err
+	}
+	v := SessionVault{
+		DeviceId: w.DeviceId,
+		Devices:  w.Devices,
+		Auth:     w.Auth,
+		DrmKeys:  w.DrmKeys,
+	}
+	if len(v.Devices) == 0 && len(w.GuestDevices) > 0 {
+		v.Devices = w.GuestDevices
+	} else {
+		for i := range w.GuestDevices {
+			clear(w.GuestDevices[i].Record.Idms)
+			clear(w.GuestDevices[i].Record.Amd)
+		}
 	}
 	return v, nil
 }

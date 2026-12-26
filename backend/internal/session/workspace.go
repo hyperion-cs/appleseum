@@ -342,6 +342,56 @@ func (w *Workspace) saveAccountVault(ctx context.Context, anch string, innerKey 
 	return w.r.db.WriteAccountVault(ctx, anch, sealed)
 }
 
+func (w *Workspace) claimAutoDrmLocked() (dsid, label string) {
+	if w.identity == nil || w.login.required || w.drm.running || w.drm.autoCheckedDsid == w.identity.Dsid {
+		return "", ""
+	}
+	w.drm.autoCheckedDsid = w.identity.Dsid
+	return w.identity.Dsid, cmp.Or(w.identity.Login, w.identity.Name)
+}
+
+func (w *Workspace) migratePublicSessionDrmKeys(ctx context.Context, sessionKey []byte, anch string, innerKey []byte) error {
+	if !w.r.cfg.Public || anch == "" || len(innerKey) != vault.KeySize || len(sessionKey) != vault.KeySize {
+		return nil
+	}
+	acctLock := w.r.accountLock(anch)
+	if err := acctLock.Lock(ctx); err != nil {
+		return err
+	}
+	defer acctLock.Unlock()
+	w.sessionVaultMu.Lock()
+	defer w.sessionVaultMu.Unlock()
+
+	sv, hasVault, err := w.openSessionVault(ctx, sessionKey)
+	if err != nil {
+		return err
+	}
+	if !hasVault {
+		return nil
+	}
+	defer sv.Clear()
+	if sv.Auth == nil || sv.Auth.AccountAnch != anch || len(sv.DrmKeys) == 0 {
+		return nil
+	}
+	av, err := w.openAccountVault(ctx, anch, innerKey)
+	if err != nil {
+		return err
+	}
+	defer av.Clear()
+	mergeDrmKeysInto(&av.DrmKeys, sv.DrmKeys)
+	clearDrmEntries(sv.DrmKeys)
+	sv.DrmKeys = nil
+	sealedAv, err := vault.SealAccountVault(innerKey, anch, av)
+	if err != nil {
+		return err
+	}
+	sealedSv, err := vault.SealSessionVault(sessionKey, w.Id, sv)
+	if err != nil {
+		return err
+	}
+	return w.r.db.CommitAppleSave(ctx, anch, sealedAv, w.Id, sealedSv, false)
+}
+
 // Acquire unlocks the saved sessionVault for one request.
 // It returns locked=true when a vault exists but key is missing or does not decrypt it.
 func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), locked bool, err error) {
@@ -386,6 +436,9 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), lo
 	}
 
 	var hydrated *account.Identity
+	var migrateAnch string
+	var migrateInnerKey []byte
+	defer func() { clear(migrateInnerKey) }()
 	needVault := !leased || !vaultChecked
 	if needVault {
 		w.sessionVaultMu.Lock()
@@ -402,7 +455,7 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), lo
 			var deviceExists bool
 			var avErr error
 			if !w.r.cfg.Public {
-				deviceExists = hasDevice(sv.GuestDevices, sv.DeviceId)
+				deviceExists = hasDevice(sv.Devices, sv.DeviceId)
 				if deviceExists {
 					innerKey = append([]byte(nil), w.r.localKey...)
 				}
@@ -431,6 +484,10 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), lo
 				w.sessionVaultMu.Unlock()
 				return nil, false, avErr
 			} else {
+				if w.r.cfg.Public && len(sv.DrmKeys) > 0 {
+					migrateAnch = sv.Auth.AccountAnch
+					migrateInnerKey = append([]byte(nil), innerKey...)
+				}
 				hydrated = &account.Identity{
 					Anch:          sv.Auth.AccountAnch,
 					Dsid:          sv.Auth.Dsid,
@@ -468,7 +525,7 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), lo
 			hydrated.Clear()
 		}
 	}
-	if needVault {
+	if needVault && migrateAnch == "" {
 		w.vaultChecked = true
 	}
 	w.leases++
@@ -477,15 +534,23 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), lo
 		if queued {
 			w.wakeWorker()
 		}
-		if !w.drm.running && w.drm.autoCheckedDsid != w.identity.Dsid {
-			autoDsid = w.identity.Dsid
-			autoLabel = cmp.Or(w.identity.Login, w.identity.Name)
-			w.drm.autoCheckedDsid = autoDsid
+		if migrateAnch == "" {
+			autoDsid, autoLabel = w.claimAutoDrmLocked()
 		}
 	}
 	w.mu.Unlock()
 	if needVault {
 		w.sessionVaultMu.Unlock()
+	}
+	if migrateAnch != "" {
+		if migErr := w.migratePublicSessionDrmKeys(ctx, key, migrateAnch, migrateInnerKey); migErr != nil {
+			w.releaseSecrets()
+			return nil, false, migErr
+		}
+		w.mu.Lock()
+		w.vaultChecked = true
+		autoDsid, autoLabel = w.claimAutoDrmLocked()
+		w.mu.Unlock()
 	}
 	if autoDsid != "" {
 		w.maybeStartAutoDrmFetch(ctx, autoDsid, autoLabel)

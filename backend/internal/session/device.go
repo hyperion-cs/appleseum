@@ -209,8 +209,8 @@ func (w *Workspace) deviceSettingsOf(ctx context.Context, anch string, innerKey 
 		var settings applekit.DeviceSettings
 		found := false
 		_, _, err := w.viewSessionVault(ctx, func(sv *vault.SessionVault) error {
-			if idx := findDeviceIndex(sv.GuestDevices, deviceId); idx >= 0 {
-				settings = sv.GuestDevices[idx].Record.Settings
+			if idx := findDeviceIndex(sv.Devices, deviceId); idx >= 0 {
+				settings = sv.Devices[idx].Record.Settings
 				found = true
 			}
 			return nil
@@ -235,8 +235,8 @@ func (w *Workspace) deviceSettingsOf(ctx context.Context, anch string, innerKey 
 func (w *Workspace) visibleDevices(ctx context.Context, sv vault.SessionVault) (items []vault.DeviceEntry, anch string, err error) {
 	if w.r.cfg.Public {
 		if sv.Auth == nil {
-			out := make([]vault.DeviceEntry, len(sv.GuestDevices))
-			for i, d := range sv.GuestDevices {
+			out := make([]vault.DeviceEntry, len(sv.Devices))
+			for i, d := range sv.Devices {
 				out[i] = d.Clone()
 			}
 			return out, "", nil
@@ -254,8 +254,8 @@ func (w *Workspace) visibleDevices(ctx context.Context, sv vault.SessionVault) (
 		}
 		return out, sv.Auth.AccountAnch, nil
 	}
-	out := make([]vault.DeviceEntry, len(sv.GuestDevices))
-	for i, d := range sv.GuestDevices {
+	out := make([]vault.DeviceEntry, len(sv.Devices))
+	for i, d := range sv.Devices {
 		out[i] = d.Clone()
 	}
 	if sv.Auth != nil {
@@ -265,8 +265,8 @@ func (w *Workspace) visibleDevices(ctx context.Context, sv vault.SessionVault) (
 }
 
 // ListDevices returns virtual devices visible to the workspace without auto-creating one.
-// In public mode, returns GuestDevices (signed out) or accountVault.Devices (signed in).
-// In local mode, returns the unified local device pool stored in sessionVault.GuestDevices.
+// In public mode, returns sessionVault.Devices (signed out) or accountVault.Devices (signed in).
+// In local mode, returns the unified local device pool stored in sessionVault.Devices.
 func (w *Workspace) ListDevices(ctx context.Context) (wire.DeviceList, error) {
 	sessionKey, err := w.requireDeviceAccess()
 	if err != nil {
@@ -289,7 +289,7 @@ func (w *Workspace) ListDevices(ctx context.Context) (wire.DeviceList, error) {
 }
 
 // CreateDevice adds a new virtual device with a random model to accountVault (public signed in)
-// or sessionVault.GuestDevices (local or public signed out), activating it only when signed out with an empty pool.
+// or sessionVault.Devices (local or public signed out), activating it only when signed out with an empty pool.
 func (w *Workspace) CreateDevice(ctx context.Context) (wire.DeviceSummary, error) {
 	sessionKey, err := w.requireDeviceAccess()
 	if err != nil {
@@ -334,8 +334,8 @@ func (w *Workspace) CreateDevice(ctx context.Context) (wire.DeviceSummary, error
 
 	activated := false
 	if err := w.editSessionVault(ctx, sessionKey, func(sv *vault.SessionVault) (bool, error) {
-		wasEmpty := len(sv.GuestDevices) == 0
-		sv.GuestDevices = append(sv.GuestDevices, entry)
+		wasEmpty := len(sv.Devices) == 0
+		sv.Devices = append(sv.Devices, entry)
 		if sv.Auth == nil && wasEmpty {
 			sv.DeviceId = entry.Id
 			activated = true
@@ -450,8 +450,8 @@ func (w *Workspace) ImportDevices(ctx context.Context, input wire.DeviceImportRe
 	}
 	defer sv.Clear()
 	endSession := false
-	wasEmpty := len(sv.GuestDevices) == 0
-	out, err := mergeImportedDevices(&sv.GuestDevices, records, nowText, func(existing vault.DeviceEntry) error {
+	wasEmpty := len(sv.Devices) == 0
+	out, err := mergeImportedDevices(&sv.Devices, records, nowText, func(existing vault.DeviceEntry) error {
 		if sv.Auth == nil || existing.Id != sv.DeviceId {
 			return nil
 		}
@@ -510,7 +510,7 @@ func (w *Workspace) UpdateDevice(ctx context.Context, id string, input wire.Devi
 		return none, err
 	}
 	isActive := id == sv.DeviceId
-	isGuest := findDeviceIndex(sv.GuestDevices, id) >= 0
+	isGuest := findDeviceIndex(sv.Devices, id) >= 0
 	sv.Clear()
 
 	if err := w.checkActiveDeviceChangeBusy(ctx, isActive); err != nil {
@@ -538,16 +538,16 @@ func (w *Workspace) UpdateDevice(ctx context.Context, id string, input wire.Devi
 	if !w.r.cfg.Public || isGuest {
 		var summary wire.DeviceSummary
 		err := w.editSessionVault(ctx, sessionKey, func(sv *vault.SessionVault) (bool, error) {
-			idx := findDeviceIndex(sv.GuestDevices, id)
+			idx := findDeviceIndex(sv.Devices, id)
 			if idx < 0 {
 				return false, fault.NotFound
 			}
 			inUse := sv.Auth != nil && id == sv.DeviceId
-			if err := applySettings(&sv.GuestDevices[idx], inUse); err != nil {
+			if err := applySettings(&sv.Devices[idx], inUse); err != nil {
 				rawlog.Log("device change error=%s", rawlog.Error(err))
 				return false, err
 			}
-			summary = account.DeviceSummary(sv.GuestDevices[idx], id == sv.DeviceId, inUse)
+			summary = account.DeviceSummary(sv.Devices[idx], id == sv.DeviceId, inUse)
 			return true, nil
 		})
 		if err != nil {
@@ -603,8 +603,8 @@ func (w *Workspace) ActivateDevice(ctx context.Context, id string) (wire.DeviceS
 			return none, err
 		}
 		found := false
-		if idx := findDeviceIndex(peek.GuestDevices, id); idx >= 0 {
-			target = peek.GuestDevices[idx].Clone()
+		if idx := findDeviceIndex(peek.Devices, id); idx >= 0 {
+			target = peek.Devices[idx].Clone()
 			found = true
 		}
 		peek.Clear()
@@ -637,11 +637,11 @@ func (w *Workspace) ActivateDevice(ctx context.Context, id string) (wire.DeviceS
 	}
 	defer sv.Clear()
 	if !w.r.cfg.Public {
-		idx := findDeviceIndex(sv.GuestDevices, id)
+		idx := findDeviceIndex(sv.Devices, id)
 		if idx < 0 {
 			return none, fault.NotFound
 		}
-		target = sv.GuestDevices[idx].Clone()
+		target = sv.Devices[idx].Clone()
 	}
 	if id == sv.DeviceId {
 		anch := ""
@@ -746,11 +746,11 @@ func (w *Workspace) DeleteDevices(ctx context.Context, ids []string) error {
 
 	if anch == "" && w.r.cfg.Public {
 		return w.editSessionVault(ctx, sessionKey, func(sv *vault.SessionVault) (bool, error) {
-			kept, deleted := filterDevices(sv.GuestDevices, idSet)
+			kept, deleted := filterDevices(sv.Devices, idSet)
 			if deleted != len(idSet) {
 				return false, fault.NotFound
 			}
-			sv.GuestDevices = kept
+			sv.Devices = kept
 			if idSet[sv.DeviceId] {
 				if len(kept) > 0 {
 					sv.DeviceId = kept[0].Id
@@ -798,7 +798,7 @@ func (w *Workspace) deletePublicAccountDevices(ctx context.Context, anch, active
 	return w.saveAccountVault(ctx, anch, innerKey, av)
 }
 
-// deleteLocalDevices removes devices from sessionVault.GuestDevices and clears matching LastDeviceId references
+// deleteLocalDevices removes devices from sessionVault.Devices and clears matching LastDeviceId references
 // across all local accounts atomically. Callers must hold w.apple, which serializes all local AccountVault updates.
 func (w *Workspace) deleteLocalDevices(ctx context.Context, sessionKey []byte, idSet map[string]bool) error {
 	w.sessionVaultMu.Lock()
@@ -811,11 +811,11 @@ func (w *Workspace) deleteLocalDevices(ctx context.Context, sessionKey []byte, i
 	if sv.Auth != nil && idSet[sv.DeviceId] {
 		return fault.DeviceInUse
 	}
-	kept, deleted := filterDevices(sv.GuestDevices, idSet)
+	kept, deleted := filterDevices(sv.Devices, idSet)
 	if deleted != len(idSet) {
 		return fault.NotFound
 	}
-	sv.GuestDevices = kept
+	sv.Devices = kept
 	if sv.Auth == nil && idSet[sv.DeviceId] {
 		sv.DeviceId = ""
 	}

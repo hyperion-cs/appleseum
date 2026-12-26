@@ -256,7 +256,7 @@ func TestDrmAutoEnrollmentPersistenceAndSkipReFetch(t *testing.T) {
 		t.Fatalf("unexpected DRM keyring list: %+v", list.Items)
 	}
 
-	// Logout + explicit relogin keeps existing generations and merges any rotated generation.
+	// Logout + explicit relogin keeps existing key without calling Apple again.
 	h.request(t, "POST", "/api/logout", nil, 204, nil)
 	h.request(t, "GET", "/api/drm-keys", nil, 200, &list)
 	if len(list.Items) != 1 || list.Items[0].Current {
@@ -265,6 +265,14 @@ func TestDrmAutoEnrollmentPersistenceAndSkipReFetch(t *testing.T) {
 
 	backend.setKeys([]applekit.FairPlayKey{{KeyId: 6, ModelKey: [16]byte{0x66}}})
 	h.login(t, "200001")
+	time.Sleep(50 * time.Millisecond)
+	h.request(t, "GET", "/api/profile", nil, 200, &profile)
+	if backend.fetches.Load() != 1 || !slices.Equal(profile.Drm.KeyIds, []int64{5, 12}) {
+		t.Fatalf("expected relogin to reuse existing DRM key without refetch, fetches=%d keyIds=%v", backend.fetches.Load(), profile.Drm.KeyIds)
+	}
+
+	// Explicit manual retry fetches and merges rotated generation.
+	h.request(t, "POST", "/api/drm-keys/retry", nil, 202, nil)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		h.request(t, "GET", "/api/profile", nil, 200, &profile)
@@ -274,7 +282,7 @@ func TestDrmAutoEnrollmentPersistenceAndSkipReFetch(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	if backend.fetches.Load() != 2 || !slices.Equal(profile.Drm.KeyIds, []int64{5, 6, 12}) {
-		t.Fatalf("expected relogin to refresh and merge rotated DRM key, fetches=%d keyIds=%v", backend.fetches.Load(), profile.Drm.KeyIds)
+		t.Fatalf("expected manual retry to refresh and merge rotated DRM key, fetches=%d keyIds=%v", backend.fetches.Load(), profile.Drm.KeyIds)
 	}
 }
 
@@ -494,7 +502,33 @@ func TestDrmPublicSessionIsolationAndLogoutCleanup(t *testing.T) {
 		}
 	}
 
-	// Logout in public mode wipes session A's DRM keys cleanly while session B retains its own key.
+	// Wait for both A and B background DRM fetches to settle before snapshotting fetch count.
+	deadlineSettle := time.Now().Add(3 * time.Second)
+	for {
+		var pA, pB wire.ProfileSummary
+		reqA("GET", "/api/profile", nil, 200, &pA)
+		reqProfB, _ := http.NewRequest("GET", h1.http.URL+"/api/profile", nil)
+		reqProfB.Header.Set("X-Session-Key", sessionKeyB)
+		respProfB, err := clientB.Do(reqProfB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.NewDecoder(respProfB.Body).Decode(&pB); err != nil {
+			respProfB.Body.Close()
+			t.Fatal(err)
+		}
+		respProfB.Body.Close()
+		if pA.Drm.Status == wire.DrmReady && pB.Drm.Status == wire.DrmReady {
+			break
+		}
+		if time.Now().After(deadlineSettle) {
+			t.Fatalf("timed out waiting for A/B DRM ready: A=%+v B=%+v", pA.Drm, pB.Drm)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Logout in public mode wipes session A's vault cleanly while AccountVault keeps A's DRM keys.
+	fetchesBeforeRelogin := backend.fetches.Load()
 	reqA("POST", "/api/logout", nil, 204, nil)
 	conn, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
 	if err != nil {
@@ -508,6 +542,61 @@ func TestDrmPublicSessionIsolationAndLogoutCleanup(t *testing.T) {
 	var nullCount int
 	if err := conn.QueryRow("SELECT count(*) FROM sessions WHERE id!='local' AND vault IS NULL AND expires_at=0").Scan(&nullCount); err != nil || nullCount != 1 {
 		t.Fatalf("expected 1 logged-out public session with vault=NULL, got %d (%v)", nullCount, err)
+	}
+
+	// Re-logging into account A on a fresh browser session retains both own and imported keys without extra fetch.
+	jarC, _ := cookiejar.New(nil)
+	clientC := &http.Client{Jar: jarC, Timeout: 5 * time.Second}
+	sessionKeyC := "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+	hC := &harness{http: h1.http, client: clientC}
+	var stateC wire.State
+	hC.request(t, "GET", "/api/state", nil, 200, &stateC)
+	hC.csrf = stateC.Csrf
+	rawC1, _ := json.Marshal(wire.LoginRequest{Email: "500001@example.test", Password: "password-marker"})
+	reqLoginC1, _ := http.NewRequest("POST", h1.http.URL+"/api/login", bytes.NewReader(rawC1))
+	reqLoginC1.Header.Set("Content-Type", "application/json")
+	reqLoginC1.Header.Set("X-CSRF-Token", hC.csrf)
+	reqLoginC1.Header.Set("X-Session-Key", sessionKeyC)
+	respLoginC1, err := clientC.Do(reqLoginC1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respLoginC1.Body.Close()
+	if respLoginC1.StatusCode != 401 {
+		t.Fatalf("relogin C step 1 status=%d want 401", respLoginC1.StatusCode)
+	}
+	rawC, _ := json.Marshal(wire.LoginRequest{Email: "500001@example.test", Password: "password-marker", Code: "123456"})
+	reqLoginC, _ := http.NewRequest("POST", h1.http.URL+"/api/login", bytes.NewReader(rawC))
+	reqLoginC.Header.Set("Content-Type", "application/json")
+	reqLoginC.Header.Set("X-CSRF-Token", hC.csrf)
+	reqLoginC.Header.Set("X-Session-Key", sessionKeyC)
+	respLoginC, err := clientC.Do(reqLoginC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respLoginC.Body.Close()
+	if respLoginC.StatusCode != 200 {
+		t.Fatalf("relogin C status=%d want 200", respLoginC.StatusCode)
+	}
+	var listC wire.DrmKeyList
+	reqListC, _ := http.NewRequest("GET", h1.http.URL+"/api/drm-keys", nil)
+	reqListC.Header.Set("X-Session-Key", sessionKeyC)
+	respListC, err := clientC.Do(reqListC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer respListC.Body.Close()
+	if respListC.StatusCode != 200 {
+		t.Fatalf("GET /api/drm-keys C: got %d want 200", respListC.StatusCode)
+	}
+	if err := json.NewDecoder(respListC.Body).Decode(&listC); err != nil {
+		t.Fatal(err)
+	}
+	if len(listC.Items) != 1 || listC.Items[0].Dsid != "500001" || !slices.Equal(listC.Items[0].KeyIds, []int64{5, 9, 12}) {
+		t.Fatalf("expected relogged account A to retain merged key generations [5 9 12], got %+v", listC.Items)
+	}
+	if backend.fetches.Load() != fetchesBeforeRelogin {
+		t.Fatalf("relogging into account A triggered unexpected DRM fetch: before=%d after=%d", fetchesBeforeRelogin, backend.fetches.Load())
 	}
 }
 
@@ -666,12 +755,22 @@ func TestDrmUpgradeAutoFetchOnPublicUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pubSv.DrmKeys = nil
-	newPubSealed, err := vault.SealSessionVault(keyBytes, pubId, pubSv)
+	innerKey := pubSv.Auth.AvInnerKey
+	anch := pubSv.Auth.AccountAnch
+	var avSealed []byte
+	if err := conn.QueryRow("SELECT vault FROM accounts WHERE anch=?", anch).Scan(&avSealed); err != nil {
+		t.Fatal(err)
+	}
+	av, err := vault.OpenAccountVault(innerKey, anch, avSealed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec("UPDATE sessions SET vault=? WHERE id=?", newPubSealed, pubId); err != nil {
+	av.DrmKeys = nil
+	newAvSealed, err := vault.SealAccountVault(innerKey, anch, av)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE accounts SET vault=? WHERE anch=?", newAvSealed, anch); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close()
@@ -721,6 +820,276 @@ func TestDrmUpgradeAutoFetchOnPublicUnlock(t *testing.T) {
 	doWithKey(clientA, h3.http.URL, csrfA, "GET", "/api/profile", nil, 200, &profile)
 	if profile.Drm.Status != wire.DrmAbsent || backend.fetches.Load() != 2 {
 		t.Fatalf("deleted public key was re-fetched after restart: status=%+v fetches=%d", profile.Drm, backend.fetches.Load())
+	}
+}
+
+func TestDrmPublicCrossBrowserSharingAndDeleteStatusSync(t *testing.T) {
+	dir := t.TempDir()
+	backend := newDrmAppleBackend()
+	h := launchDrmHarness(t, dir, true, backend)
+	defer h.close()
+
+	newBrowser := func(sessionKey string) (*http.Client, string, func(string, string, any, int, any)) {
+		t.Helper()
+		jar, _ := cookiejar.New(nil)
+		client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+		hb := &harness{http: h.http, client: client}
+		var state wire.State
+		hb.request(t, "GET", "/api/state", nil, 200, &state)
+		req := func(method, path string, body any, want int, out any) {
+			t.Helper()
+			var rBody *bytes.Reader
+			if body != nil {
+				raw, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rBody = bytes.NewReader(raw)
+			} else {
+				rBody = bytes.NewReader(nil)
+			}
+			httpReq, _ := http.NewRequest(method, h.http.URL+path, rBody)
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.Header.Set("X-CSRF-Token", hb.csrf)
+			if hb.csrf == "" {
+				httpReq.Header.Set("X-CSRF-Token", state.Csrf)
+			}
+			httpReq.Header.Set("X-Session-Key", sessionKey)
+			resp, err := client.Do(httpReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Fatalf("%s %s: got %d want %d", method, path, resp.StatusCode, want)
+			}
+			if out != nil {
+				if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return client, state.Csrf, req
+	}
+
+	waitReady := func(req func(string, string, any, int, any)) wire.ProfileSummary {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			var p wire.ProfileSummary
+			req("GET", "/api/profile", nil, 200, &p)
+			if p.Drm.Status == wire.DrmReady {
+				return p
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for DRM ready: %+v", p.Drm)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	_, _, reqA := newBrowser("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	reqA("POST", "/api/login", wire.LoginRequest{Email: "710001@example.test", Password: "pw"}, 401, nil)
+	reqA("POST", "/api/login", wire.LoginRequest{Email: "710001@example.test", Password: "pw", Code: "123456"}, 200, nil)
+	waitReady(reqA)
+	if backend.fetches.Load() != 1 {
+		t.Fatalf("expected 1 fetch on browser A login, got %d", backend.fetches.Load())
+	}
+
+	foreignSecret := account.DrmKeySecret{
+		Dsid: 710_999,
+		User: 0x0a0b0c0d,
+		Keys: []account.DrmKeyModel{{KeyId: 11, ModelKey: testModelKey()}},
+	}
+	foreignToken, _, err := account.EncodePortableDrmKey(foreignSecret, "Friend Key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqA("POST", "/api/drm-keys/import", wire.DrmKeyImportRequest{Data: foreignToken}, 200, nil)
+
+	// Browser B logs into the same account: no extra fetch, sees both keys immediately.
+	_, _, reqB := newBrowser("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")
+	reqB("POST", "/api/login", wire.LoginRequest{Email: "710001@example.test", Password: "pw"}, 401, nil)
+	reqB("POST", "/api/login", wire.LoginRequest{Email: "710001@example.test", Password: "pw", Code: "123456"}, 200, nil)
+	waitReady(reqB)
+	var listB wire.DrmKeyList
+	reqB("GET", "/api/drm-keys", nil, 200, &listB)
+	if len(listB.Items) != 2 || backend.fetches.Load() != 1 {
+		t.Fatalf("browser B expected 2 shared keys with 1 fetch, got items=%+v fetches=%d", listB.Items, backend.fetches.Load())
+	}
+
+	// Browser B deletes account's own key: Browser A immediately sees absent (not stale ready).
+	reqB("DELETE", "/api/drm-keys/710001", nil, 204, nil)
+	var profileA wire.ProfileSummary
+	reqA("GET", "/api/profile", nil, 200, &profileA)
+	if profileA.Drm.Status != wire.DrmAbsent {
+		t.Fatalf("browser A reported stale DRM status after B deleted key: %+v", profileA.Drm)
+	}
+
+	// Browser C logs into the same account later: tombstone prevents auto-fetch.
+	_, _, reqC := newBrowser("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
+	reqC("POST", "/api/login", wire.LoginRequest{Email: "710001@example.test", Password: "pw"}, 401, nil)
+	reqC("POST", "/api/login", wire.LoginRequest{Email: "710001@example.test", Password: "pw", Code: "123456"}, 200, nil)
+	time.Sleep(50 * time.Millisecond)
+	var profileC wire.ProfileSummary
+	reqC("GET", "/api/profile", nil, 200, &profileC)
+	if profileC.Drm.Status != wire.DrmAbsent || backend.fetches.Load() != 1 {
+		t.Fatalf("browser C bypassed tombstone: status=%+v fetches=%d", profileC.Drm, backend.fetches.Load())
+	}
+}
+
+func TestDrmPublicLazyMigrationFromSessionVault(t *testing.T) {
+	dir := t.TempDir()
+	backend := newDrmAppleBackend()
+	sessionKey := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	doWithKey := func(client *http.Client, baseUrl, csrf, key, method, path string, body any, want int, out any) {
+		t.Helper()
+		var rBody *bytes.Reader
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rBody = bytes.NewReader(raw)
+		} else {
+			rBody = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, baseUrl+path, rBody)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("X-Session-Key", key)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: got %d want %d", method, path, resp.StatusCode, want)
+		}
+		if out != nil {
+			if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	h1 := launchDrmHarness(t, dir, true, backend)
+	doWithKey(h1.client, h1.http.URL, h1.csrf, sessionKey, "POST", "/api/login", wire.LoginRequest{Email: "720001@example.test", Password: "pw"}, 401, nil)
+	doWithKey(h1.client, h1.http.URL, h1.csrf, sessionKey, "POST", "/api/login", wire.LoginRequest{Email: "720001@example.test", Password: "pw", Code: "123456"}, 200, nil)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var p wire.ProfileSummary
+		doWithKey(h1.client, h1.http.URL, h1.csrf, sessionKey, "GET", "/api/profile", nil, 200, &p)
+		if p.Drm.Status == wire.DrmReady {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for DRM ready: %+v", p.Drm)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	clientA, csrfA := h1.client, h1.csrf
+	h1.close()
+
+	// Move DRM keys back into SessionVault and clear AccountVault.DrmKeys to simulate a live v1.3.1 session.
+	conn, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pubId string
+	var pubSealed []byte
+	if err := conn.QueryRow("SELECT id,vault FROM sessions WHERE id!='local' AND vault IS NOT NULL LIMIT 1").Scan(&pubId, &pubSealed); err != nil {
+		t.Fatal(err)
+	}
+	keyBytes, err := base64.RawURLEncoding.DecodeString(sessionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubSv, err := vault.OpenSessionVault(keyBytes, pubId, pubSealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anch := pubSv.Auth.AccountAnch
+	innerKey := pubSv.Auth.AvInnerKey
+	var avSealed []byte
+	if err := conn.QueryRow("SELECT vault FROM accounts WHERE anch=?", anch).Scan(&avSealed); err != nil {
+		t.Fatal(err)
+	}
+	av, err := vault.OpenAccountVault(innerKey, anch, avSealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubSv.DrmKeys = av.DrmKeys
+	av.DrmKeys = nil
+	pubSv.DrmKeys = append(pubSv.DrmKeys, vault.DrmKeyEntry{
+		Dsid:      720_999,
+		UserId:    0x11223344,
+		Label:     "Legacy Imported",
+		Source:    wire.DrmSourceImported,
+		Keys:      []vault.DrmKeyModel{{KeyId: 9, ModelKey: testModelKey()}},
+		UpdatedAt: "2026-12-23T00:00:00Z",
+	})
+	newAvSealed, err := vault.SealAccountVault(innerKey, anch, av)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPubSealed, err := vault.SealSessionVault(keyBytes, pubId, pubSv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE accounts SET vault=? WHERE anch=?", newAvSealed, anch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE sessions SET vault=? WHERE id=?", newPubSealed, pubId); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	h2 := launchDrmHarness(t, dir, true, backend)
+	defer h2.close()
+	var listA wire.DrmKeyList
+	doWithKey(clientA, h2.http.URL, csrfA, sessionKey, "GET", "/api/drm-keys", nil, 200, &listA)
+	if len(listA.Items) != 2 || backend.fetches.Load() != 1 {
+		t.Fatalf("lazy migration failed: items=%+v fetches=%d", listA.Items, backend.fetches.Load())
+	}
+
+	// Verify DB state: sessions.vault DrmKeys cleared, accounts.vault DrmKeys populated.
+	conn2, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close()
+	if err := conn2.QueryRow("SELECT vault FROM sessions WHERE id=?", pubId).Scan(&pubSealed); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn2.QueryRow("SELECT vault FROM accounts WHERE anch=?", anch).Scan(&avSealed); err != nil {
+		t.Fatal(err)
+	}
+	checkSv, err := vault.OpenSessionVault(keyBytes, pubId, pubSealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAv, err := vault.OpenAccountVault(innerKey, anch, avSealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checkSv.DrmKeys) != 0 || len(checkAv.DrmKeys) != 2 {
+		t.Fatalf("expected sv.DrmKeys cleared and av.DrmKeys=2, got sv=%d av=%d", len(checkSv.DrmKeys), len(checkAv.DrmKeys))
+	}
+
+	// Second browser logging into the same account immediately sees both migrated keys.
+	jarB, _ := cookiejar.New(nil)
+	clientB := &http.Client{Jar: jarB, Timeout: 5 * time.Second}
+	keyB := "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+	hB := &harness{http: h2.http, client: clientB}
+	var stateB wire.State
+	hB.request(t, "GET", "/api/state", nil, 200, &stateB)
+	doWithKey(clientB, h2.http.URL, stateB.Csrf, keyB, "POST", "/api/login", wire.LoginRequest{Email: "720001@example.test", Password: "pw"}, 401, nil)
+	doWithKey(clientB, h2.http.URL, stateB.Csrf, keyB, "POST", "/api/login", wire.LoginRequest{Email: "720001@example.test", Password: "pw", Code: "123456"}, 200, nil)
+	var listB wire.DrmKeyList
+	doWithKey(clientB, h2.http.URL, stateB.Csrf, keyB, "GET", "/api/drm-keys", nil, 200, &listB)
+	if len(listB.Items) != 2 || backend.fetches.Load() != 1 {
+		t.Fatalf("browser B expected 2 migrated keys with 1 fetch, got items=%+v fetches=%d", listB.Items, backend.fetches.Load())
 	}
 }
 

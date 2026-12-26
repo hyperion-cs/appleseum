@@ -12,6 +12,8 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit"
 
 	"appleseum/backend/internal/fault"
+	"appleseum/backend/internal/vault"
+	"appleseum/backend/internal/wire"
 )
 
 func syntheticIdmsRecord() []byte {
@@ -140,5 +142,28 @@ func TestDecodePortableDevicesNormalizesOsAndRejectsExcludedModels(t *testing.T)
 		if _, err := DecodePortableDevices(string(raw)); !errors.Is(err, fault.InvalidDeviceData) {
 			t.Fatalf("expected InvalidDeviceData for excluded model %+v, got %v", tc, err)
 		}
+	}
+}
+
+func TestDeviceSummaryProvisioning(t *testing.T) {
+	base, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := DeviceSummary(vault.DeviceEntry{Id: "d1", Record: base}, false, false).Provisioning; got != wire.DeviceProvisioningNone {
+		t.Fatalf("unprovisioned = %q, want %q", got, wire.DeviceProvisioningNone)
+	}
+
+	idmsOnly := base
+	idmsOnly.IdmsGeneration = 2
+	idmsOnly.Idms = syntheticIdmsRecord()
+	if got := DeviceSummary(vault.DeviceEntry{Id: "d2", Record: idmsOnly}, false, false).Provisioning; got != wire.DeviceProvisioningIdms {
+		t.Fatalf("idms only = %q, want %q", got, wire.DeviceProvisioningIdms)
+	}
+
+	full := idmsOnly
+	full.Amd = make([]byte, 64)
+	if got := DeviceSummary(vault.DeviceEntry{Id: "d3", Record: full}, false, false).Provisioning; got != wire.DeviceProvisioningFull {
+		t.Fatalf("idms+amd = %q, want %q", got, wire.DeviceProvisioningFull)
 	}
 }

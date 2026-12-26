@@ -41,7 +41,7 @@ func storedDeviceRecord(t *testing.T, dir string) applekit.DeviceRecord {
 		t.Fatal("local session vault missing")
 	}
 	defer sv.Clear()
-	for _, entry := range sv.GuestDevices {
+	for _, entry := range sv.Devices {
 		if entry.Id == sv.DeviceId {
 			return entry.Clone().Record
 		}
@@ -101,7 +101,7 @@ func seedDevice(t *testing.T, dir string, settings applekit.DeviceSettings) appl
 	deviceId := db.NewId()
 	sv := vault.SessionVault{
 		DeviceId: deviceId,
-		GuestDevices: []vault.DeviceEntry{{
+		Devices: []vault.DeviceEntry{{
 			Id:        deviceId,
 			Record:    *seed.record,
 			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
@@ -143,7 +143,7 @@ func storedDeviceProfile(t *testing.T, dir string) applekit.DeviceProfile {
 func assertNoStoredDevice(t *testing.T, dir string) {
 	t.Helper()
 	sv, ok := localSessionVault(t, dir)
-	if ok && (len(sv.GuestDevices) > 0 || sv.DeviceId != "") {
+	if ok && (len(sv.Devices) > 0 || sv.DeviceId != "") {
 		t.Fatalf("unexpected guest device state: %+v", sv)
 	}
 	var count int

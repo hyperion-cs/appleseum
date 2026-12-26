@@ -426,7 +426,7 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 		}
 
 		sv := vault.SessionVault{
-			GuestDevices: localGuestDevices,
+			Devices: localGuestDevices,
 		}
 		if len(s.secrets) > 0 {
 			legacySec, err := vault.OpenLegacySecrets(localKey, s.id, s.secrets)
@@ -498,7 +498,7 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 		}
 
 		var sealedSv []byte
-		if sv.Auth != nil || len(sv.DrmKeys) > 0 || len(sv.GuestDevices) > 0 || sv.DeviceId != "" {
+		if sv.Auth != nil || len(sv.DrmKeys) > 0 || len(sv.Devices) > 0 || sv.DeviceId != "" {
 			sealedSv, err = vault.SealSessionVault(localKey, LocalSessionId, sv)
 			if err != nil {
 				sv.Clear()

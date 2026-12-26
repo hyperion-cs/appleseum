@@ -166,6 +166,7 @@ func main() {
 		{reflect.TypeFor[wire.PortableManifestStatus](), union(wire.PortableManifestStatuses)},
 		{reflect.TypeFor[wire.DrmKeyStatus](), union(wire.DrmKeyStatuses)},
 		{reflect.TypeFor[wire.DrmKeySource](), union(wire.DrmKeySources)},
+		{reflect.TypeFor[wire.DeviceProvisioning](), union(wire.DeviceProvisionings)},
 		{reflect.TypeFor[wire.FilePrivacy](), union(wire.FilePrivacies)},
 		{reflect.TypeFor[wire.PreflightFairPlay](), union(wire.PreflightFairPlays)},
 		{reflect.TypeFor[wire.PreflightSignature](), union(wire.PreflightSignatures)},

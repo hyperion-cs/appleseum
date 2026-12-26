@@ -185,18 +185,18 @@ func TestMigrateV12ToV13Local(t *testing.T) {
 	if sv.DeviceId != "dev-1" {
 		t.Fatalf("sv.DeviceId = %q, want dev-1", sv.DeviceId)
 	}
-	if len(sv.GuestDevices) != 3 {
-		t.Fatalf("sv.GuestDevices len = %d, want 3: %+v", len(sv.GuestDevices), sv.GuestDevices)
+	if len(sv.Devices) != 3 {
+		t.Fatalf("sv.Devices len = %d, want 3: %+v", len(sv.Devices), sv.Devices)
 	}
 	if find := func(id string) bool {
-		for _, d := range sv.GuestDevices {
+		for _, d := range sv.Devices {
 			if d.Id == id {
 				return true
 			}
 		}
 		return false
 	}; !find("dev-1") || !find("dev-spare") || !find("dev-guest") {
-		t.Fatalf("sv.GuestDevices missing dev-1, dev-spare or dev-guest: %+v", sv.GuestDevices)
+		t.Fatalf("sv.Devices missing dev-1, dev-spare or dev-guest: %+v", sv.Devices)
 	}
 	if sv.Auth == nil || sv.Auth.Password != "secret-pass" || sv.Auth.PasswordToken != "tok-123" || sv.Auth.Dsid != "123456789" {
 		t.Fatalf("unexpected sv.Auth: %+v", sv.Auth)
@@ -368,7 +368,7 @@ func TestMigrateV12ToV13Public(t *testing.T) {
 	}
 
 	// Verify signed-out local upgrade with an account-owned device clears sv.DeviceId,
-	// while keeping all local devices in sv.GuestDevices and setting av.LastDeviceId.
+	// while keeping all local devices in sv.Devices and setting av.LastDeviceId.
 	t.Run("signed out account-owned device resets DeviceId", func(t *testing.T) {
 		dir2 := t.TempDir()
 		localKey2, _ := seedV12Database(t, dir2, false)
@@ -398,8 +398,8 @@ func TestMigrateV12ToV13Public(t *testing.T) {
 		if sv2.DeviceId != "" {
 			t.Fatalf("signed-out account-owned DeviceId should be cleared, got %q", sv2.DeviceId)
 		}
-		if len(sv2.GuestDevices) != 3 {
-			t.Fatalf("expected 3 local devices in pool, got %+v", sv2.GuestDevices)
+		if len(sv2.Devices) != 3 {
+			t.Fatalf("expected 3 local devices in pool, got %+v", sv2.Devices)
 		}
 		accounts2, err := d2.ListAccounts(context.Background())
 		if err != nil {
@@ -528,7 +528,7 @@ func TestMigrateV11ToV13NormalizesUnsupportedDevices(t *testing.T) {
 	}
 
 	byId := map[string]vault.DeviceEntry{}
-	for _, dev := range sv.GuestDevices {
+	for _, dev := range sv.Devices {
 		byId[dev.Id] = dev
 	}
 	accounts, err := d.ListAccounts(ctx)
@@ -553,7 +553,7 @@ func TestMigrateV11ToV13NormalizesUnsupportedDevices(t *testing.T) {
 	if d178.Record.Settings.Model != "Mac17,8" || d178.Record.Settings.OsVersion != "26.5" || string(d178.Record.Uuid[:]) != string(uuid178) || string(d178.Record.Idms) != "\x01\x02" || string(d178.Record.Amd) != "\x03\x04" {
 		t.Fatalf("d178 not upgraded cleanly: %+v", d178)
 	}
-	// Unauthenticated trusted backup with supported model + old OS kept Apple state on 26.5 in GuestDevices.
+	// Unauthenticated trusted backup with supported model + old OS kept Apple state on 26.5 in sv.Devices.
 	d1410 := byId["d1410"]
 	if d1410.Record.Settings.Model != "Mac14,10" || d1410.Record.Settings.OsVersion != "26.5" || string(d1410.Record.Uuid[:]) != string(uuid1410) || string(d1410.Record.Idms) != "\x02\x03" || string(d1410.Record.Amd) != "\x0b\x0c" || d1410.Record.Storefront != "143469" {
 		t.Fatalf("d1410 trusted backup not preserved cleanly: %+v", d1410)
@@ -582,14 +582,14 @@ func TestMigrateV11ToV13NormalizesUnsupportedDevices(t *testing.T) {
 			t.Fatalf("%s not replaced cleanly: %+v", tc.id, dev)
 		}
 		if _, isGuest := func() (vault.DeviceEntry, bool) {
-			for _, g := range sv.GuestDevices {
+			for _, g := range sv.Devices {
 				if g.Id == tc.id {
 					return g, true
 				}
 			}
 			return vault.DeviceEntry{}, false
 		}(); !isGuest {
-			t.Fatalf("%s should live in GuestDevices after account_id reset", tc.id)
+			t.Fatalf("%s should live in sv.Devices after account_id reset", tc.id)
 		}
 	}
 	// Supported d15 stayed untouched in its account vault.

@@ -524,7 +524,7 @@ func TestPublicVaultGuestDevicesCrossBrowserAliasesAndCow(t *testing.T) {
 		t.Fatalf("unexpected remodeled guest device: %+v", remodeledGuest)
 	}
 
-	// Scenario 2: all GuestDevices transfer into accounts.vault on login.
+	// Scenario 2: all sessionVault.Devices transfer into accounts.vault on login.
 	one.login("person@example.test", "fixture")
 	one.request("GET", "/api/admin/devices", nil, 200, &list)
 	if len(list.Items) != 2 {

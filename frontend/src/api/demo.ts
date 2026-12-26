@@ -216,6 +216,7 @@ export function createDemo(now: () => number = Date.now) {
     deviceUuid = '7fc8d2ea-6b49-45c3-91df-8b351e92a407',
     localUser = 'appleseum',
     modelLocked = false,
+    provisioning: DeviceSummary['provisioning'] = modelLocked ? 'full' : 'none',
   ): DeviceSummary {
     const id = randomId()
     deviceLocalUsers.set(id, localUser)
@@ -229,6 +230,7 @@ export function createDemo(now: () => number = Date.now) {
       updatedAt: timestamp(),
       current,
       modelLocked,
+      provisioning,
     }
   }
 
@@ -1310,7 +1312,10 @@ export function createDemo(now: () => number = Date.now) {
         account!.signedInAt = timestamp()
         profile.passwordSaved = Boolean(value.remember)
         const currentDevice = devices.find((item) => item.current)
-        if (currentDevice) currentDevice.modelLocked = true
+        if (currentDevice) {
+          currentDevice.modelLocked = true
+          currentDevice.provisioning = 'full'
+        }
         return json(account)
       }
       case 'POST /admin/devices': {

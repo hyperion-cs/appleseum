@@ -39,17 +39,28 @@ func DeviceModelLocked(rec applekit.DeviceRecord, inUse bool) bool {
 	return inUse || rec.Provisioned()
 }
 
+func deviceProvisioning(prof applekit.DeviceProfile) wire.DeviceProvisioning {
+	if prof.IdmsProvisioned && prof.AmdProvisioned {
+		return wire.DeviceProvisioningFull
+	}
+	if prof.IdmsProvisioned || prof.AmdProvisioned {
+		return wire.DeviceProvisioningIdms
+	}
+	return wire.DeviceProvisioningNone
+}
+
 func DeviceSummary(entry vault.DeviceEntry, current, inUse bool) wire.DeviceSummary {
 	prof := applekit.DeviceProfileOf(entry.Record)
 	return wire.DeviceSummary{
-		Id:          entry.Id,
-		DeviceId:    prof.Id,
-		Guid:        prof.Guid,
-		MachineName: prof.MachineName,
-		ModelName:   applekit.DeviceModelName(prof.Settings.Model),
-		Settings:    DeviceSettings(prof.Settings),
-		UpdatedAt:   entry.UpdatedAt,
-		Current:     current,
-		ModelLocked: DeviceModelLocked(entry.Record, inUse),
+		Id:           entry.Id,
+		DeviceId:     prof.Id,
+		Guid:         prof.Guid,
+		MachineName:  prof.MachineName,
+		ModelName:    applekit.DeviceModelName(prof.Settings.Model),
+		Settings:     DeviceSettings(prof.Settings),
+		UpdatedAt:    entry.UpdatedAt,
+		Current:      current,
+		ModelLocked:  DeviceModelLocked(entry.Record, inUse),
+		Provisioning: deviceProvisioning(prof),
 	}
 }

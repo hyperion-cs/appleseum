@@ -48,8 +48,77 @@ func (w *Workspace) cancelOneTimeLocked() {
 	w.oneTime = oneTimeDrmState{}
 }
 
+func pickOneTimePoolDevice(devices []vault.DeviceEntry, preferredId string) (applekit.DeviceRecord, bool) {
+	if len(devices) == 0 {
+		return applekit.DeviceRecord{}, false
+	}
+	if preferredId != "" {
+		if idx := findDeviceIndex(devices, preferredId); idx >= 0 {
+			return cloneDeviceRecord(devices[idx].Record), true
+		}
+	}
+	bestProv := -1
+	for i := range devices {
+		if !devices[i].Record.Provisioned() {
+			continue
+		}
+		if bestProv < 0 || devices[i].UpdatedAt > devices[bestProv].UpdatedAt ||
+			(devices[i].UpdatedAt == devices[bestProv].UpdatedAt && devices[i].Id > devices[bestProv].Id) {
+			bestProv = i
+		}
+	}
+	if bestProv >= 0 {
+		return cloneDeviceRecord(devices[bestProv].Record), true
+	}
+	return cloneDeviceRecord(devices[latestDeviceIndex(devices)].Record), true
+}
+
+func (w *Workspace) selectOneTimeBaseDevice(ctx context.Context, sessionKey []byte, email string) (applekit.DeviceRecord, bool) {
+	sv, hasVault, err := w.openSessionVault(ctx, sessionKey)
+	if err != nil || !hasVault {
+		return applekit.DeviceRecord{}, false
+	}
+	defer sv.Clear()
+
+	if !w.r.cfg.Public {
+		if len(sv.Devices) == 0 {
+			return applekit.DeviceRecord{}, false
+		}
+		salt, params := w.r.db.Kdf()
+		if loginHash, outerKey, kdfErr := vault.DeriveLogin(ctx, vault.DomainLogin, email, salt, params); kdfErr == nil {
+			clear(outerKey)
+			anch, _, lookupErr := w.r.db.LookupLoginKey(ctx, loginHash)
+			clear(loginHash)
+			if lookupErr == nil {
+				if av, avErr := w.openAccountVault(ctx, anch, w.r.localKey); avErr == nil {
+					lastId := av.LastDeviceId
+					av.Clear()
+					if lastId != "" {
+						if idx := findDeviceIndex(sv.Devices, lastId); idx >= 0 {
+							return cloneDeviceRecord(sv.Devices[idx].Record), true
+						}
+					}
+				}
+			}
+		}
+		return pickOneTimePoolDevice(sv.Devices, sv.DeviceId)
+	}
+
+	if sv.Auth == nil {
+		return applekit.DeviceRecord{}, false
+	}
+	innerKey := w.innerKeyFor(sv.Auth.AvInnerKey)
+	defer clear(innerKey)
+	av, avErr := w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey)
+	if avErr != nil {
+		return applekit.DeviceRecord{}, false
+	}
+	defer av.Clear()
+	return pickOneTimePoolDevice(av.Devices, sv.DeviceId)
+}
+
 // OneTimeDrmLogin authenticates an Apple ID on an isolated in-memory device store
-// strictly to extract and save its FairPlay DRM keys into sessionVault.
+// strictly to extract and save its FairPlay DRM keys into the keyring.
 func (w *Workspace) OneTimeDrmLogin(ctx context.Context, input wire.OneTimeDrmLoginRequest) (wire.DrmKeySummary, error) {
 	sessionKey := w.sessionKey()
 	defer clear(sessionKey)
@@ -92,29 +161,7 @@ func (w *Workspace) OneTimeDrmLogin(ctx context.Context, input wire.OneTimeDrmLo
 		attemptEpoch = w.oneTimeEpoch
 		w.mu.Unlock()
 
-		var baseRec applekit.DeviceRecord
-		hasBase := false
-		if sv, hasVault, err := w.openSessionVault(ctx, sessionKey); err == nil && hasVault {
-			if !w.r.cfg.Public {
-				if sv.DeviceId != "" {
-					if idx := findDeviceIndex(sv.GuestDevices, sv.DeviceId); idx >= 0 {
-						baseRec = cloneDeviceRecord(sv.GuestDevices[idx].Record)
-						hasBase = true
-					}
-				}
-			} else if sv.Auth != nil {
-				innerKey := w.innerKeyFor(sv.Auth.AvInnerKey)
-				if av, avErr := w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey); avErr == nil {
-					if idx := findDeviceIndex(av.Devices, sv.DeviceId); idx >= 0 {
-						baseRec = cloneDeviceRecord(av.Devices[idx].Record)
-						hasBase = true
-					}
-					av.Clear()
-				}
-				clear(innerKey)
-			}
-			sv.Clear()
-		}
+		baseRec, hasBase := w.selectOneTimeBaseDevice(ctx, sessionKey, email)
 		if !hasBase {
 			var genErr error
 			baseRec, genErr = applekit.NewDeviceRecord()

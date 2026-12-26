@@ -192,11 +192,11 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 		return fault.SignInRequired
 	}
 	if !w.r.cfg.Public {
-		idx := findDeviceIndex(sv.GuestDevices, deviceId)
+		idx := findDeviceIndex(sv.Devices, deviceId)
 		if idx < 0 {
 			return applekit.ErrSessionExpired
 		}
-		deviceRec = cloneDeviceRecord(sv.GuestDevices[idx].Record)
+		deviceRec = cloneDeviceRecord(sv.Devices[idx].Record)
 	}
 	store := newMemoryDeviceStore(deviceRec, true)
 	defer store.Clear()
@@ -291,8 +291,8 @@ func (w *Workspace) saveAfterCall(ctx context.Context, sessionKey []byte, anch s
 	sv.Auth.Parameters = params
 	nowText := time.Now().UTC().Format(time.RFC3339)
 	if !w.r.cfg.Public {
-		if idx := findDeviceIndex(sv.GuestDevices, deviceId); idx >= 0 {
-			mergeDeviceAt(sv.GuestDevices, idx, store, nowText)
+		if idx := findDeviceIndex(sv.Devices, deviceId); idx >= 0 {
+			mergeDeviceAt(sv.Devices, idx, store, nowText)
 		}
 		if err := w.saveSessionVault(ctx, sessionKey, sv); err != nil {
 			return err
