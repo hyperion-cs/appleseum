@@ -49,6 +49,7 @@ type Workspace struct {
 	accountCancel context.CancelFunc
 	login         loginState
 	stage         *loginStage
+	pendingNew    *pendingNewDevice
 	catalog       catalogState
 	drm           drmState
 	oneTime       oneTimeDrmState
@@ -62,6 +63,11 @@ type Workspace struct {
 	transport   *http.Client
 	requests    int
 	lastRequest time.Time
+}
+
+type pendingNewDevice struct {
+	id     string
+	record applekit.DeviceRecord
 }
 
 type loginState struct {
@@ -191,7 +197,17 @@ func (w *Workspace) release() {
 		w.transport.CloseIdleConnections()
 	}
 	w.clearLoginStageLocked()
+	w.clearPendingNewLocked()
 	w.cancelOneTimeLocked()
+}
+
+// Requires mu.
+func (w *Workspace) clearPendingNewLocked() {
+	if w.pendingNew != nil {
+		clear(w.pendingNew.record.Idms)
+		clear(w.pendingNew.record.Amd)
+		w.pendingNew = nil
+	}
 }
 
 // Requires mu.
@@ -209,6 +225,7 @@ func (w *Workspace) clearAccountStateLocked() {
 	w.drm.lastStatus = ""
 	w.drm.lastError = ""
 	w.clearLoginStageLocked()
+	w.clearPendingNewLocked()
 	w.cancelOneTimeLocked()
 }
 
@@ -241,6 +258,22 @@ func (w *Workspace) saveSessionVault(ctx context.Context, key []byte, sv vault.S
 		return err
 	}
 	return w.r.db.WriteSessionVault(ctx, w.Id, sealed)
+}
+
+// Requires sessionVaultMu.
+func (w *Workspace) endSessionVaultLocked(ctx context.Context, sessionKey []byte, sv vault.SessionVault) error {
+	sealedSv, err := vault.SealSessionVault(sessionKey, w.Id, sv)
+	if err != nil {
+		return err
+	}
+	if err := w.r.db.UpdateSessionVaultAndCancel(ctx, w.Id, sealedSv); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	w.accountCancel()
+	w.clearAccountStateLocked()
+	w.mu.Unlock()
+	return nil
 }
 
 func (w *Workspace) editSessionVault(ctx context.Context, key []byte, fn func(*vault.SessionVault) (save bool, err error)) error {
@@ -365,13 +398,27 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), lo
 			return nil, false, openErr
 		}
 		if hasVault && sv.Auth != nil {
-			innerKey := w.innerKeyFor(sv.Auth.AvInnerKey)
-			av, avErr := w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey)
-			deviceExists := avErr == nil && hasDevice(av.Devices, sv.DeviceId)
-			av.Clear()
+			var innerKey []byte
+			var deviceExists bool
+			var avErr error
+			if !w.r.cfg.Public {
+				deviceExists = hasDevice(sv.GuestDevices, sv.DeviceId)
+				if deviceExists {
+					innerKey = append([]byte(nil), w.r.localKey...)
+				}
+			} else {
+				innerKey = w.innerKeyFor(sv.Auth.AvInnerKey)
+				var av vault.AccountVault
+				av, avErr = w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey)
+				deviceExists = avErr == nil && hasDevice(av.Devices, sv.DeviceId)
+				av.Clear()
+			}
 			if !deviceExists && (avErr == nil || fault.Is(avErr, fault.NotFound)) {
 				clear(innerKey)
 				sv.ClearAuth(w.r.cfg.Public)
+				if !w.r.cfg.Public {
+					sv.DeviceId = ""
+				}
 				saveErr := w.saveSessionVault(ctx, key, sv)
 				sv.Clear()
 				if saveErr != nil {
@@ -489,8 +536,10 @@ func (w *Workspace) sessionKey() []byte {
 
 func (w *Workspace) State(ctx context.Context, locked bool) (wire.State, error) {
 	cfg := w.r.cfg
+	actor := Actor{Public: cfg.Public, Shared: cfg.SharedLibrary}
+	var accountSummary *wire.Account
 	w.mu.Lock()
-	identity := w.identity
+	actor.Service = w.service
 	state := wire.State{
 		Csrf:          w.csrf,
 		SessionLocked: locked,
@@ -501,6 +550,14 @@ func (w *Workspace) State(ctx context.Context, locked bool) (wire.State, error) 
 	if !locked {
 		state.Auth = wire.Auth{State: w.login.state(), Busy: w.login.busy || w.stagePending(), Error: w.login.err}
 		state.Catalog = wire.Catalog{Status: w.catalog.status, Progress: w.catalog.progress, Error: w.catalog.err}
+		if w.identity != nil {
+			actor.Owner = w.identity.Anch
+			actor.Dsid = w.identity.Dsid
+			actor.Login = w.identity.Login
+			actor.SignedIn = true
+			summary := AccountSummary(*w.identity)
+			accountSummary = &summary
+		}
 	}
 	w.mu.Unlock()
 	var err error
@@ -514,15 +571,9 @@ func (w *Workspace) State(ctx context.Context, locked bool) (wire.State, error) 
 	if locked {
 		return state, nil
 	}
-	actor := Actor{Service: state.Mode.Service, Public: cfg.Public, Shared: cfg.SharedLibrary}
-	if identity != nil {
-		actor.Owner = identity.Anch
-		actor.Dsid = identity.Dsid
-		actor.Login = identity.Login
-		actor.SignedIn = true
-		summary := AccountSummary(*identity)
-		state.Account = &summary
-		if state.Catalog.Cached, err = w.r.db.HasCatalog(ctx, identity.Anch); err != nil {
+	if accountSummary != nil {
+		state.Account = accountSummary
+		if state.Catalog.Cached, err = w.r.db.HasCatalog(ctx, actor.Owner); err != nil {
 			return state, err
 		}
 	}

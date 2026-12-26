@@ -89,6 +89,9 @@ func New(ctx context.Context, cfg Config, s *db.Db, lib *library.Service) (*Regi
 		err = s.EnsureLocalSession(ctx, account.RandomToken())
 	}
 	if err == nil {
+		err = r.migrateLocalDevicePool(ctx)
+	}
+	if err == nil {
 		r.local, err = r.workspace(ctx, db.LocalSessionId)
 	}
 	if err == nil {
@@ -265,6 +268,9 @@ func (r *Registry) dsidLock(dsid string) lock {
 
 // deviceInUse reports whether another live workspace of anch currently uses deviceId.
 func (r *Registry) deviceInUse(anch, deviceId, exceptSessionId string) bool {
+	if !r.cfg.Public || anch == "" {
+		return false
+	}
 	for _, w := range r.all() {
 		if w.Id == exceptSessionId {
 			continue

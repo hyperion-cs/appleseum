@@ -123,6 +123,27 @@ func (d *Db) CommitAppleSave(ctx context.Context, anch string, accountVault []by
 	})
 }
 
+// CommitLocalVaults updates affected accountVault rows and the local sessionVault atomically.
+func (d *Db) CommitLocalVaults(ctx context.Context, accounts []AccountRow, sessionVault []byte) error {
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		for _, row := range accounts {
+			n, err := changed(ctx, tx, "UPDATE accounts SET vault=? WHERE anch=?", row.Vault, row.Anch)
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return errors.New("account no longer exists")
+			}
+		}
+		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND "+liveSessionSql,
+			sessionVault, LocalSessionId, time.Now().Unix())
+		if err == nil && n != 1 {
+			return errors.New("session no longer exists")
+		}
+		return err
+	})
+}
+
 // ReadSessionVault returns the session's sealed vault blob (nil if empty/signed out).
 func (d *Db) ReadSessionVault(ctx context.Context, sessionId string) ([]byte, error) {
 	var sealed []byte

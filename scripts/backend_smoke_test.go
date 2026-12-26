@@ -452,16 +452,17 @@ func TestStandaloneBinary(t *testing.T) {
 			t.Fatal("invalid manifest wire capture")
 		}
 		deviceList := smokeJson[smokeDeviceList](t, c.get("/api/admin/devices"))
-		if len(deviceList.Items) != 1 {
+		if len(deviceList.Items) != 0 {
 			t.Fatal("unexpected initial devices count")
 		}
-		device := deviceList.Items[0]
+		body, _ := c.request("POST", "/api/admin/devices", nil, 201)
+		device := smokeJson[smokeDevice](t, body)
 		if device.Id == "" || device.DeviceId == "" || device.Settings["model"] == "" || device.Settings["osVersion"] == "" || device.Settings["locale"] != "en-US" || device.Settings["timeZone"] != "UTC" {
 			t.Fatal("new device is missing initial settings")
 		}
 		custom := maps.Clone(device.Settings)
 		custom["locale"], custom["timeZone"] = "en-GB", "Europe/London"
-		body, _ := c.request("PUT", "/api/admin/devices/"+device.Id, custom, 200)
+		body, _ = c.request("PUT", "/api/admin/devices/"+device.Id, custom, 200)
 		changed := smokeJson[smokeDevice](t, body)
 		if changed.DeviceId != device.DeviceId || !reflect.DeepEqual(changed.Settings, custom) {
 			t.Fatal("settings update changed identity or failed to save")

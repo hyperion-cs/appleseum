@@ -1571,3 +1571,68 @@ func TestPublicModeCookieOnlyIconAndExport(t *testing.T) {
 		t.Fatalf("stranger icon GET = %d, want 404", strangerResp.StatusCode)
 	}
 }
+
+func TestPublicLastDeviceIdPreferredAndClearedOnDelete(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := server.Config{DataDir: dir, Public: true, Admin: true, Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) {
+		return &fakeApple{owner: "lastdev-owner"}, nil
+	}}}
+	app, err := newTestServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewTLSServer(app.Handler())
+	defer func() { ts.Close(); app.Close() }()
+
+	currentOf := func(b *browser) wire.DeviceSummary {
+		t.Helper()
+		var list wire.DeviceList
+		b.request("GET", "/api/admin/devices", nil, 200, &list)
+		for _, item := range list.Items {
+			if item.Current {
+				return item
+			}
+		}
+		t.Fatalf("no current device in %+v", list.Items)
+		return wire.DeviceSummary{}
+	}
+
+	b1 := newBrowser(t, ts)
+	b1.login("lastdev@example.test", "fixture")
+	first := currentOf(b1)
+
+	// Add and edit a spare device: must NOT override LastDeviceId for second browser.
+	var spare wire.DeviceSummary
+	time.Sleep(15 * time.Millisecond)
+	b1.request("POST", "/api/admin/devices", nil, 201, &spare)
+	spareSettings := spare.Settings
+	spareSettings.Locale = "en-GB"
+	b1.request("PUT", "/api/admin/devices/"+spare.Id, spareSettings, 200, nil)
+
+	b2 := newBrowser(t, ts)
+	b2.login("lastdev@example.test", "fixture")
+	if got := currentOf(b2); got.Id != first.Id {
+		t.Fatalf("second browser picked %s, want LastDeviceId %s (spare=%s)", got.Id, first.Id, spare.Id)
+	}
+
+	// Switch b1 to spare (updates LastDeviceId to spare), then delete first from b1 -> b2 must still keep spare.
+	b1.request("POST", "/api/admin/devices/"+spare.Id+"/activate", nil, 200, nil)
+	b1.login("lastdev@example.test", "fixture")
+	if got := currentOf(b1); got.Id != spare.Id {
+		t.Fatalf("b1 did not activate spare: %+v", got)
+	}
+
+	// Now delete spare from b2 -> must clear LastDeviceId.
+	b2.request("POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{spare.Id}}, 409, nil)
+	b1.request("POST", "/api/logout", nil, 204, nil)
+	b2.request("POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{spare.Id}}, 204, nil)
+
+	b3 := newBrowser(t, ts)
+	b3.login("lastdev@example.test", "fixture")
+	if got := currentOf(b3); got.Id != first.Id {
+		t.Fatalf("third browser after deleting LastDeviceId picked %s, want fallback %s", got.Id, first.Id)
+	}
+}

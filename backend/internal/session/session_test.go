@@ -183,6 +183,14 @@ func TestDeviceChangesWaitForSignInAndRespectImmutableModel(t *testing.T) {
 	}
 	defer release()
 
+	initial, err := w.ListDevices(ctx)
+	if err != nil || len(initial.Items) != 0 {
+		t.Fatalf("expected empty initial local list, got %+v err=%v", initial.Items, err)
+	}
+	firstCreated, err := w.CreateDevice(ctx)
+	if err != nil || !firstCreated.Current {
+		t.Fatalf("CreateDevice = (%+v, %v)", firstCreated, err)
+	}
 	list, err := w.ListDevices(ctx)
 	if err != nil || len(list.Items) != 1 {
 		t.Fatal(err, list)
@@ -367,7 +375,7 @@ func TestAppleOperationUsesAuthenticatedDeviceAfterUnsuccessfulNewLogin(t *testi
 	anch := "synthetic-owner"
 	devId := db.NewId()
 	av := vault.AccountVault{
-		Devices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
+		LastDeviceId: devId,
 	}
 	sealedAv, err := vault.SealAccountVault(f.r.localKey, anch, av)
 	if err != nil {
@@ -375,7 +383,8 @@ func TestAppleOperationUsesAuthenticatedDeviceAfterUnsuccessfulNewLogin(t *testi
 		t.Fatal(err)
 	}
 	sv := vault.SessionVault{
-		DeviceId: devId,
+		DeviceId:     devId,
+		GuestDevices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
 		Auth: &vault.AuthState{
 			PasswordToken: "synthetic-token",
 			Login:         "alice@example.com",
@@ -581,7 +590,7 @@ func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
 		}
 	})
 
-	t.Run("stageGuest local updates guest device then moves deduped to accountVault", func(t *testing.T) {
+	t.Run("stageGuest local updates guest device in pool and sets LastDeviceId", func(t *testing.T) {
 		wantIdms := syntheticIdmsForTest(0x22)
 		var w *Workspace
 		var seenIdms [][]byte
@@ -614,15 +623,15 @@ func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
 		}
 		defer release()
 
-		initial, err := w.ListDevices(ctx)
-		if err != nil || len(initial.Items) != 1 || initial.Items[0].ModelLocked {
-			t.Fatalf("unexpected initial device: %+v err=%v", initial.Items, err)
+		created, err := w.CreateDevice(ctx)
+		if err != nil || !created.Current || created.ModelLocked {
+			t.Fatalf("unexpected created guest device: %+v err=%v", created, err)
 		}
 		if _, err = w.Login(ctx, wire.LoginRequest{Email: "local@example.test", Password: "wrong"}); !fault.Is(err, fault.AccountCredentialsRejected) {
 			t.Fatalf("first login = %v, want account_credentials_rejected", err)
 		}
 		afterWrong, err := w.ListDevices(ctx)
-		if err != nil || len(afterWrong.Items) != 1 || afterWrong.Items[0].Id != initial.Items[0].Id || afterWrong.Items[0].DeviceId != initial.Items[0].DeviceId || !afterWrong.Items[0].ModelLocked {
+		if err != nil || len(afterWrong.Items) != 1 || afterWrong.Items[0].Id != created.Id || afterWrong.Items[0].DeviceId != created.DeviceId || !afterWrong.Items[0].ModelLocked {
 			t.Fatalf("guest device not updated with modelLocked=true: %+v err=%v", afterWrong.Items, err)
 		}
 		if _, err = w.Login(ctx, wire.LoginRequest{Email: "local@example.test", Password: "right"}); err != nil {
@@ -635,15 +644,15 @@ func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(sv.GuestDevices) != 0 || sv.Auth == nil {
-			t.Fatalf("expected GuestDevices cleared after commit, got %+v", sv.GuestDevices)
+		if len(sv.GuestDevices) != 1 || sv.GuestDevices[0].Id != created.Id || string(sv.GuestDevices[0].Record.Idms) != string(wantIdms) || sv.Auth == nil {
+			t.Fatalf("unexpected local session vault after commit: %+v", sv)
 		}
 		av, err := w.openAccountVault(ctx, sv.Auth.AccountAnch, f.r.localKey)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(av.Devices) != 1 || av.Devices[0].Id != initial.Items[0].Id || string(av.Devices[0].Record.Idms) != string(wantIdms) {
-			t.Fatalf("unexpected accountVault devices: %+v", av.Devices)
+		if len(av.Devices) != 0 || av.LastDeviceId != created.Id {
+			t.Fatalf("unexpected local accountVault: Devices=%+v LastDeviceId=%q", av.Devices, av.LastDeviceId)
 		}
 	})
 
@@ -949,16 +958,15 @@ func TestLocalSwitchToNewAccountDoesNotBorrowOldAccountDevice(t *testing.T) {
 	if _, err = w.Login(ctx, wire.LoginRequest{Email: "alpha@example.test", Password: "pw"}); err != nil {
 		t.Fatal(err)
 	}
-	alphaAnch, _, _ := w.signedInAccount()
+	alphaAnch, alphaDevId, _ := w.signedInAccount()
 	alphaSpare, err := w.CreateDevice(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Activating Alpha's spare unprovisioned device signs Alpha out and sets sv.DeviceId = alphaSpare.Id.
-	if _, err = w.ActivateDevice(ctx, alphaSpare.Id); err != nil {
+	// Plain Logout clears sv.DeviceId, so signing in as new account Beta creates a fresh device.
+	if _, err = w.Logout(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Signing in as a brand new account Beta must create a fresh device instead of polluting Alpha's spare device.
 	if _, err = w.Login(ctx, wire.LoginRequest{Email: "beta@example.test", Password: "pw"}); err != nil {
 		t.Fatal(err)
 	}
@@ -966,24 +974,433 @@ func TestLocalSwitchToNewAccountDoesNotBorrowOldAccountDevice(t *testing.T) {
 	if betaAnch == alphaAnch {
 		t.Fatal("Beta reused Alpha's accountAnch")
 	}
-	if betaDevId == alphaSpare.Id {
-		t.Fatal("Beta borrowed Alpha's spare device")
+	if betaDevId == alphaDevId || betaDevId == alphaSpare.Id {
+		t.Fatalf("Beta unexpectedly borrowed Alpha's device: %s", betaDevId)
 	}
-	alphaAv, err := w.openAccountVault(ctx, alphaAnch, f.r.localKey)
+
+	// Explicitly activating alphaSpare pins it for the next login into Gamma.
+	if _, err = w.ActivateDevice(ctx, alphaSpare.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "gamma@example.test", Password: "pw"}); err != nil {
+		t.Fatal(err)
+	}
+	_, gammaDevId, _ := w.signedInAccount()
+	if gammaDevId != alphaSpare.Id {
+		t.Fatalf("Gamma did not use explicitly pinned device: got %s want %s", gammaDevId, alphaSpare.Id)
+	}
+}
+
+func TestMigrateLocalDevicePoolStartup(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, nil)
+	nowText := "2026-12-25T10:00:00Z"
+
+	recShared, err := applekit.NewDeviceRecord()
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx := findDeviceIndex(alphaAv.Devices, alphaSpare.Id)
-	if idx < 0 || len(alphaAv.Devices[idx].Record.Idms) != 0 {
-		t.Fatalf("Alpha's spare device was mutated by Beta login: %+v", alphaAv.Devices)
-	}
-	betaAv, err := w.openAccountVault(ctx, betaAnch, f.r.localKey)
+	recSharedOld := cloneDeviceRecord(recShared)
+	recSharedNew := cloneDeviceRecord(recShared)
+	recSharedNew.IdmsGeneration = 2
+	recSharedNew.Idms = syntheticIdmsForTest(0x77)
+
+	recA, err := applekit.NewDeviceRecord()
 	if err != nil {
 		t.Fatal(err)
 	}
-	bidx := findDeviceIndex(betaAv.Devices, betaDevId)
-	if bidx < 0 || len(betaAv.Devices[bidx].Record.Idms) == 0 {
-		t.Fatalf("Beta's fresh device missing accepted Idms: %+v", betaAv.Devices)
+	recGuest, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sealedAvA, err := vault.SealAccountVault(f.r.localKey, "anch-a", vault.AccountVault{
+		Devices: []vault.DeviceEntry{
+			{Id: "dev-a", Record: recA, UpdatedAt: "2026-12-25T09:00:00Z"},
+			{Id: "dev-shared-old", Record: recSharedOld, UpdatedAt: "2026-12-25T10:00:00Z"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedAvB, err := vault.SealAccountVault(f.r.localKey, "anch-b", vault.AccountVault{
+		Devices: []vault.DeviceEntry{
+			{Id: "dev-shared-new", Record: recSharedNew, UpdatedAt: "2026-12-25T11:00:00Z"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('anch-a',?),('anch-b',?)", sealedAvA, sealedAvB); err != nil {
+		t.Fatal(err)
+	}
+	// Signed-out session pointing to a stale account device.
+	sealedSv, err := vault.SealSessionVault(f.r.localKey, db.LocalSessionId, vault.SessionVault{
+		DeviceId:     "dev-a",
+		GuestDevices: []vault.DeviceEntry{{Id: "dev-guest", Record: recGuest, UpdatedAt: nowText}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.WriteSessionVault(ctx, db.LocalSessionId, sealedSv); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.r.migrateLocalDevicePool(ctx); err != nil {
+		t.Fatalf("migrateLocalDevicePool failed: %v", err)
+	}
+
+	rawSv, err := f.s.ReadSessionVault(ctx, db.LocalSessionId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv, err := vault.OpenSessionVault(f.r.localKey, db.LocalSessionId, rawSv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sv.DeviceId != "" {
+		t.Fatalf("stale signed-out account DeviceId should be cleared, got %q", sv.DeviceId)
+	}
+	if len(sv.GuestDevices) != 3 {
+		t.Fatalf("expected 3 deduped devices in pool, got %d: %+v", len(sv.GuestDevices), sv.GuestDevices)
+	}
+	for _, tc := range []struct {
+		anch, wantLast string
+	}{
+		{"anch-a", "dev-shared-new"},
+		{"anch-b", "dev-shared-new"},
+	} {
+		rawAv, err := f.s.ReadAccountVault(ctx, tc.anch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		av, err := vault.OpenAccountVault(f.r.localKey, tc.anch, rawAv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(av.Devices) != 0 || av.LastDeviceId != tc.wantLast {
+			t.Fatalf("account %s: got Devices=%d LastDeviceId=%q, want 0 and %q", tc.anch, len(av.Devices), av.LastDeviceId, tc.wantLast)
+		}
+	}
+	// Second run is a clean no-op.
+	if err := f.r.migrateLocalDevicePool(ctx); err != nil {
+		t.Fatalf("second migrateLocalDevicePool failed: %v", err)
+	}
+
+	// Regression: when signed-out sv.DeviceId points to a pre-existing guest device whose UUID
+	// collides with a newer account device, wasGuest must be checked before remap so sv.DeviceId
+	// follows the surviving ID instead of being wiped.
+	f2 := newFixture(t, false, nil)
+	recCollide, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recCollideOld := cloneDeviceRecord(recCollide)
+	recCollideNew := cloneDeviceRecord(recCollide)
+	recCollideNew.IdmsGeneration = 2
+	recCollideNew.Idms = syntheticIdmsForTest(0x88)
+
+	sealedAvC, err := vault.SealAccountVault(f2.r.localKey, "anch-c", vault.AccountVault{
+		Devices: []vault.DeviceEntry{
+			{Id: "dev-acct-new", Record: recCollideNew, UpdatedAt: "2026-12-25T12:00:00Z"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f2.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('anch-c',?)", sealedAvC); err != nil {
+		t.Fatal(err)
+	}
+	sealedSv2, err := vault.SealSessionVault(f2.r.localKey, db.LocalSessionId, vault.SessionVault{
+		DeviceId:     "dev-guest-old",
+		GuestDevices: []vault.DeviceEntry{{Id: "dev-guest-old", Record: recCollideOld, UpdatedAt: "2026-12-25T10:00:00Z"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f2.s.WriteSessionVault(ctx, db.LocalSessionId, sealedSv2); err != nil {
+		t.Fatal(err)
+	}
+	if err := f2.r.migrateLocalDevicePool(ctx); err != nil {
+		t.Fatalf("collide migrateLocalDevicePool failed: %v", err)
+	}
+	rawSv2, err := f2.s.ReadSessionVault(ctx, db.LocalSessionId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv2, err := vault.OpenSessionVault(f2.r.localKey, db.LocalSessionId, rawSv2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sv2.DeviceId != "dev-acct-new" {
+		t.Fatalf("pre-guest DeviceId should remap to surviving ID dev-acct-new, got %q", sv2.DeviceId)
+	}
+	if len(sv2.GuestDevices) != 1 || sv2.GuestDevices[0].Id != "dev-acct-new" {
+		t.Fatalf("expected single surviving device dev-acct-new, got %+v", sv2.GuestDevices)
+	}
+	rawAvC, err := f2.s.ReadAccountVault(ctx, "anch-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avC, err := vault.OpenAccountVault(f2.r.localKey, "anch-c", rawAvC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(avC.Devices) != 0 || avC.LastDeviceId != "dev-acct-new" {
+		t.Fatalf("account anch-c: got Devices=%d LastDeviceId=%q, want 0 and dev-acct-new", len(avC.Devices), avC.LastDeviceId)
+	}
+
+	// Regression: actively signed-in device must become LastDeviceId instead of a newer spare,
+	// and Acquire must keep the active session intact after migration.
+	f3 := newFixture(t, false, nil)
+	recActive, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recSpare, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedAvD, err := vault.SealAccountVault(f3.r.localKey, "anch-d", vault.AccountVault{
+		Devices: []vault.DeviceEntry{
+			{Id: "dev-active", Record: recActive, UpdatedAt: "2026-12-25T10:00:00Z"},
+			{Id: "dev-spare", Record: recSpare, UpdatedAt: "2026-12-25T12:00:00Z"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f3.conn.Exec("INSERT INTO accounts(anch,vault) VALUES('anch-d',?)", sealedAvD); err != nil {
+		t.Fatal(err)
+	}
+	sealedSv3, err := vault.SealSessionVault(f3.r.localKey, db.LocalSessionId, vault.SessionVault{
+		DeviceId: "dev-active",
+		Auth: &vault.AuthState{
+			AccountAnch: "anch-d",
+			Dsid:        "400",
+			Login:       "d@example.test",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f3.s.WriteSessionVault(ctx, db.LocalSessionId, sealedSv3); err != nil {
+		t.Fatal(err)
+	}
+	if err := f3.r.migrateLocalDevicePool(ctx); err != nil {
+		t.Fatalf("active migrateLocalDevicePool failed: %v", err)
+	}
+	rawSv3, err := f3.s.ReadSessionVault(ctx, db.LocalSessionId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv3, err := vault.OpenSessionVault(f3.r.localKey, db.LocalSessionId, rawSv3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sv3.Auth == nil || sv3.DeviceId != "dev-active" {
+		t.Fatalf("expected active session on dev-active preserved, got Auth=%v DeviceId=%q", sv3.Auth, sv3.DeviceId)
+	}
+	rawAvD, err := f3.s.ReadAccountVault(ctx, "anch-d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avD, err := vault.OpenAccountVault(f3.r.localKey, "anch-d", rawAvD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(avD.Devices) != 0 || avD.LastDeviceId != "dev-active" {
+		t.Fatalf("account anch-d: got Devices=%d LastDeviceId=%q, want 0 and dev-active", len(avD.Devices), avD.LastDeviceId)
+	}
+	rel3, locked3, err := f3.r.Local().Acquire(ctx, f3.r.localKey)
+	if err != nil || locked3 {
+		t.Fatalf("Acquire after migration = (locked=%t, err=%v)", locked3, err)
+	}
+	defer rel3()
+	actor3 := f3.r.Local().Actor()
+	if !actor3.SignedIn || actor3.Owner != "anch-d" {
+		t.Fatalf("expected signed-in actor for anch-d after Acquire, got %+v", actor3)
+	}
+}
+
+func TestLocalTypoStageNewDoesNotHijackExistingAccount(t *testing.T) {
+	ctx := context.Background()
+	var w *Workspace
+	var seenUuids [][16]byte
+	apple := &provisioningApple{}
+	apple.signIn = func(login, password string) (account.Session, error) {
+		w.mu.Lock()
+		st := w.stage
+		w.mu.Unlock()
+		rec, err := st.store.Load()
+		if err != nil {
+			return nil, err
+		}
+		seenUuids = append(seenUuids, rec.Uuid)
+		if password == "wrong" {
+			rec.IdmsGeneration = 2
+			rec.Idms = syntheticIdmsForTest(0x88)
+			if err := st.store.Save(rec); err != nil {
+				return nil, err
+			}
+			return nil, applekit.ErrPasswordRejected
+		}
+		return signedSession{identity: account.Identity{Dsid: "8001", Login: login, Name: "Real User"}}, nil
+	}
+	f := newFixture(t, false, apple)
+	w = f.r.Local()
+	release, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+	}
+	defer release()
+
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "real@example.test", Password: "right"}); err != nil {
+		t.Fatal(err)
+	}
+	realDevUuid := seenUuids[0]
+	if _, err = w.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Typo'd email triggers stageNew provisioning and fails password.
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "rea1@example.test", Password: "wrong"}); !fault.Is(err, fault.PasswordRejected) {
+		t.Fatalf("typo login = %v, want password_rejected", err)
+	}
+	// Fixing the email must still use real@example.test's LastDeviceId, not the typo's stageNew device,
+	// and must discard pendingNew without leaving any orphan device in ListDevices.
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "real@example.test", Password: "right"}); err != nil {
+		t.Fatal(err)
+	}
+	if seenUuids[2] != realDevUuid {
+		t.Fatalf("real account login was hijacked by typo stageNew device: got %x want %x", seenUuids[2], realDevUuid)
+	}
+	list, err := w.ListDevices(ctx)
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("expected exactly 1 device (no orphan from typo), got %+v err=%v", list.Items, err)
+	}
+	w.mu.Lock()
+	leftover := w.pendingNew
+	w.mu.Unlock()
+	if leftover != nil {
+		t.Fatalf("expected pendingNew cleared after commit, got %+v", leftover)
+	}
+}
+
+func TestLocalStageNewReusesVerifiedPendingWithoutOrphan(t *testing.T) {
+	ctx := context.Background()
+	wantIdms := syntheticIdmsForTest(0x66)
+
+	for _, tc := range []struct {
+		name, firstEmail, secondEmail string
+	}{
+		{"wrong password retry", "fresh@example.test", "fresh@example.test"},
+		{"new email typo corrected", "fres1@example.test", "fresh@example.test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var w *Workspace
+			var seenUuids [][16]byte
+			var seenIdms [][]byte
+			apple := &provisioningApple{}
+			apple.signIn = func(login, password string) (account.Session, error) {
+				w.mu.Lock()
+				st := w.stage
+				w.mu.Unlock()
+				rec, err := st.store.Load()
+				if err != nil {
+					return nil, err
+				}
+				seenUuids = append(seenUuids, rec.Uuid)
+				seenIdms = append(seenIdms, append([]byte(nil), rec.Idms...))
+				if password == "wrong" {
+					rec.IdmsGeneration = 2
+					rec.Idms = append([]byte(nil), wantIdms...)
+					rec.Routing = 66
+					if err := st.store.Save(rec); err != nil {
+						return nil, err
+					}
+					return nil, applekit.ErrPasswordRejected
+				}
+				return signedSession{identity: account.Identity{Dsid: "8500", Login: login, Name: "Fresh User"}}, nil
+			}
+			f := newFixture(t, false, apple)
+			w = f.r.Local()
+			release, locked, err := w.Acquire(ctx, f.r.localKey)
+			if err != nil || locked {
+				t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+			}
+			defer release()
+
+			if _, err = w.Login(ctx, wire.LoginRequest{Email: tc.firstEmail, Password: "wrong"}); !fault.Is(err, fault.PasswordRejected) {
+				t.Fatalf("first login = %v, want password_rejected", err)
+			}
+			// Must NOT pollute sv.GuestDevices before login succeeds.
+			if list, err := w.ListDevices(ctx); err != nil || len(list.Items) != 0 {
+				t.Fatalf("expected 0 persisted devices after failed stageNew, got %+v err=%v", list.Items, err)
+			}
+			// Retry reuses the verified in-memory pendingNew device without re-provisioning.
+			if _, err = w.Login(ctx, wire.LoginRequest{Email: tc.secondEmail, Password: "right"}); err != nil {
+				t.Fatalf("second login failed: %v", err)
+			}
+			if len(seenUuids) != 2 || seenUuids[0] != seenUuids[1] || string(seenIdms[1]) != string(wantIdms) {
+				t.Fatalf("second login did not reuse verified pendingNew device: uuids=%x idms_len=%d", seenUuids, len(seenIdms[1]))
+			}
+			list, err := w.ListDevices(ctx)
+			if err != nil || len(list.Items) != 1 || !list.Items[0].Current || !list.Items[0].ModelLocked {
+				t.Fatalf("expected exactly 1 current modelLocked device after commit, got %+v err=%v", list.Items, err)
+			}
+			w.mu.Lock()
+			leftover := w.pendingNew
+			w.mu.Unlock()
+			if leftover != nil {
+				t.Fatalf("expected pendingNew cleared after commit, got %+v", leftover)
+			}
+		})
+	}
+}
+
+func TestLocalReassignedAliasDoesNotMutateCandidateDevice(t *testing.T) {
+	ctx := context.Background()
+	var w *Workspace
+	var seenUuids [][16]byte
+	apple := &provisioningApple{}
+	apple.signIn = func(login, _ string) (account.Session, error) {
+		w.mu.Lock()
+		st := w.stage
+		w.mu.Unlock()
+		rec, err := st.store.Load()
+		if err != nil {
+			return nil, err
+		}
+		seenUuids = append(seenUuids, rec.Uuid)
+		if len(seenUuids) == 1 {
+			return signedSession{identity: account.Identity{Dsid: "9001", Login: login, Name: "Old Owner"}}, nil
+		}
+		return signedSession{identity: account.Identity{Dsid: "9002", Login: login, Name: "New Owner"}}, nil
+	}
+	f := newFixture(t, false, apple)
+	w = f.r.Local()
+	release, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+	}
+	defer release()
+
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "phone@example.test", Password: "pw"}); err != nil {
+		t.Fatal(err)
+	}
+	oldAnch, oldDevId, _ := w.signedInAccount()
+	if _, err = w.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Login(ctx, wire.LoginRequest{Email: "phone@example.test", Password: "pw"}); err != nil {
+		t.Fatal(err)
+	}
+	newAnch, newDevId, _ := w.signedInAccount()
+	if newAnch == oldAnch {
+		t.Fatal("reassigned alias reused old accountAnch")
+	}
+	if newDevId == oldDevId {
+		t.Fatalf("reassigned alias took old account's device %s", oldDevId)
 	}
 }
 
@@ -1002,14 +1419,15 @@ func seedLocalSession(t *testing.T, s *db.Db, w *Workspace, localKey []byte, coo
 	anch := "synthetic-owner"
 	devId := db.NewId()
 	sealedAv, err := vault.SealAccountVault(localKey, anch, vault.AccountVault{
-		Devices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
+		LastDeviceId: devId,
 	})
 	if err != nil {
 		release()
 		t.Fatal(err)
 	}
 	sealedSv, err := vault.SealSessionVault(localKey, w.Id, vault.SessionVault{
-		DeviceId: devId,
+		DeviceId:     devId,
+		GuestDevices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
 		Auth: &vault.AuthState{
 			PasswordToken: "synthetic-token",
 			Login:         "alice@example.com",
@@ -1175,5 +1593,46 @@ func TestDropZeroedCookiesAndPerformWithAuth(t *testing.T) {
 	}
 	if len(apple.got.Cookies) != 1 || apple.got.Cookies[0].URL != valid.URL || apple.got.Cookies[0].Cookie.Name != valid.Cookie.Name {
 		t.Fatalf("Apple.Open received cookies %+v, want only %+v", apple.got.Cookies, valid)
+	}
+}
+
+func TestDeleteLocalDeviceClearsLastDeviceAcrossAccounts(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false, nil)
+	w := f.r.Local()
+	release, locked, err := w.Acquire(ctx, f.r.localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+	}
+	defer release()
+
+	created, err := w.CreateDevice(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchs := []string{"anch-one", "anch-two"}
+	for _, anch := range anchs {
+		sealedAv, err := vault.SealAccountVault(f.r.localKey, anch, vault.AccountVault{LastDeviceId: created.Id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.conn.Exec("INSERT INTO accounts(anch,vault) VALUES(?,?)", anch, sealedAv); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	delCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := w.DeleteDevices(delCtx, []string{created.Id}); err != nil {
+		t.Fatalf("DeleteDevices failed: %v", err)
+	}
+	for _, anch := range anchs {
+		av, err := w.openAccountVault(ctx, anch, f.r.localKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if av.LastDeviceId != "" {
+			t.Fatalf("account %s still references deleted device %q", anch, av.LastDeviceId)
+		}
 	}
 }

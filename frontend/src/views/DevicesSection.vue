@@ -117,7 +117,7 @@ const allFilteredSelected = computed(
 const someFilteredSelected = computed(() => selected.value.size > 0 && !allFilteredSelected.value)
 const selectedItems = computed(() => items.value.filter((item) => selected.value.has(item.id)))
 const selectedHasCurrent = computed(() => selectedItems.value.some((item) => item.current))
-const canDeleteCurrent = computed(() => props.state.mode.public && !props.state.account)
+const canDeleteCurrent = computed(() => !props.state.account)
 const deleteDisabled = computed(
   () => busy.value || !selected.value.size || (selectedHasCurrent.value && !canDeleteCurrent.value),
 )
@@ -364,13 +364,7 @@ onMounted(() => {
       :pagination="pager.pagination(loading || busy)"
       :loading="loading && !items.length"
       :empty="!loading && !filtered.length"
-      :empty-text="
-        hasQuery
-          ? t.emptySearch
-          : state.mode.public && !state.account
-            ? t.devicesEmptyPublicGuest
-            : t.devicesEmpty
-      "
+      :empty-text="hasQuery ? t.emptySearch : !state.account ? t.devicesEmptyGuest : t.devicesEmpty"
       @sort="changeSort"
       @toggle-all="toggleAll"
       @page-size="pager.choosePageSize"

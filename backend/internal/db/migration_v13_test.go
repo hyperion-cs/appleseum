@@ -107,6 +107,10 @@ func seedV12Database(t *testing.T, dir string, public bool) (localKey []byte, de
 			t.Fatal(err)
 		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO devices(id,session_id,account_id,updated_at,uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront)
+			VALUES('dev-spare','local','123456789','2026-12-01T00:00:00Z',?,'appleseum','MacBookPro18,1','26.5','en','en-US','US','America/New_York',0,NULL,'0',NULL,'')`, bytes.Repeat([]byte{0x33}, 16)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO devices(id,session_id,account_id,updated_at,uuid,local_user_id,model,os_version,language,locale,compliance_id,time_zone,idms_generation,idms,routing,amd,storefront)
 			VALUES('dev-guest','local',NULL,?,?,'appleseum','MacBookPro18,1','26.5','en','en-US','US','America/New_York',0,NULL,'0',NULL,'')`, nowText, bytes.Repeat([]byte{0x22}, 16)); err != nil {
 			t.Fatal(err)
 		}
@@ -181,8 +185,18 @@ func TestMigrateV12ToV13Local(t *testing.T) {
 	if sv.DeviceId != "dev-1" {
 		t.Fatalf("sv.DeviceId = %q, want dev-1", sv.DeviceId)
 	}
-	if len(sv.GuestDevices) != 1 || sv.GuestDevices[0].Id != "dev-guest" {
-		t.Fatalf("sv.GuestDevices = %+v, want [dev-guest]", sv.GuestDevices)
+	if len(sv.GuestDevices) != 3 {
+		t.Fatalf("sv.GuestDevices len = %d, want 3: %+v", len(sv.GuestDevices), sv.GuestDevices)
+	}
+	if find := func(id string) bool {
+		for _, d := range sv.GuestDevices {
+			if d.Id == id {
+				return true
+			}
+		}
+		return false
+	}; !find("dev-1") || !find("dev-spare") || !find("dev-guest") {
+		t.Fatalf("sv.GuestDevices missing dev-1, dev-spare or dev-guest: %+v", sv.GuestDevices)
 	}
 	if sv.Auth == nil || sv.Auth.Password != "secret-pass" || sv.Auth.PasswordToken != "tok-123" || sv.Auth.Dsid != "123456789" {
 		t.Fatalf("unexpected sv.Auth: %+v", sv.Auth)
@@ -210,6 +224,8 @@ func TestMigrateV12ToV13Local(t *testing.T) {
 		t.Fatalf("drm keys missing ready=%t tombstone=%t: %+v", gotReady, gotTombstone, sv.DrmKeys)
 	}
 
+	// Keep test using devUuid variable.
+	_ = devUuid
 	// Verify account vault and login envelopes.
 	sealedAv, err := d.ReadAccountVault(ctx, anch)
 	if err != nil {
@@ -219,8 +235,8 @@ func TestMigrateV12ToV13Local(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenAccountVault: %v", err)
 	}
-	if len(av.Devices) != 1 || av.Devices[0].Id != "dev-1" || av.Devices[0].Record.Uuid != devUuid {
-		t.Fatalf("unexpected account devices: %+v", av.Devices)
+	if len(av.Devices) != 0 || av.LastDeviceId != "dev-1" {
+		t.Fatalf("unexpected local account vault: Devices=%+v LastDeviceId=%q", av.Devices, av.LastDeviceId)
 	}
 	for _, probe := range []struct {
 		domain vault.LoginDomain
@@ -333,8 +349,8 @@ func TestMigrateV12ToV13Public(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(av.Devices) != 1 || av.Devices[0].Id != "dev-pub-2" || av.Devices[0].Record.Uuid != devUuid || string(av.Devices[0].Record.Idms) != "\x05\x06" {
-		t.Fatalf("expected deduplicated newer device dev-pub-2, got %+v", av.Devices)
+	if len(av.Devices) != 1 || av.Devices[0].Id != "dev-pub-2" || av.LastDeviceId != "dev-pub-2" || av.Devices[0].Record.Uuid != devUuid || string(av.Devices[0].Record.Idms) != "\x05\x06" {
+		t.Fatalf("expected deduplicated newer device dev-pub-2, got %+v last=%q", av.Devices, av.LastDeviceId)
 	}
 
 	// Verify unowned sentinel account row ('') stays empty with zero envelopes.
@@ -350,6 +366,58 @@ func TestMigrateV12ToV13Public(t *testing.T) {
 	if err := d.conn.QueryRowContext(ctx, "SELECT count(*) FROM account_logins").Scan(&envCount); err != nil || envCount != 3 {
 		t.Fatalf("account_logins count = %d, err=%v; want 3", envCount, err)
 	}
+
+	// Verify signed-out local upgrade with an account-owned device clears sv.DeviceId,
+	// while keeping all local devices in sv.GuestDevices and setting av.LastDeviceId.
+	t.Run("signed out account-owned device resets DeviceId", func(t *testing.T) {
+		dir2 := t.TempDir()
+		localKey2, _ := seedV12Database(t, dir2, false)
+		rawConn, err := sql.Open("sqlite", filepath.Join(dir2, "metadata.db")+connectionPragmas)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rawConn.Exec("UPDATE sessions SET secrets=NULL WHERE id='local'"); err != nil {
+			rawConn.Close()
+			t.Fatal(err)
+		}
+		rawConn.Close()
+
+		d2, err := OpenWith(dir2, OpenOptions{Public: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d2.Close()
+		sealedSv2, err := d2.ReadSessionVault(context.Background(), LocalSessionId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sv2, err := vault.OpenSessionVault(localKey2, LocalSessionId, sealedSv2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sv2.DeviceId != "" {
+			t.Fatalf("signed-out account-owned DeviceId should be cleared, got %q", sv2.DeviceId)
+		}
+		if len(sv2.GuestDevices) != 3 {
+			t.Fatalf("expected 3 local devices in pool, got %+v", sv2.GuestDevices)
+		}
+		accounts2, err := d2.ListAccounts(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range accounts2 {
+			if len(row.Vault) == 0 {
+				continue
+			}
+			av2, err := vault.OpenAccountVault(localKey2, row.Anch, row.Vault)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(av2.Devices) != 0 || av2.LastDeviceId != "dev-spare" {
+				t.Fatalf("unexpected account vault: %+v", av2)
+			}
+		}
+	})
 
 	// Close so WAL checkpoints into metadata.db, then verify no old plaintext remains on disk.
 	if err := d.Close(); err != nil {

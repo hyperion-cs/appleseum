@@ -31,12 +31,12 @@ func (w *Workspace) call(ctx context.Context, action func(account.Session) error
 
 func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Authenticator, account.Session) error) error {
 	w.mu.Lock()
-	identity, login := w.identity, w.login
+	hasIdentity, login := w.identity != nil, w.login
 	w.mu.Unlock()
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case identity == nil:
+	case !hasIdentity:
 		return context.Canceled
 	case login.required:
 		return cmp.Or(login.err, fault.AppleUnavailable)
@@ -45,9 +45,19 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 	if !errors.Is(err, applekit.ErrSessionExpired) || ctx.Err() != nil {
 		return err
 	}
+	var known account.Identity
 	w.mu.Lock()
 	login = w.login
+	hasIdentity = w.identity != nil
+	if hasIdentity {
+		known = *w.identity
+		known.AvInnerKey = w.innerKeyFor(w.identity.AvInnerKey)
+	}
 	w.mu.Unlock()
+	defer clear(known.AvInnerKey)
+	if !hasIdentity {
+		return context.Canceled
+	}
 	if login.required || login.busy || time.Now().Before(login.retryAfter) {
 		rawlog.Log("auth reauth skipped required=%t busy=%t throttled=%t error=%s", login.required, login.busy, time.Now().Before(login.retryAfter), rawlog.Error(err))
 		return cmp.Or(login.err, fault.AppleUnavailable)
@@ -67,7 +77,7 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 	defer w.setReauth(false)
 	authCtx, cancel := context.WithTimeout(ctx, signInTimeout)
 	defer cancel()
-	e = w.authenticate(authCtx, wire.LoginRequest{Email: identity.Login, Password: password, Remember: true}, identity.Dsid, identity)
+	e = w.authenticate(authCtx, wire.LoginRequest{Email: known.Login, Password: password, Remember: true}, known.Dsid, &known)
 	endReauth()
 	if e != nil {
 		code := account.LoginFailure(e)
@@ -147,25 +157,28 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 	w.mu.Unlock()
 	defer clear(innerKey)
 
-	acctLock := w.r.accountLock(anch)
-	if err := acctLock.Lock(ctx); err != nil {
-		return err
-	}
-	av, err := w.openAccountVault(ctx, anch, innerKey)
-	if err != nil {
-		acctLock.Unlock()
-		w.r.cfg.Report("account_vault_open", err)
-		return fault.Of(err)
-	}
-	idx := findDeviceIndex(av.Devices, deviceId)
-	if idx < 0 {
+	var deviceRec applekit.DeviceRecord
+	if w.r.cfg.Public {
+		acctLock := w.r.accountLock(anch)
+		if err := acctLock.Lock(ctx); err != nil {
+			return err
+		}
+		av, avErr := w.openAccountVault(ctx, anch, innerKey)
+		if avErr != nil {
+			acctLock.Unlock()
+			w.r.cfg.Report("account_vault_open", avErr)
+			return fault.Of(avErr)
+		}
+		idx := findDeviceIndex(av.Devices, deviceId)
+		if idx < 0 {
+			av.Clear()
+			acctLock.Unlock()
+			return applekit.ErrSessionExpired
+		}
+		deviceRec = cloneDeviceRecord(av.Devices[idx].Record)
 		av.Clear()
 		acctLock.Unlock()
-		return applekit.ErrSessionExpired
 	}
-	deviceRec := cloneDeviceRecord(av.Devices[idx].Record)
-	av.Clear()
-	acctLock.Unlock()
 
 	w.sessionVaultMu.Lock()
 	sv, hasVault, err := w.openSessionVault(ctx, sessionKey)
@@ -177,6 +190,13 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 	defer sv.Clear()
 	if !hasVault || sv.Auth == nil || sv.Auth.AccountAnch != anch {
 		return fault.SignInRequired
+	}
+	if !w.r.cfg.Public {
+		idx := findDeviceIndex(sv.GuestDevices, deviceId)
+		if idx < 0 {
+			return applekit.ErrSessionExpired
+		}
+		deviceRec = cloneDeviceRecord(sv.GuestDevices[idx].Record)
 	}
 	store := newMemoryDeviceStore(deviceRec, true)
 	defer store.Clear()
@@ -229,11 +249,13 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 
 func (w *Workspace) saveAfterCall(ctx context.Context, sessionKey []byte, anch string, innerKey []byte, deviceId string, auth *applekit.Authenticator, store *memoryDeviceStore, session account.Session, epoch context.Context) error {
 	ctx = context.WithoutCancel(ctx)
-	acctLock := w.r.accountLock(anch)
-	if err := acctLock.Lock(ctx); err != nil {
-		return err
+	if w.r.cfg.Public {
+		acctLock := w.r.accountLock(anch)
+		if err := acctLock.Lock(ctx); err != nil {
+			return err
+		}
+		defer acctLock.Unlock()
 	}
-	defer acctLock.Unlock()
 	w.sessionVaultMu.Lock()
 	defer w.sessionVaultMu.Unlock()
 
@@ -267,29 +289,34 @@ func (w *Workspace) saveAfterCall(ctx context.Context, sessionKey []byte, anch s
 	sv.Auth.PasswordToken = secrets.PasswordToken
 	sv.Auth.Cookies = secrets.Cookies
 	sv.Auth.Parameters = params
-	sealedSv, err := vault.SealSessionVault(sessionKey, w.Id, sv)
-	if err != nil {
-		return err
-	}
-
-	av, err := w.openAccountVault(ctx, anch, innerKey)
-	if err != nil {
-		return err
-	}
-	defer av.Clear()
-	if idx := findDeviceIndex(av.Devices, deviceId); idx >= 0 {
-		merged, changed := store.mergeInto(av.Devices[idx].Record)
-		if changed {
-			av.Devices[idx].Record = merged
-			av.Devices[idx].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	nowText := time.Now().UTC().Format(time.RFC3339)
+	if !w.r.cfg.Public {
+		if idx := findDeviceIndex(sv.GuestDevices, deviceId); idx >= 0 {
+			mergeDeviceAt(sv.GuestDevices, idx, store, nowText)
 		}
-	}
-	sealedAv, err := vault.SealAccountVault(innerKey, anch, av)
-	if err != nil {
-		return err
-	}
-	if err := w.r.db.CommitAppleSave(ctx, anch, sealedAv, w.Id, sealedSv, false); err != nil {
-		return err
+		if err := w.saveSessionVault(ctx, sessionKey, sv); err != nil {
+			return err
+		}
+	} else {
+		sealedSv, err := vault.SealSessionVault(sessionKey, w.Id, sv)
+		if err != nil {
+			return err
+		}
+		av, err := w.openAccountVault(ctx, anch, innerKey)
+		if err != nil {
+			return err
+		}
+		defer av.Clear()
+		if idx := findDeviceIndex(av.Devices, deviceId); idx >= 0 {
+			mergeDeviceAt(av.Devices, idx, store, nowText)
+		}
+		sealedAv, err := vault.SealAccountVault(innerKey, anch, av)
+		if err != nil {
+			return err
+		}
+		if err := w.r.db.CommitAppleSave(ctx, anch, sealedAv, w.Id, sealedSv, false); err != nil {
+			return err
+		}
 	}
 	w.mu.Lock()
 	if w.identity != nil && w.identity.Anch == anch {
@@ -354,6 +381,9 @@ func (w *Workspace) appleFailure(ctx context.Context, err error) fault.Code {
 					return false, nil
 				}
 				sv.ClearAuth(w.r.cfg.Public)
+				if !w.r.cfg.Public {
+					sv.DeviceId = ""
+				}
 				return true, nil
 			})
 			w.r.cfg.Report("session_expire", editErr)

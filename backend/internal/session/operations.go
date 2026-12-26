@@ -27,7 +27,9 @@ func (w *Workspace) signedIn() (account.Identity, context.Context, error) {
 	if w.identity == nil {
 		return account.Identity{}, nil, fault.SignInRequired
 	}
-	return *w.identity, w.accountCtx, nil
+	id := *w.identity
+	id.AvInnerKey = nil
+	return id, w.accountCtx, nil
 }
 
 // bound limits a request to a duration and to the account's presence.

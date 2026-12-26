@@ -47,19 +47,7 @@ func storedDeviceRecord(t *testing.T, dir string) applekit.DeviceRecord {
 		}
 	}
 	if sv.Auth != nil {
-		var sealedAv []byte
-		if err := deviceDb(t, dir).QueryRow("SELECT vault FROM accounts WHERE anch=?", sv.Auth.AccountAnch).Scan(&sealedAv); err != nil {
-			t.Fatal(err)
-		}
-		av, err := vault.OpenAccountVault(key, sv.Auth.AccountAnch, sealedAv)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range av.Devices {
-			if entry.Id == sv.DeviceId {
-				return entry.Clone().Record
-			}
-		}
+		t.Fatalf("active device %q not found in local session vault", sv.DeviceId)
 	}
 	t.Fatalf("active device %q not found in local vaults", sv.DeviceId)
 	return applekit.DeviceRecord{}
@@ -171,10 +159,14 @@ func TestSqliteDeviceIdentityIsUniqueAndModelLocking(t *testing.T) {
 		h := adminHarness(t, dir, true)
 		var list wire.DeviceList
 		h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
-		if len(list.Items) != 1 {
-			t.Fatalf("expected 1 initial device, got %d", len(list.Items))
+		if len(list.Items) != 0 {
+			t.Fatalf("expected 0 initial devices on fresh local DB, got %d", len(list.Items))
 		}
-		first := list.Items[0]
+		var first wire.DeviceSummary
+		h.request(t, "POST", "/api/admin/devices", nil, 201, &first)
+		if !first.Current {
+			t.Fatalf("first created device should become current: %+v", first)
+		}
 		if first.DeviceId == previous.DeviceId || first.Guid == previous.Guid {
 			t.Fatal("independent databases shared a device")
 		}

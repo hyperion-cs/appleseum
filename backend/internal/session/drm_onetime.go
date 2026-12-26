@@ -95,7 +95,14 @@ func (w *Workspace) OneTimeDrmLogin(ctx context.Context, input wire.OneTimeDrmLo
 		var baseRec applekit.DeviceRecord
 		hasBase := false
 		if sv, hasVault, err := w.openSessionVault(ctx, sessionKey); err == nil && hasVault {
-			if sv.Auth != nil {
+			if !w.r.cfg.Public {
+				if sv.DeviceId != "" {
+					if idx := findDeviceIndex(sv.GuestDevices, sv.DeviceId); idx >= 0 {
+						baseRec = cloneDeviceRecord(sv.GuestDevices[idx].Record)
+						hasBase = true
+					}
+				}
+			} else if sv.Auth != nil {
 				innerKey := w.innerKeyFor(sv.Auth.AvInnerKey)
 				if av, avErr := w.openAccountVault(ctx, sv.Auth.AccountAnch, innerKey); avErr == nil {
 					if idx := findDeviceIndex(av.Devices, sv.DeviceId); idx >= 0 {

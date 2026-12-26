@@ -175,3 +175,31 @@ func TestPublicKdfSemaphoreRespectsContext(t *testing.T) {
 		t.Fatal("expected DeriveLogin to fail with context.Canceled when semaphore is full")
 	}
 }
+
+func TestOpenLegacyAccountVaultWithoutLastDeviceId(t *testing.T) {
+	innerKey, err := RandomKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a v1.3.1 AccountVault blob encoded before LastDeviceId existed.
+	type legacyAccountVault struct {
+		Devices []DeviceEntry
+	}
+	sealedLegacy, err := sealGob(innerKey, accountAadPrefix+"anch-legacy", legacyAccountVault{
+		Devices: []DeviceEntry{{Id: "d-legacy", Record: dev, UpdatedAt: "2026-12-23T00:00:00Z"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := OpenAccountVault(innerKey, "anch-legacy", sealedLegacy)
+	if err != nil {
+		t.Fatalf("OpenAccountVault failed on legacy v1.3.1 blob: %v", err)
+	}
+	if opened.LastDeviceId != "" || len(opened.Devices) != 1 || opened.Devices[0].Id != "d-legacy" || opened.Devices[0].Record.Uuid != dev.Uuid {
+		t.Fatalf("unexpected decoded legacy AccountVault: %+v", opened)
+	}
+}

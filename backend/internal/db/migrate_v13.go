@@ -246,37 +246,57 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 		}
 	}
 
-	// Group legacy devices by accountId (assigned, deduped by Uuid) vs guest (unassigned local).
+	// Group legacy devices:
+	// - In local mode, collect all local devices into localGuestDevices and track each account's latest local device id.
+	// - In public mode, group devices by accountId (deduped by Uuid).
 	devicesByOld := make(map[string][]vault.DeviceEntry)
 	deviceOwner := make(map[string]string, len(snap.devices))
+	latestByOldAccount := make(map[string]vault.DeviceEntry)
+	localDeviceIds := make(map[string]bool, len(snap.devices))
 	var localGuestDevices []vault.DeviceEntry
 	for _, dev := range snap.devices {
 		entry := vault.DeviceEntry{Id: dev.id, Record: dev.record, UpdatedAt: dev.updatedAt}
+		if !d.public && dev.sessionId != LocalSessionId {
+			continue
+		}
 		if dev.accountId != "" {
 			if _, ok := anchByOld[dev.accountId]; !ok {
 				anchByOld[dev.accountId] = NewId()
 			}
 			deviceOwner[dev.id] = dev.accountId
-			existing := devicesByOld[dev.accountId]
-			dup := -1
-			for i := range existing {
-				if existing[i].Record.Uuid == entry.Record.Uuid {
-					dup = i
-					break
+			if !d.public {
+				if cur, ok := latestByOldAccount[dev.accountId]; !ok ||
+					entry.UpdatedAt > cur.UpdatedAt ||
+					(entry.UpdatedAt == cur.UpdatedAt && entry.Id > cur.Id) {
+					latestByOldAccount[dev.accountId] = entry
 				}
 			}
-			if dup < 0 {
-				devicesByOld[dev.accountId] = append(existing, entry)
-			} else {
-				cur := existing[dup]
-				entryHasState := len(entry.Record.Idms) > 0 || len(entry.Record.Amd) > 0
-				curHasState := len(cur.Record.Idms) > 0 || len(cur.Record.Amd) > 0
-				if entry.UpdatedAt > cur.UpdatedAt || (entry.UpdatedAt == cur.UpdatedAt && entryHasState && !curHasState) {
-					existing[dup] = entry
-				}
-			}
-		} else if !d.public && dev.sessionId == LocalSessionId {
+		}
+		if !d.public {
 			localGuestDevices = append(localGuestDevices, entry)
+			localDeviceIds[dev.id] = true
+			continue
+		}
+		if dev.accountId == "" {
+			continue
+		}
+		existing := devicesByOld[dev.accountId]
+		dup := -1
+		for i := range existing {
+			if existing[i].Record.Uuid == entry.Record.Uuid {
+				dup = i
+				break
+			}
+		}
+		if dup < 0 {
+			devicesByOld[dev.accountId] = append(existing, entry)
+		} else {
+			cur := existing[dup]
+			entryHasState := len(entry.Record.Idms) > 0 || len(entry.Record.Amd) > 0
+			curHasState := len(cur.Record.Idms) > 0 || len(cur.Record.Amd) > 0
+			if entry.UpdatedAt > cur.UpdatedAt || (entry.UpdatedAt == cur.UpdatedAt && entryHasState && !curHasState) {
+				existing[dup] = entry
+			}
 		}
 	}
 
@@ -285,6 +305,18 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 	for _, l := range snap.logins {
 		if norm := vault.NormalizeLogin(l.login); norm != "" {
 			loginsByOld[l.accountId] = append(loginsByOld[l.accountId], norm)
+		}
+	}
+
+	// Preserve the actively signed-in device as LastDeviceId in local mode even when a newer spare exists.
+	activeDeviceByOld := make(map[string]string)
+	if !d.public {
+		for _, s := range snap.sessions {
+			if s.id == LocalSessionId && len(s.secrets) > 0 && localDeviceIds[s.deviceId] {
+				if owner := deviceOwner[s.deviceId]; owner != "" {
+					activeDeviceByOld[owner] = s.deviceId
+				}
+			}
 		}
 	}
 
@@ -305,7 +337,26 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 		} else {
 			innerKey = append([]byte(nil), localKey...)
 		}
-		sealedAv, err := vault.SealAccountVault(innerKey, anch, vault.AccountVault{Devices: devicesByOld[oldId]})
+		var av vault.AccountVault
+		if !d.public {
+			if activeId, ok := activeDeviceByOld[oldId]; ok {
+				av.LastDeviceId = activeId
+			} else if latest, ok := latestByOldAccount[oldId]; ok {
+				av.LastDeviceId = latest.Id
+			}
+		} else {
+			av.Devices = devicesByOld[oldId]
+			if len(av.Devices) > 0 {
+				best := av.Devices[0]
+				for _, dev := range av.Devices[1:] {
+					if dev.UpdatedAt > best.UpdatedAt || (dev.UpdatedAt == best.UpdatedAt && dev.Id > best.Id) {
+						best = dev
+					}
+				}
+				av.LastDeviceId = best.Id
+			}
+		}
+		sealedAv, err := vault.SealAccountVault(innerKey, anch, av)
 		if err != nil {
 			clear(innerKey)
 			return err
@@ -375,7 +426,6 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 		}
 
 		sv := vault.SessionVault{
-			DeviceId:     s.deviceId,
 			GuestDevices: localGuestDevices,
 		}
 		if len(s.secrets) > 0 {
@@ -409,6 +459,9 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 				}
 			}
 			legacySec.Clear()
+		}
+		if (sv.Auth != nil || deviceOwner[s.deviceId] == "") && localDeviceIds[s.deviceId] {
+			sv.DeviceId = s.deviceId
 		}
 
 		for _, k := range snap.drmKeys {

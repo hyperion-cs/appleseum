@@ -27,7 +27,8 @@ const (
 
 var ErrKey = errors.New("session key does not match")
 
-// DeviceEntry is one virtual Apple device stored inside accountVault or sessionVault.GuestDevices.
+// DeviceEntry is one virtual Apple device stored inside accountVault.Devices (public)
+// or sessionVault.GuestDevices (guest in public mode, unified device pool in local mode).
 type DeviceEntry struct {
 	Id        string
 	Record    applekit.DeviceRecord
@@ -42,8 +43,11 @@ func (e DeviceEntry) Clone() DeviceEntry {
 }
 
 // AccountVault is the semi-private per-account blob encrypted under avInnerKey.
+// In public mode Devices holds the account's virtual devices; in local mode devices live
+// in the unified local SessionVault.GuestDevices pool and LastDeviceId tracks the last used device.
 type AccountVault struct {
-	Devices []DeviceEntry
+	Devices      []DeviceEntry
+	LastDeviceId string
 }
 
 // Clear overwrites sensitive device provisioning material inside AccountVault.
@@ -56,6 +60,7 @@ func (v *AccountVault) Clear() {
 		clear(v.Devices[i].Record.Amd)
 	}
 	v.Devices = nil
+	v.LastDeviceId = ""
 }
 
 // AuthState holds the active Apple session credentials and identity inside sessionVault.
@@ -131,6 +136,7 @@ func (e DrmKeyEntry) KeyIds() []int64 {
 }
 
 // SessionVault is the private per-browser blob encrypted under sessionKey (or local.key).
+// In local mode GuestDevices serves as the persistent unified device pool alongside DrmKeys.
 type SessionVault struct {
 	DeviceId     string
 	GuestDevices []DeviceEntry

@@ -6,14 +6,12 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -228,6 +226,11 @@ func TestDeviceChangesIgnoreAnotherSessionsQueue(t *testing.T) {
 	defer h.close()
 	var list wire.DeviceList
 	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("expected 0 devices before creation, got %d", len(list.Items))
+	}
+	var createdFirst wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &createdFirst)
 	var other wire.DeviceSummary
 	h.request(t, "POST", "/api/admin/devices", nil, 201, &other)
 	conn, err := sql.Open("sqlite", filepath.Join(dir, "metadata.db"))
@@ -310,6 +313,9 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
 	var list wire.DeviceList
 	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 1 {
+		t.Fatalf("expected 1 device after login, got %d", len(list.Items))
+	}
 	before := list.Items[0]
 	settings := before.Settings
 	settings.Locale, settings.TimeZone = "ru-KZ", "Asia/Almaty"
@@ -328,7 +334,7 @@ func TestLocalMetadataChangesKeepSessionAndRegistration(t *testing.T) {
 	}
 	stored := storedDeviceState(t, dir)
 	conn := deviceDb(t, dir)
-	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON accounts BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
+	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON sessions BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
 		t.Fatal(err)
 	}
 	settings.Locale, settings.TimeZone = "en-GB", "Europe/London"
@@ -472,7 +478,7 @@ func TestSignedInOsChangesKeepSessionAndRollbackOnFailure(t *testing.T) {
 		failed.TimeZone = "Europe/Berlin"
 	}
 	// A failed device write must roll back session metadata too.
-	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON accounts BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
+	if _, err := conn.Exec("CREATE TRIGGER reject_device BEFORE UPDATE ON sessions BEGIN SELECT RAISE(FAIL,'synthetic storage failure'); END"); err != nil {
 		t.Fatal(err)
 	}
 	h.request(t, "PUT", "/api/admin/devices/"+before.Id, failed, 500, nil)
@@ -509,18 +515,24 @@ func TestDeviceManagerLifecycleExportImportAndDelete(t *testing.T) {
 
 	var list wire.DeviceList
 	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
-	if len(list.Items) != 1 || !list.Items[0].Current {
-		t.Fatalf("expected 1 current device, got %+v", list.Items)
+	if len(list.Items) != 0 {
+		t.Fatalf("expected 0 initial devices, got %+v", list.Items)
 	}
-	first := list.Items[0]
+	var first wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &first)
+	if !first.Current {
+		t.Fatalf("expected first created device to be current, got %+v", first)
+	}
 
-	// Deleting current device is rejected with 409 device_in_use.
+	// Deleting pinned device while signed out succeeds and clears sv.DeviceId.
+	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{first.Id}}, 204, nil)
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("expected 0 devices after deleting guest current device, got %+v", list.Items)
+	}
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &first)
+
 	var fail struct{ Code string }
-	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{first.Id}}, 409, &fail)
-	if fail.Code != "device_in_use" {
-		t.Fatalf("expected device_in_use, got %+v", fail)
-	}
-
 	var second wire.DeviceSummary
 	time.Sleep(15 * time.Millisecond)
 	h.request(t, "POST", "/api/admin/devices", nil, 201, &second)
@@ -565,8 +577,13 @@ func TestDeviceManagerLifecycleExportImportAndDelete(t *testing.T) {
 		t.Fatalf("unexpected devices after batch import: %+v", list.Items)
 	}
 
-	// Activating an imported device before local login keeps it selected on login (not overridden by FindLoginDevice).
+	// Activating an imported device before local login keeps it selected on login (not overridden by LastDeviceId).
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
+	// Deleting current device while signed in is rejected with 409 device_in_use.
+	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{first.Id}}, 409, &fail)
+	if fail.Code != "device_in_use" {
+		t.Fatalf("expected device_in_use, got %+v", fail)
+	}
 	otherId := list.Items[1].Id
 	h.request(t, "POST", "/api/admin/devices/"+otherId+"/activate", nil, 200, nil)
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "synthetic@example.test", Password: "fixture", Remember: true}, 200, nil)
@@ -614,19 +631,22 @@ func TestLocalSignedInDeleteGuestAndOtherAccountDevices(t *testing.T) {
 	h.request(t, "GET", "/api/state", nil, 200, &state)
 	h.csrf = state.Csrf
 
-	// Sign in as account alpha and create a spare device owned by alpha.
+	// Sign in as account alpha and create a spare device.
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "alpha@example.test", Password: "fixture", Remember: true}, 200, nil)
 	var alphaSpare wire.DeviceSummary
 	h.request(t, "POST", "/api/admin/devices", nil, 201, &alphaSpare)
 
-	// Sign out, create and activate a fresh device, then sign in as beta.
+	// Sign out, create (must NOT auto-activate since pool is non-empty), activate explicitly, then sign in as beta.
 	h.request(t, "POST", "/api/logout", nil, 204, nil)
 	var betaDev wire.DeviceSummary
 	h.request(t, "POST", "/api/admin/devices", nil, 201, &betaDev)
-	h.request(t, "POST", "/api/admin/devices/"+betaDev.Id+"/activate", nil, 200, nil)
+	if betaDev.Current {
+		t.Fatalf("device created while signed out with non-empty pool should not auto-activate: %+v", betaDev)
+	}
+	h.request(t, "POST", "/api/admin/devices/"+betaDev.Id+"/activate", nil, 200, &betaDev)
 	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "beta@example.test", Password: "fixture", Remember: true}, 200, nil)
 
-	// Seed a guest device directly into local sessionVault while signed in as beta.
+	// Seed an extra device directly into local sessionVault while signed in as beta.
 	localKey, err := vault.LoadLocalKey(dir, true)
 	if err != nil {
 		t.Fatal(err)
@@ -705,45 +725,195 @@ func TestLocalSwitchAccountDoesNotDuplicateDevice(t *testing.T) {
 	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{alphaDev.Id}}, 204, nil)
 }
 
-func TestLocalConcurrentListDevicesCreatesSingleDevice(t *testing.T) {
-	const n = 4
+func TestLocalListDevicesStartsEmptyAndPreLoginImportBecomesCurrent(t *testing.T) {
 	dir := t.TempDir()
 	h := adminHarness(t, dir, true)
 	defer h.close()
 
-	results := make([]wire.DeviceList, n)
-	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			req, err := http.NewRequest("GET", h.http.URL+"/api/admin/devices", nil)
-			if err != nil {
-				errs[idx] = err
-				return
-			}
-			resp, err := h.client.Do(req)
-			if err != nil {
-				errs[idx] = err
-				return
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != 200 {
-				errs[idx] = fmt.Errorf("status %d", resp.StatusCode)
-				return
-			}
-			errs[idx] = json.NewDecoder(resp.Body).Decode(&results[idx])
-		}(i)
+	var list wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("expected empty list on fresh local DB, got %+v", list.Items)
 	}
-	wg.Wait()
-	for i, err := range errs {
+
+	rec, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := account.EncodePortableDevices([]applekit.DeviceRecord{rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var imported wire.DeviceImportResult
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: token}, 200, &imported)
+	if len(imported.Items) != 1 || !imported.Items[0].Current {
+		t.Fatalf("expected pre-login imported device to become current: %+v", imported.Items)
+	}
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "imp@example.test", Password: "fixture", Remember: true}, 200, nil)
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].Id != imported.Items[0].Id || !list.Items[0].Current {
+		t.Fatalf("expected login to reuse imported device without creating another: %+v", list.Items)
+	}
+}
+
+func TestLocalThreeNewAccountsLastDevicePinAndDeleteCleanup(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := newTestServer(server.Config{DataDir: dir, Admin: true, Apple: &testApple{signIn: func(_ context.Context, login, _, _ string) (account.Session, error) {
+		return &timedApple{fakeApple{owner: strings.Split(login, "@")[0]}}, nil
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{app: app, http: httptest.NewServer(app.Handler()), dist: httptest.NewServer(app.Distribution()), client: &http.Client{Timeout: 5 * time.Second}}
+	defer h.close()
+	var state wire.State
+	h.request(t, "GET", "/api/state", nil, 200, &state)
+	h.csrf = state.Csrf
+
+	currentOf := func() wire.DeviceSummary {
+		t.Helper()
+		var list wire.DeviceList
+		h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+		for _, item := range list.Items {
+			if item.Current {
+				return item
+			}
+		}
+		t.Fatalf("no current device in %+v", list.Items)
+		return wire.DeviceSummary{}
+	}
+	assertNoCurrent := func() {
+		t.Helper()
+		var list wire.DeviceList
+		h.request(t, "GET", "/api/admin/devices", nil, 200, &list)
+		for _, item := range list.Items {
+			if item.Current {
+				t.Fatalf("expected no current device after logout, got %+v", item)
+			}
+		}
+	}
+
+	// 3 new Apple IDs -> 3 distinct virtual devices; no current badge after logout.
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "a@example.test", Password: "pw", Remember: true}, 200, nil)
+	devA := currentOf()
+	// Add and edit a spare device: must NOT override A's LastDeviceId.
+	var spare wire.DeviceSummary
+	time.Sleep(15 * time.Millisecond)
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &spare)
+	spareSettings := spare.Settings
+	spareSettings.Locale = "en-GB"
+	h.request(t, "PUT", "/api/admin/devices/"+spare.Id, spareSettings, 200, nil)
+	h.request(t, "POST", "/api/logout", nil, 204, nil)
+	assertNoCurrent()
+
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "b@example.test", Password: "pw", Remember: true}, 200, nil)
+	devB := currentOf()
+	h.request(t, "POST", "/api/logout", nil, 204, nil)
+	assertNoCurrent()
+
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "c@example.test", Password: "pw", Remember: true}, 200, nil)
+	devC := currentOf()
+	if devA.Id == devB.Id || devB.Id == devC.Id || devA.Id == devC.Id {
+		t.Fatalf("expected 3 distinct devices, got A=%s B=%s C=%s", devA.Id, devB.Id, devC.Id)
+	}
+	h.request(t, "POST", "/api/logout", nil, 204, nil)
+	assertNoCurrent()
+
+	// Creating or importing a device while signed out with a non-empty pool must NOT auto-pin it
+	// (otherwise re-login into an existing account would hijack its LastDeviceId).
+	var signedOutCreated wire.DeviceSummary
+	h.request(t, "POST", "/api/admin/devices", nil, 201, &signedOutCreated)
+	if signedOutCreated.Current {
+		t.Fatalf("creating device while signed out with non-empty pool auto-pinned it: %+v", signedOutCreated)
+	}
+	freshRec, err := applekit.NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshToken, _, err := account.EncodePortableDevices([]applekit.DeviceRecord{freshRec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var signedOutImported wire.DeviceImportResult
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: freshToken}, 200, &signedOutImported)
+	if len(signedOutImported.Items) != 1 || signedOutImported.Items[0].Current {
+		t.Fatalf("importing device while signed out with non-empty pool auto-pinned it: %+v", signedOutImported.Items)
+	}
+	assertNoCurrent()
+
+	// Re-login into A reuses devA (LastDeviceId), NOT the newer spare or signed-out created/imported devices.
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "a@example.test", Password: "pw", Remember: true}, 200, nil)
+	if got := currentOf(); got.Id != devA.Id {
+		t.Fatalf("re-login A picked %s, want LastDeviceId %s (spare=%s)", got.Id, devA.Id, spare.Id)
+	}
+
+	// Activate devB while signed in as A -> signs out, pins devB as Current even while signed out;
+	// next login into new D reuses devB without duplicating it; re-login into B also keeps devB.
+	h.request(t, "POST", "/api/admin/devices/"+devB.Id+"/activate", nil, 200, nil)
+	if got := currentOf(); got.Id != devB.Id {
+		t.Fatalf("pinned devB not marked current after activate: %+v", got)
+	}
+	var beforePin wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &beforePin)
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "d@example.test", Password: "pw", Remember: true}, 200, nil)
+	if got := currentOf(); got.Id != devB.Id {
+		t.Fatalf("login D ignored pinned devB: got %s want %s", got.Id, devB.Id)
+	}
+	var afterPin wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &afterPin)
+	if len(afterPin.Items) != len(beforePin.Items) {
+		t.Fatalf("pinning devB duplicated devices: before=%d after=%d", len(beforePin.Items), len(afterPin.Items))
+	}
+
+	// Export -> import while signed in updates in-place with zero duplicates.
+	var exp wire.DeviceExport
+	h.request(t, "POST", "/api/admin/devices/export", wire.DeviceIdsRequest{Ids: []string{devA.Id}}, 200, &exp)
+	var impRes wire.DeviceImportResult
+	h.request(t, "POST", "/api/admin/devices/import", wire.DeviceImportRequest{Data: exp.Token}, 200, &impRes)
+	var afterImp wire.DeviceList
+	h.request(t, "GET", "/api/admin/devices", nil, 200, &afterImp)
+	if len(afterImp.Items) != len(afterPin.Items) || impRes.Items[0].Id != devA.Id {
+		t.Fatalf("re-import duplicated device: before=%d after=%d imp=%+v", len(afterPin.Items), len(afterImp.Items), impRes.Items)
+	}
+
+	// Logout, pin devB, then delete devB while signed out -> clears sv.DeviceId and clears LastDeviceId for B and D.
+	h.request(t, "POST", "/api/logout", nil, 204, nil)
+	h.request(t, "POST", "/api/admin/devices/"+devB.Id+"/activate", nil, 200, nil)
+	h.request(t, "POST", "/api/admin/devices/delete", wire.DeviceIdsRequest{Ids: []string{devB.Id}}, 204, nil)
+	assertNoCurrent()
+
+	localKey, err := vault.LoadLocalKey(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := deviceDb(t, dir)
+	rows, err := conn.Query("SELECT anch,vault FROM accounts WHERE length(vault)>0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var anch string
+		var sealed []byte
+		if err := rows.Scan(&anch, &sealed); err != nil {
+			t.Fatal(err)
+		}
+		av, err := vault.OpenAccountVault(localKey, anch, sealed)
 		if err != nil {
-			t.Fatalf("goroutine %d error: %v", i, err)
+			t.Fatal(err)
 		}
-		if len(results[i].Items) != 1 || results[i].Items[0].Id != results[0].Items[0].Id {
-			t.Fatalf("goroutine %d got %+v, want single shared device %q", i, results[i].Items, results[0].Items[0].Id)
+		if av.LastDeviceId == devB.Id {
+			t.Fatalf("account %s still references deleted devB in LastDeviceId", anch)
 		}
+	}
+
+	// Next login into B creates a fresh device since devB was deleted.
+	h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "b@example.test", Password: "pw", Remember: true}, 200, nil)
+	if got := currentOf(); got.Id == devB.Id || got.Id == devA.Id || got.Id == devC.Id {
+		t.Fatalf("expected fresh device for B after deleting devB, got %s", got.Id)
 	}
 }
 

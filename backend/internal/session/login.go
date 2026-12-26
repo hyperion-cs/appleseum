@@ -129,8 +129,7 @@ func (w *Workspace) Login(ctx context.Context, input wire.LoginRequest) (*wire.A
 	err := w.authenticate(ctx, input, "", nil)
 	if err == nil {
 		rawlog.Log("auth login verification=%t has_code=%t remember=%t code=none error=none", verification, input.Code != "", input.Remember)
-		summary := AccountSummary(*w.currentIdentity())
-		return &summary, nil
+		return w.currentAccountSummary(), nil
 	}
 	code := account.LoginFailure(err)
 	rawlog.Log("auth login verification=%t has_code=%t remember=%t code=%s error=%s", verification, input.Code != "", input.Remember, code, rawlog.Error(err))
@@ -152,10 +151,14 @@ func (w *Workspace) Login(ctx context.Context, input wire.LoginRequest) (*wire.A
 	return nil, code
 }
 
-func (w *Workspace) currentIdentity() *account.Identity {
+func (w *Workspace) currentAccountSummary() *wire.Account {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.identity
+	if w.identity == nil {
+		return nil
+	}
+	summary := AccountSummary(*w.identity)
+	return &summary
 }
 
 func (w *Workspace) loginService(ctx context.Context, password string) error {
@@ -181,36 +184,86 @@ func (w *Workspace) loginService(ctx context.Context, password string) error {
 	return nil
 }
 
-func (w *Workspace) resolveLoginDevice(ctx context.Context, st *loginStage, known *account.Identity, sessionKey []byte) (applekit.DeviceRecord, bool, error) {
-	pickFromAccount := func(anch string, innerKey []byte, preferredId string) (applekit.DeviceRecord, bool) {
-		av, avErr := w.openAccountVault(ctx, anch, innerKey)
+func (w *Workspace) pickPublicAccountDevice(ctx context.Context, st *loginStage, anch string, innerKey []byte, preferredId string) (applekit.DeviceRecord, bool) {
+	av, avErr := w.openAccountVault(ctx, anch, innerKey)
+	if avErr != nil {
+		return applekit.DeviceRecord{}, false
+	}
+	defer av.Clear()
+	if len(av.Devices) == 0 {
+		return applekit.DeviceRecord{}, false
+	}
+	idx := -1
+	if preferredId != "" {
+		idx = findDeviceIndex(av.Devices, preferredId)
+	}
+	if idx < 0 && av.LastDeviceId != "" {
+		idx = findDeviceIndex(av.Devices, av.LastDeviceId)
+	}
+	if idx < 0 {
+		idx = latestDeviceIndex(av.Devices)
+	}
+	st.source = stageAccount
+	st.deviceId = av.Devices[idx].Id
+	st.candidateAnch = anch
+	return cloneDeviceRecord(av.Devices[idx].Record), true
+}
+
+func (w *Workspace) resolveKnownDevice(ctx context.Context, st *loginStage, known *account.Identity, sessionKey []byte) (applekit.DeviceRecord, bool, error) {
+	if !w.r.cfg.Public {
+		sv, _, err := w.openSessionVault(ctx, sessionKey)
+		if err != nil {
+			return applekit.DeviceRecord{}, false, err
+		}
+		defer sv.Clear()
+		if idx := findDeviceIndex(sv.GuestDevices, known.DeviceId); idx >= 0 {
+			st.source = stageAccount
+			st.deviceId = sv.GuestDevices[idx].Id
+			st.candidateAnch = known.Anch
+			return cloneDeviceRecord(sv.GuestDevices[idx].Record), true, nil
+		}
+		return applekit.DeviceRecord{}, false, nil
+	}
+	// Automatic silent re-auth already knows anch, avInnerKey, and deviceId: skip Argon2id.
+	innerKey := w.innerKeyFor(known.AvInnerKey)
+	defer clear(innerKey)
+	rec, ok := w.pickPublicAccountDevice(ctx, st, known.Anch, innerKey, known.DeviceId)
+	return rec, ok, nil
+}
+
+func (w *Workspace) pickAccountLoginDevice(ctx context.Context, st *loginStage, anch string, avOuterKey, sealedInner []byte, sv vault.SessionVault) (applekit.DeviceRecord, bool) {
+	if !w.r.cfg.Public {
+		av, avErr := w.openAccountVault(ctx, anch, w.r.localKey)
 		if avErr != nil {
 			return applekit.DeviceRecord{}, false
 		}
-		defer av.Clear()
-		if len(av.Devices) == 0 {
+		lastId := av.LastDeviceId
+		av.Clear()
+		if lastId == "" {
 			return applekit.DeviceRecord{}, false
 		}
-		idx := -1
-		if preferredId != "" {
-			idx = findDeviceIndex(av.Devices, preferredId)
-		}
+		idx := findDeviceIndex(sv.GuestDevices, lastId)
 		if idx < 0 {
-			idx = latestDeviceIndex(av.Devices)
+			return applekit.DeviceRecord{}, false
 		}
 		st.source = stageAccount
-		st.deviceId = av.Devices[idx].Id
+		st.deviceId = sv.GuestDevices[idx].Id
 		st.candidateAnch = anch
-		return cloneDeviceRecord(av.Devices[idx].Record), true
+		return cloneDeviceRecord(sv.GuestDevices[idx].Record), true
 	}
+	innerKey, openErr := vault.OpenInnerKey(avOuterKey, anch, sealedInner)
+	if openErr != nil {
+		return applekit.DeviceRecord{}, false
+	}
+	defer clear(innerKey)
+	return w.pickPublicAccountDevice(ctx, st, anch, innerKey, sv.DeviceId)
+}
 
+func (w *Workspace) resolveLoginDevice(ctx context.Context, st *loginStage, known *account.Identity, sessionKey []byte) (applekit.DeviceRecord, bool, error) {
 	if known != nil {
-		// Automatic silent re-auth already knows anch, avInnerKey, and deviceId: skip Argon2id.
-		innerKey := w.innerKeyFor(known.AvInnerKey)
-		rec, ok := pickFromAccount(known.Anch, innerKey, known.DeviceId)
-		clear(innerKey)
-		if ok {
-			return rec, true, nil
+		rec, ok, err := w.resolveKnownDevice(ctx, st, known, sessionKey)
+		if err != nil || ok {
+			return rec, ok, err
 		}
 	} else {
 		sv, _, err := w.openSessionVault(ctx, sessionKey)
@@ -227,12 +280,12 @@ func (w *Workspace) resolveLoginDevice(ctx context.Context, st *loginStage, know
 		st.loginHash = loginHash
 		st.avOuterKey = avOuterKey
 
-		// Keep a guest device the user explicitly created/imported before login.
+		// Keep a guest/pinned device the user explicitly created, imported, or activated before login.
 		if sv.DeviceId != "" {
 			if idx := findDeviceIndex(sv.GuestDevices, sv.DeviceId); idx >= 0 {
 				st.source = stageGuest
 				st.deviceId = sv.GuestDevices[idx].Id
-				return cloneDeviceRecord(sv.GuestDevices[idx].Record), false, nil
+				return cloneDeviceRecord(sv.GuestDevices[idx].Record), true, nil
 			}
 		}
 
@@ -241,20 +294,29 @@ func (w *Workspace) resolveLoginDevice(ctx context.Context, st *loginStage, know
 			return applekit.DeviceRecord{}, false, lookupErr
 		}
 		if lookupErr == nil {
-			if innerKey, openErr := vault.OpenInnerKey(avOuterKey, anch, sealedInner); openErr == nil {
-				rec, ok := pickFromAccount(anch, innerKey, sv.DeviceId)
-				clear(innerKey)
-				if ok {
-					return rec, true, nil
-				}
+			if rec, ok := w.pickAccountLoginDevice(ctx, st, anch, avOuterKey, sealedInner, sv); ok {
+				return rec, true, nil
 			}
 		}
+	}
+
+	if !w.r.cfg.Public {
+		w.mu.Lock()
+		if w.pendingNew != nil {
+			st.source = stageNew
+			st.deviceId = w.pendingNew.id
+			rec := cloneDeviceRecord(w.pendingNew.record)
+			w.mu.Unlock()
+			return rec, false, nil
+		}
+		w.mu.Unlock()
 	}
 
 	rec, err := applekit.NewDeviceRecord()
 	if err != nil {
 		return applekit.DeviceRecord{}, false, err
 	}
+	st.source = stageNew
 	st.deviceId = db.NewId()
 	return rec, false, nil
 }
@@ -304,6 +366,18 @@ func (w *Workspace) saveStagedDevice(st *loginStage, rec applekit.DeviceRecord) 
 	if st.source != stageGuest && st.source != stageNew {
 		return nil
 	}
+	// In local mode, keep a GrandSlam-verified stageNew device in memory until commitLogin
+	// so failed/typo'd attempts never leave orphan devices in the local list while still avoiding re-provisioning.
+	if !w.r.cfg.Public && st.source == stageNew {
+		w.mu.Lock()
+		w.clearPendingNewLocked()
+		w.pendingNew = &pendingNewDevice{
+			id:     st.deviceId,
+			record: cloneDeviceRecord(rec),
+		}
+		w.mu.Unlock()
+		return nil
+	}
 	sessionKey := w.sessionKey()
 	defer clear(sessionKey)
 	if len(sessionKey) != vault.KeySize {
@@ -327,7 +401,7 @@ func (w *Workspace) saveStagedDevice(st *loginStage, rec applekit.DeviceRecord) 
 				Record:    cloneDeviceRecord(rec),
 				UpdatedAt: nowText,
 			})
-			if sv.DeviceId == "" || (w.r.cfg.Public && !hasDevice(sv.GuestDevices, sv.DeviceId)) {
+			if sv.DeviceId == "" || !hasDevice(sv.GuestDevices, sv.DeviceId) {
 				sv.DeviceId = st.deviceId
 			}
 		} else {
@@ -477,47 +551,62 @@ func (w *Workspace) resolveCommitAccount(ctx context.Context, known *account.Ide
 	return anch, append([]byte(nil), w.r.localKey...), false, nil
 }
 
-// mergeLoginDevices merges the staged device into av and transfers all sv.GuestDevices (dedup by Apple Uuid).
-// If this login belonged to a different account than candidateAnch (e.g. reassigned phone),
-// keep candidateAnch completely untouched and give this entry a fresh Id in actualAnch.
-func mergeLoginDevices(av *vault.AccountVault, sv *vault.SessionVault, st *loginStage, actualAnch, nowText string) (string, error) {
+func mergeDeviceAt(entries []vault.DeviceEntry, idx int, store *memoryDeviceStore, nowText string) {
+	merged, changed := store.mergeInto(entries[idx].Record)
+	if changed {
+		entries[idx].Record = merged
+		entries[idx].UpdatedAt = nowText
+	}
+}
+
+// mergeStagedDevice merges st's device into devices (deduped by Apple Uuid).
+// When the login resolved to a different account than candidateAnch (e.g. reassigned phone),
+// leave candidateAnch's device untouched and pick preferredLastId (if present) or a fresh device.
+func mergeStagedDevice(devices *[]vault.DeviceEntry, preferredLastId string, allowLatestFallback bool, st *loginStage, actualAnch, nowText string) (string, error) {
 	activeDeviceId := st.deviceId
 	stagedRec, _ := st.store.Load()
 	reassigned := st.source == stageAccount && st.candidateAnch != "" && st.candidateAnch != actualAnch
 	if reassigned {
-		if len(av.Devices) > 0 {
-			activeDeviceId = av.Devices[latestDeviceIndex(av.Devices)].Id
-		} else {
-			freshRec, err := applekit.NewDeviceRecord()
-			if err != nil {
-				return "", err
-			}
-			activeDeviceId = db.NewId()
-			av.Devices = append(av.Devices, vault.DeviceEntry{
-				Id:        activeDeviceId,
-				Record:    freshRec,
-				UpdatedAt: nowText,
-			})
+		if preferredLastId != "" && hasDevice(*devices, preferredLastId) {
+			return preferredLastId, nil
 		}
-	} else if idx := findDeviceIndexByUuid(av.Devices, stagedRec.Uuid); idx >= 0 {
-		merged, changed := st.store.mergeInto(av.Devices[idx].Record)
-		if changed {
-			av.Devices[idx].Record = merged
-			av.Devices[idx].UpdatedAt = nowText
+		if allowLatestFallback && len(*devices) > 0 {
+			return (*devices)[latestDeviceIndex(*devices)].Id, nil
 		}
-		activeDeviceId = av.Devices[idx].Id
-	} else if idx := findDeviceIndex(av.Devices, activeDeviceId); idx >= 0 {
-		merged, _ := st.store.mergeInto(av.Devices[idx].Record)
-		av.Devices[idx].Record = merged
-		av.Devices[idx].UpdatedAt = nowText
-	} else {
-		av.Devices = append(av.Devices, vault.DeviceEntry{
+		freshRec, err := applekit.NewDeviceRecord()
+		if err != nil {
+			return "", err
+		}
+		activeDeviceId = db.NewId()
+		*devices = append(*devices, vault.DeviceEntry{
 			Id:        activeDeviceId,
-			Record:    cloneDeviceRecord(stagedRec),
+			Record:    freshRec,
 			UpdatedAt: nowText,
 		})
+		return activeDeviceId, nil
 	}
+	idx := findDeviceIndexByUuid(*devices, stagedRec.Uuid)
+	if idx < 0 {
+		idx = findDeviceIndex(*devices, activeDeviceId)
+	}
+	if idx >= 0 {
+		mergeDeviceAt(*devices, idx, st.store, nowText)
+		return (*devices)[idx].Id, nil
+	}
+	*devices = append(*devices, vault.DeviceEntry{
+		Id:        activeDeviceId,
+		Record:    cloneDeviceRecord(stagedRec),
+		UpdatedAt: nowText,
+	})
+	return activeDeviceId, nil
+}
 
+// mergeLoginDevices merges the staged device into av and transfers all sv.GuestDevices (dedup by Apple Uuid).
+func mergeLoginDevices(av *vault.AccountVault, sv *vault.SessionVault, st *loginStage, actualAnch, nowText string) (string, error) {
+	activeDeviceId, err := mergeStagedDevice(&av.Devices, av.LastDeviceId, true, st, actualAnch, nowText)
+	if err != nil {
+		return "", err
+	}
 	for _, guest := range sv.GuestDevices {
 		if idx := findDeviceIndexByUuid(av.Devices, guest.Record.Uuid); idx >= 0 {
 			if st.source == stageGuest && guest.Id == st.deviceId {
@@ -528,6 +617,19 @@ func mergeLoginDevices(av *vault.AccountVault, sv *vault.SessionVault, st *login
 		}
 		av.Devices = append(av.Devices, guest.Clone())
 	}
+	av.LastDeviceId = activeDeviceId
+	return activeDeviceId, nil
+}
+
+// mergeLocalLoginDevice merges the staged device into the shared local sv.GuestDevices pool
+// without clearing other devices and records activeDeviceId in av.LastDeviceId.
+func mergeLocalLoginDevice(sv *vault.SessionVault, av *vault.AccountVault, st *loginStage, actualAnch, nowText string) (string, error) {
+	activeDeviceId, err := mergeStagedDevice(&sv.GuestDevices, av.LastDeviceId, false, st, actualAnch, nowText)
+	if err != nil {
+		return "", err
+	}
+	av.LastDeviceId = activeDeviceId
+	av.Devices = nil
 	return activeDeviceId, nil
 }
 
@@ -607,7 +709,12 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 	defer sv.Clear()
 
 	nowText := time.Now().UTC().Format(time.RFC3339)
-	activeDeviceId, err := mergeLoginDevices(&av, &sv, st, actualAnch, nowText)
+	var activeDeviceId string
+	if w.r.cfg.Public {
+		activeDeviceId, err = mergeLoginDevices(&av, &sv, st, actualAnch, nowText)
+	} else {
+		activeDeviceId, err = mergeLocalLoginDevice(&sv, &av, st, actualAnch, nowText)
+	}
 	if err != nil {
 		return err
 	}
@@ -638,7 +745,9 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 		w.mu.Unlock()
 	}
 	sv.DeviceId = activeDeviceId
-	sv.GuestDevices = nil
+	if w.r.cfg.Public {
+		sv.GuestDevices = nil
+	}
 	sv.Auth = &vault.AuthState{
 		Password:      data.password,
 		PasswordToken: data.secrets.PasswordToken,
@@ -699,6 +808,7 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 	if w.stage == st {
 		w.clearLoginStageLocked()
 	}
+	w.clearPendingNewLocked()
 	if transport := account.Release(session); transport != nil {
 		w.transport = transport
 	}
@@ -755,14 +865,10 @@ func (w *Workspace) Logout(ctx context.Context) (ended bool, err error) {
 				return openErr
 			}
 			sv.ClearAuth(false)
-			sealed, sealErr := vault.SealSessionVault(sessionKey, w.Id, sv)
+			sv.DeviceId = ""
+			err := w.endSessionVaultLocked(ctx, sessionKey, sv)
 			sv.Clear()
-			if sealErr != nil {
-				return sealErr
-			}
-			if err := w.r.db.UpdateSessionVaultAndCancel(ctx, w.Id, sealed); err != nil {
-				return err
-			}
+			return err
 		}
 		w.mu.Lock()
 		w.clearAccountStateLocked()

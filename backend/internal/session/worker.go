@@ -93,15 +93,19 @@ func (w *Workspace) download() bool {
 		return false
 	}
 	w.mu.Lock()
-	identity, epoch, waiting := w.identity, w.accountCtx, w.login.required
+	anch, dsid := "", ""
+	if w.identity != nil {
+		anch, dsid = w.identity.Anch, w.identity.Dsid
+	}
+	epoch, waiting := w.accountCtx, w.login.required
 	w.mu.Unlock()
-	if identity == nil || waiting || epoch.Err() != nil {
+	if anch == "" || waiting || epoch.Err() != nil {
 		return false
 	}
 	if err := lib.WaitStorage(epoch); err != nil {
 		return false
 	}
-	release, err := lib.DownloadSlot(epoch, identity.Anch)
+	release, err := lib.DownloadSlot(epoch, anch)
 	if err != nil {
 		return false
 	}
@@ -117,7 +121,7 @@ func (w *Workspace) download() bool {
 		return false
 	}
 	scope := w.Actor().Scope()
-	scope.Owner = identity.Anch
+	scope.Owner = anch
 	job, claimed, err := s.ClaimDownload(epoch, scope, w.Id)
 	if err != nil || !claimed {
 		w.apple.Unlock()
@@ -183,7 +187,7 @@ func (w *Workspace) download() bool {
 			return finish(wire.Canceled, "")
 		}
 		if job.AppId > 0 && resolvedVersionId != "" {
-			if handled, ok := w.tryAppStoreCacheHit(ctx, scope, job.Id, job.AppId, resolvedVersionId, identity.Anch, identity.Dsid, finish); handled {
+			if handled, ok := w.tryAppStoreCacheHit(ctx, scope, job.Id, job.AppId, resolvedVersionId, anch, dsid, finish); handled {
 				return ok
 			}
 		}
@@ -219,7 +223,7 @@ func (w *Workspace) download() bool {
 				return e
 			},
 			CheckSpace:   lib.CheckStorage,
-			PrepareSinfs: w.prepareDownloadSinfs(identity.Dsid),
+			PrepareSinfs: w.prepareDownloadSinfs(dsid),
 			OnAssembled:  onAssembled,
 		})
 		downloadMs := time.Since(downloadStart).Milliseconds()
@@ -280,7 +284,7 @@ func (w *Workspace) download() bool {
 	case code != "":
 		return finish(wire.Failed, code)
 	}
-	lib.Icons.FromIpa(ctx, identity.Anch, job.AppId, partial)
+	lib.Icons.FromIpa(ctx, anch, job.AppId, partial)
 	if handled, ok := finishCtxErr(ctx, finish); handled {
 		return ok
 	}
