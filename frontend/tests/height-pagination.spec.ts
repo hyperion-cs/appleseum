@@ -34,6 +34,7 @@ async function lists(page: Page, downloadsActive = false) {
             },
             mode: {
               public: false,
+              reverseProxy: false,
               sharedLibrary: false,
               service: false,
               debug: false,

@@ -122,8 +122,8 @@ func run(registerCleanup func(func() error)) error {
 		rawlog.BeginStartup()
 	}
 	rawlog.Log("data directory=%q", logDataDirectory(dir))
-	rawlog.Log("startup mode public=%t shared=%t admin=%t store_admin=%t snapshot=%t ish=%t debug_web=%t url_prefix=%t resolver=%s",
-		o.public, o.sharedLibrary, o.settings, o.storeAdmin, o.snapshot, ish, o.debug == debugWeb, o.urlPrefix != "", o.resolver)
+	rawlog.Log("startup mode public=%t shared=%t https_off=%t admin=%t store_admin=%t snapshot=%t ish=%t debug_web=%t url_prefix=%t resolver=%s",
+		o.public, o.sharedLibrary, o.httpsOff, o.settings, o.storeAdmin, o.snapshot, ish, o.debug == debugWeb, o.urlPrefix != "", o.resolver)
 	if ish {
 		log.Print("iSH detected")
 		rawlog.Log("iSH runtime baked=%t gomaxprocs=%d", ishRuntimeDefaultsBaked != "", runtime.GOMAXPROCS(0))
@@ -134,7 +134,7 @@ func run(registerCleanup func(func() error)) error {
 		defer mdnsResponder.Close()
 	}
 	remoteHost := ""
-	if !o.public && !ish {
+	if !o.reverseProxy() && !ish {
 		httpIp, httpSpec, _, ok := parseBindAddr(o.http)
 		if !(ok && httpSpec && httpIp.IsLoopback()) {
 			remoteIps := addresses.console
@@ -153,6 +153,7 @@ func run(registerCleanup func(func() error)) error {
 		RawLogCli:     o.debug == debugRaw,
 		Ish:           ish,
 		Public:        o.public,
+		ReverseProxy:  o.httpsOff,
 		SharedLibrary: o.sharedLibrary,
 		UrlPrefix:     o.urlPrefix,
 		DataDir:       dir,
@@ -197,7 +198,7 @@ func run(registerCleanup func(func() error)) error {
 		return err
 	}
 	probeReady()
-	if !o.public && !slices.ContainsFunc(addresses.console, net.IPv6loopback.Equal) &&
+	if !o.reverseProxy() && !slices.ContainsFunc(addresses.console, net.IPv6loopback.Equal) &&
 		canReachIpv6Loopback(startupCtx, listeners[0].raw.Addr(), false) &&
 		canReachIpv6Loopback(startupCtx, listeners[1].raw.Addr(), true) {
 		addresses.console = append(slices.Clone(addresses.console), net.IPv6loopback)
@@ -299,36 +300,39 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, snapshotSource
 	if snapshotSource != "" {
 		snapshotLine = fmt.Sprintf("Snapshot of: %s\n%s\n\n", snapshotSource, styleText(caps.color, ansiYellow, "Changes will be discarded on exit."))
 	}
+	title := fmt.Sprintf("%s %s started", product.DisplayName, product.ReleaseVersion())
 	if o.public {
-		prefixLine := ""
-		if o.urlPrefix != "" {
-			prefixLine = fmt.Sprintf("URL prefix: %s\n", o.urlPrefix)
-		}
-		fmt.Fprintf(w, "%s\nData directory: %s\n%sHTTP: %s\n%s%s\n",
-			styleText(caps.color, ansiBoldGreen, fmt.Sprintf("%s %s started (public mode)", product.DisplayName, product.ReleaseVersion())),
-			dataDir,
-			snapshotLine,
-			httpAddresses,
-			prefixLine,
-			styleText(caps.color, ansiYellow, "Requires a reverse proxy with a valid HTTPS certificate."))
-	} else {
-		fmt.Fprintf(w, "%s\nData directory: %s\n%sHTTP: %s\nManifest HTTPS: %s (self-signed)\n",
-			styleText(caps.color, ansiBoldGreen, fmt.Sprintf("%s %s started", product.DisplayName, product.ReleaseVersion())),
-			dataDir,
-			snapshotLine,
-			httpAddresses,
-			netcompat.BoundAddresses(listeners[1].raw))
+		title += " (public mode)"
+	}
+	fmt.Fprintf(w, "%s\nData directory: %s\n%sHTTP: %s\n",
+		styleText(caps.color, ansiBoldGreen, title),
+		dataDir,
+		snapshotLine,
+		httpAddresses)
+	if !o.reverseProxy() {
+		fmt.Fprintf(w, "Manifest HTTPS: %s (self-signed)\n", netcompat.BoundAddresses(listeners[1].raw))
+	}
+	if o.urlPrefix != "" {
+		fmt.Fprintf(w, "URL prefix: %s\n", o.urlPrefix)
+	}
+	switch {
+	case o.public:
+		fmt.Fprintln(w, styleText(caps.color, ansiYellow, "Requires a reverse proxy with a valid HTTPS certificate."))
+	case o.httpsOff:
+		fmt.Fprintln(w, styleText(caps.color, ansiYellow, "Requires an HTTPS reverse proxy (--https off)."))
 	}
 	if !o.settings {
 		fmt.Fprintln(w, "Settings disabled")
 	}
 	if o.debug == debugWeb {
-		fmt.Fprintln(w, "Debug mode enabled: /debug")
+		fmt.Fprintf(w, "Web debug log: %s/debug\n", o.urlPrefix)
 	}
-	if o.public {
-		fmt.Fprintf(w, "\n%s\n  Login: root@appleseum\n  Password: %s\n",
-			styleText(caps.color, ansiBold, "Temporary root account:"),
-			styleText(caps.color, ansiBold, rootPassword))
+	if o.reverseProxy() {
+		if o.public {
+			fmt.Fprintf(w, "\n%s\n  Login: root@appleseum\n  Password: %s\n",
+				styleText(caps.color, ansiBold, "Temporary root account:"),
+				styleText(caps.color, ansiBold, rootPassword))
+		}
 		return
 	}
 	if addresses.bonjourFallback {
@@ -353,17 +357,17 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, snapshotSource
 	var links []consoleLink
 	if addresses.mdnsHost != "" {
 		links = append(links, consoleLink{
-			url:       "http://" + net.JoinHostPort(addresses.mdnsHost, httpPort),
+			url:       "http://" + net.JoinHostPort(addresses.mdnsHost, httpPort) + o.urlPrefix,
 			highlight: true,
 		})
 	}
 	if addresses.bonjour != "" {
-		links = append(links, consoleLink{url: "http://" + net.JoinHostPort(addresses.bonjour, httpPort)})
+		links = append(links, consoleLink{url: "http://" + net.JoinHostPort(addresses.bonjour, httpPort) + o.urlPrefix})
 	}
 	for _, ip := range console {
 		host := ip.String()
 		links = append(links, consoleLink{
-			url:           "http://" + net.JoinHostPort(host, httpPort),
+			url:           "http://" + net.JoinHostPort(host, httpPort) + o.urlPrefix,
 			interfaceName: addresses.interfaceNames[host],
 		})
 	}
@@ -384,7 +388,7 @@ func writeAnnouncement(w io.Writer, o options, ish bool, dataDir, snapshotSource
 	if caps.showQr {
 		if qrUrl := selectQrUrl(o, addresses, httpPort, console); qrUrl != "" {
 			if qr, qrWidth, err := renderConsoleQr(qrUrl); err == nil && (caps.maxQrWidth <= 0 || qrWidth <= caps.maxQrWidth) {
-				qrHighlight := addresses.mdnsHost != "" && qrUrl == "http://"+net.JoinHostPort(addresses.mdnsHost, httpPort)
+				qrHighlight := addresses.mdnsHost != "" && qrUrl == "http://"+net.JoinHostPort(addresses.mdnsHost, httpPort)+o.urlPrefix
 				qrLink := formatStyledConsoleLink(qrUrl, caps.hyperlinks, qrHighlight, caps.color)
 				if ish {
 					fmt.Fprintf(w, "\nOn another device, scan the QR for %s\n%s\n%s\n",

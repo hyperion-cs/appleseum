@@ -47,6 +47,7 @@ export interface Health {
 }
 export interface Mode {
   public: boolean
+  reverseProxy: boolean
   sharedLibrary: boolean
   service: boolean
   admin: boolean

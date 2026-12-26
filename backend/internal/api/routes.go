@@ -131,7 +131,7 @@ func (a *Server) table() []route {
 			route{"POST /api/admin/devices/delete", Action, administrator, in(http.StatusNoContent, a.deleteDevices)},
 		)
 	}
-	if a.cfg.StoreAdmin && !a.cfg.Public {
+	if a.cfg.StoreAdmin && !a.reverseProxy() {
 		routes = append(routes,
 			route{"GET /api/store-admin/library", Read, reader, storeAdminOut(a, http.StatusOK, a.storeAdminLibrary)},
 			route{"GET /api/store-admin/stores", Read, reader, storeAdminOut(a, http.StatusOK, a.storeAdminList)},

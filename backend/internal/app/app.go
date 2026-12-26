@@ -45,6 +45,7 @@ type Config struct {
 	RawLogCli     bool
 	Ish           bool
 	Public        bool
+	ReverseProxy  bool
 	SharedLibrary bool
 	UrlPrefix     string
 	// Web is the built interface; nil serves the API only.
@@ -85,14 +86,18 @@ func (c Config) Validate() error {
 	switch {
 	case c.Ish && c.Public:
 		return errors.New("--public is not supported in iSH")
+	case c.Ish && c.ReverseProxy:
+		return errors.New("--https off is not supported in iSH")
 	case c.Public && c.Debug:
 		return errors.New("--public cannot be combined with --debug=web")
+	case c.ReverseProxy && c.Debug:
+		return errors.New("--https off cannot be combined with --debug=web")
 	case c.Public && c.StoreAdmin:
 		return errors.New("--store-admin cannot be combined with --public")
+	case c.ReverseProxy && c.StoreAdmin:
+		return errors.New("--store-admin cannot be combined with --https off")
 	case c.SharedLibrary && !c.Public:
 		return errors.New("--shared-library requires --public")
-	case c.UrlPrefix != "" && !c.Public:
-		return errors.New("--url-prefix requires --public")
 	}
 	if c.UrlPrefix != "" {
 		if _, err := NormalizeUrlPrefix(c.UrlPrefix); err != nil {
@@ -192,8 +197,9 @@ func New(cfg Config) (app *App, err error) {
 	lib.InspectPortable = cfg.LibraryInspectPortable
 	a.lib = lib
 	limiter := new(api.Limiter)
+	reverseProxy := cfg.Public || cfg.ReverseProxy
 	a.registry, err = session.New(a.trace(ctx), session.Config{
-		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, Debug: cfg.Debug, Ish: cfg.Ish,
+		Public: cfg.Public, ReverseProxy: reverseProxy, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, Debug: cfg.Debug, Ish: cfg.Ish,
 		Apple:      cfg.Apple,
 		AllowLogin: func(login string) bool { return limiter.Allow(api.Login, "login:"+login) },
 		Report:     a.debug.SystemError,
@@ -257,9 +263,9 @@ func New(cfg Config) (app *App, err error) {
 		HttpClient:     cfg.UpdateHttpClient,
 	})
 	a.api = api.New(api.Config{
-		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError, RawLogPath: rawlog.Path(cfg.DataDir), RawLogCli: cfg.RawLogCli,
+		Public: cfg.Public, ReverseProxy: reverseProxy, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, StoreAdmin: cfg.StoreAdmin, UrlPrefix: cfg.UrlPrefix, StoreAdminService: a.storeAdmin, StoreClient: a.store, UpdateChecker: updates, Web: cfg.Web, Lookup: cfg.ManifestLookup, Report: a.debug.SystemError, RawLogPath: rawlog.Path(cfg.DataDir), RawLogCli: cfg.RawLogCli,
 		Install: hosting.Config{
-			Ish: cfg.Ish, Public: cfg.Public, LocalHosts: cfg.Hosts,
+			Ish: cfg.Ish, Public: reverseProxy, LocalHosts: cfg.Hosts,
 			Resolver: cfg.Resolver, BonjourName: cfg.BonjourName, RemoteHost: cfg.RemoteHost,
 			HttpPort:     cmp.Or(cfg.HttpPort, product.DefHttpPort),
 			ManifestPort: cmp.Or(cfg.ManifestPort, product.DefManifestPort),

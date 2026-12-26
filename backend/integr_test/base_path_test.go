@@ -27,7 +27,7 @@ const (
 	testBasePath = "/QNCCxnoSGmzp"
 )
 
-func publicBaseApp(t *testing.T) (*server.App, *httptest.Server) {
+func newBaseApp(t *testing.T, public, reverseProxy bool, basePath string) *server.App {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
@@ -54,11 +54,12 @@ func publicBaseApp(t *testing.T) (*server.App, *httptest.Server) {
 		"logo.svg":           {Data: []byte("<svg></svg>")},
 	}
 	app, err := newTestServer(server.Config{
-		DataDir:   dir,
-		Public:    true,
-		UrlPrefix: testBasePath,
-		Admin:    true,
-		Web:      web,
+		DataDir:      dir,
+		Public:       public,
+		ReverseProxy: reverseProxy,
+		UrlPrefix:    basePath,
+		Admin:        true,
+		Web:          web,
 		Apple: &testApple{signIn: func(_ context.Context, login, password, code string) (account.Session, error) {
 			return &fakeApple{owner: strings.Split(login, "@")[0]}, nil
 		}},
@@ -67,6 +68,12 @@ func publicBaseApp(t *testing.T) (*server.App, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return app
+}
+
+func publicBaseApp(t *testing.T) (*server.App, *httptest.Server) {
+	t.Helper()
+	app := newBaseApp(t, true, false, testBasePath)
 	ts := httptest.NewTLSServer(app.Handler())
 	t.Cleanup(func() { ts.Close(); app.Close() })
 	return app, ts
@@ -312,33 +319,174 @@ func newBrowserAtBase(t *testing.T, ts *httptest.Server, basePath string) *brows
 
 func downloadAtBase(b *browser, basePath, id string) wire.LibraryItem {
 	b.t.Helper()
-	b.request("POST", basePath+"/api/catalog/refresh", nil, http.StatusAccepted, nil)
+	return waitDownloadAtBase(b.t, b.request, basePath, id, true)
+}
+
+func waitDownloadAtBase(t *testing.T, req func(method, path string, input any, status int, target any) []byte, basePath, id string, needIcon bool) wire.LibraryItem {
+	t.Helper()
+	req("POST", basePath+"/api/catalog/refresh", nil, http.StatusAccepted, nil)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var st wire.State
-		b.request("GET", basePath+"/api/state", nil, http.StatusOK, &st)
-		b.csrf = st.Csrf
+		req("GET", basePath+"/api/state", nil, http.StatusOK, &st)
 		if st.Catalog.Status != "loading" {
 			break
 		}
 		if time.Now().After(deadline) {
-			b.t.Fatal("catalog did not finish")
+			t.Fatal("catalog did not finish")
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
-	b.request("POST", basePath+"/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{id}}}, http.StatusAccepted, nil)
+	req("POST", basePath+"/api/downloads", wire.DownloadRequest{Selection: wire.Selection{Ids: []string{id}}}, http.StatusAccepted, nil)
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		var page wire.LibraryPage
-		b.request("GET", basePath+"/api/library", nil, http.StatusOK, &page)
+		req("GET", basePath+"/api/library", nil, http.StatusOK, &page)
 		for _, item := range page.Items {
-			if item.AppId == id && item.Status == "done" && item.Icon != "" {
+			if item.AppId == id && item.Status == "done" && (!needIcon || item.Icon != "") {
 				return item
 			}
 		}
 		if time.Now().After(deadline) {
-			b.t.Fatalf("download did not finish: %+v", page.Items)
+			t.Fatalf("download did not finish: %+v", page.Items)
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestLocalReverseProxyModeWithUrlPrefix(t *testing.T) {
+	app := newBaseApp(t, false, true, "/secret123")
+	ts := httptest.NewServer(app.Handler())
+	defer func() { ts.Close(); app.Close() }()
+
+	b := &browser{t: t, server: ts, client: ts.Client()}
+	var state wire.State
+	b.request("GET", "/secret123/api/state", nil, http.StatusOK, &state)
+	if state.Mode.Public || !state.Mode.ReverseProxy {
+		t.Fatalf("unexpected mode: %+v", state.Mode)
+	}
+	b.csrf = state.Csrf
+
+	// Origin: http:// must be rejected (403) because ReverseProxy expects external HTTPS.
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/secret123/api/preferences", strings.NewReader(`{"language":"ru","theme":"dark"}`))
+	req.Host = publicHost
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", b.csrf)
+	req.Header.Set("Origin", "http://"+publicHost)
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("PUT with http origin = %d, want 403", resp.StatusCode)
+	}
+
+	// Origin: https:// succeeds without session cookies or X-Session-Key.
+	b.request("POST", "/secret123/api/login", wire.LoginRequest{Email: "artwork@example.test", Password: "fixture", Remember: true}, http.StatusOK, nil)
+	item := downloadAtBase(b, "/secret123", "1")
+
+	var hosting wire.Hosting
+	b.request("POST", "/secret123/api/hostings", wire.Selection{Ids: []string{item.Id}}, http.StatusCreated, &hosting)
+	link, err := url.Parse(hosting.Url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestUrl, err := url.Parse(link.Query().Get("url"))
+	if err != nil || manifestUrl.Scheme != "https" || manifestUrl.Host != publicHost || !strings.HasPrefix(manifestUrl.Path, "/secret123/manifests/") {
+		t.Fatalf("unexpected manifest URL: %v (%v)", manifestUrl, err)
+	}
+
+	// Both manifests and packages are served on the single Handler().
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+manifestUrl.Path, nil)
+	req.Host = publicHost
+	resp, err = ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("manifest GET %s = %d", manifestUrl.Path, resp.StatusCode)
+	}
+	var manifest struct {
+		Items []struct {
+			Assets []struct {
+				Url string `plist:"url"`
+			} `plist:"assets"`
+		} `plist:"items"`
+	}
+	if _, err = plist.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	ipaUrl, err := url.Parse(manifest.Items[0].Assets[0].Url)
+	if err != nil || ipaUrl.Scheme != "https" || ipaUrl.Host != publicHost || !strings.HasPrefix(ipaUrl.Path, "/secret123/packages/") {
+		t.Fatalf("unexpected IPA URL in manifest: %v (%v)", ipaUrl, err)
+	}
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+ipaUrl.Path, nil)
+	req.Host = publicHost
+	req.Header.Set("Range", "bytes=0-9")
+	resp, err = ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent || len(chunk) != 10 {
+		t.Fatalf("prefixed IPA range download = %d len=%d", resp.StatusCode, len(chunk))
+	}
+}
+
+func TestLocalModeUrlPrefixOnHandlerAndDistribution(t *testing.T) {
+	app := newBaseApp(t, false, false, "/localapp")
+	httpTs := httptest.NewServer(app.Handler())
+	distTs := httptest.NewTLSServer(app.Distribution())
+	h := &harness{app: app, http: httpTs, dist: distTs, client: httpTs.Client()}
+	defer h.close()
+
+	// Direct unprefixed manifest path on Distribution() must 404.
+	req, _ := http.NewRequest(http.MethodGet, distTs.URL+"/manifests/00000000-0000-4000-8000-000000000001.plist", nil)
+	req.Host = "127.0.0.1"
+	resp, err := distTs.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unprefixed manifest GET = %d, want 404", resp.StatusCode)
+	}
+
+	var state wire.State
+	h.request(t, "GET", "/localapp/api/state", nil, http.StatusOK, &state)
+	if state.Mode.Public || state.Mode.ReverseProxy {
+		t.Fatalf("unexpected mode: %+v", state.Mode)
+	}
+	h.csrf = state.Csrf
+
+	reqFn := func(method, path string, input any, status int, target any) []byte {
+		return h.request(t, method, path, input, status, target)
+	}
+	h.request(t, "POST", "/localapp/api/login", wire.LoginRequest{Email: "local@example.test", Password: "fixture", Remember: true}, http.StatusOK, nil)
+	item := waitDownloadAtBase(t, reqFn, "/localapp", "1", false)
+
+	var hosting wire.Hosting
+	h.request(t, "POST", "/localapp/api/hostings", wire.Selection{Ids: []string{item.Id}}, http.StatusCreated, &hosting)
+	link, err := url.Parse(hosting.Url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestUrl, err := url.Parse(link.Query().Get("url"))
+	if err != nil || !strings.HasPrefix(manifestUrl.Path, "/localapp/manifests/") {
+		t.Fatalf("unexpected local prefixed manifest URL: %v (%v)", manifestUrl, err)
+	}
+	req, _ = http.NewRequest(http.MethodGet, distTs.URL+manifestUrl.Path, nil)
+	req.Host = "127.0.0.1"
+	resp, err = distTs.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("prefixed Distribution GET %s = %d", manifestUrl.Path, resp.StatusCode)
 	}
 }

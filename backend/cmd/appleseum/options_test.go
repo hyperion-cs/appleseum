@@ -20,8 +20,32 @@ func TestParseOptions(t *testing.T) {
 		t.Fatalf("local listeners = %v", o.addresses())
 	}
 	o, err = parseOptions([]string{"--public", "--shared-library", "--http", "127.0.0.1:9000", "--url-prefix", "/app/"})
-	if err != nil || o.https != "" || o.urlPrefix != "/app" || !slices.Equal(o.addresses(), []string{"127.0.0.1:9000"}) || port(o.https) != "" {
+	if err != nil || o.https != "" || o.httpsOff || !o.reverseProxy() || o.urlPrefix != "/app" || !slices.Equal(o.addresses(), []string{"127.0.0.1:9000"}) || port(o.https) != "" {
 		t.Fatalf("public options = %+v, %v", o, err)
+	}
+	for _, offVal := range []string{"off", "OFF", "0", "false", "False"} {
+		o, err = parseOptions([]string{"--https", offVal, "--http", "127.0.0.1:9000", "--url-prefix", "/secret"})
+		if err != nil || !o.httpsOff || o.https != "" || o.public || !o.reverseProxy() || o.urlPrefix != "/secret" || !slices.Equal(o.addresses(), []string{"127.0.0.1:9000"}) {
+			t.Fatalf("parseOptions(--https %q) = %+v, %v", offVal, o, err)
+		}
+		if err := validatePlatformOptionsFor(o, "linux", true); err == nil {
+			t.Fatalf("--https %q must be rejected in iSH", offVal)
+		}
+		if err := validatePlatformOptionsFor(o, "linux", false); err != nil {
+			t.Fatalf("--https %q failed outside iSH: %v", offVal, err)
+		}
+	}
+	o, err = parseOptions([]string{"--https", "127.0.0.1:0"})
+	if err != nil || o.httpsOff || o.https != "127.0.0.1:0" {
+		t.Fatalf("--https 127.0.0.1:0 = %+v, %v", o, err)
+	}
+	o, err = parseOptions([]string{"--https=off", "--debug=raw"})
+	if err != nil || !o.httpsOff || o.debug != debugRaw {
+		t.Fatalf("--https=off --debug=raw = %+v, %v", o, err)
+	}
+	o, err = parseOptions([]string{"--url-prefix", "/app"})
+	if err != nil || o.urlPrefix != "/app" || o.public || o.httpsOff || o.reverseProxy() {
+		t.Fatalf("local --url-prefix = %+v, %v", o, err)
 	}
 	for _, tc := range []struct {
 		raw  string
@@ -47,9 +71,12 @@ func TestParseOptions(t *testing.T) {
 		{"--public=2"},
 		{"--public", "--store-admin"},
 		{"--public", "--https", "8443"},
+		{"--public", "--https", "off"},
 		{"--public", "--localhost-resolver", "auto"},
+		{"--https", "off", "--debug=web"},
+		{"--https", "off", "--store-admin"},
+		{"--https", "off", "--localhost-resolver", "auto"},
 		{"--shared-library"},
-		{"--url-prefix", "/app"},
 		{"--public", "--url-prefix", ""},
 		{"--public", "--url-prefix", "relative"},
 		{"--public", "--url-prefix", "/a/../b"},
@@ -59,6 +86,8 @@ func TestParseOptions(t *testing.T) {
 		{"--public", "--url-prefix", "/a?x=1"},
 		{"--public", "--url-prefix", "/a#frag"},
 		{"--public", "--url-prefix", "/a b"},
+		{"--http", ""},
+		{"--https", ""},
 		{"--http", "localhost:80"},
 		{"--https", "70000"},
 		{"extra"},
@@ -178,6 +207,15 @@ func TestParseOptions(t *testing.T) {
 	usage(&helpText)
 	if !strings.Contains(helpText.String(), "--idle-timeout") {
 		t.Fatal("usage must document --idle-timeout")
+	}
+	if !strings.Contains(helpText.String(), "--https PORT|IP:PORT|off") {
+		t.Fatal("usage must document --https PORT|IP:PORT|off")
+	}
+	if !strings.Contains(helpText.String(), "URL path prefix for the entire utility.") {
+		t.Fatal("usage must document concise --url-prefix")
+	}
+	if !strings.Contains(helpText.String(), "Cannot be combined with --public or --https off.") {
+		t.Fatal("usage must document --debug=web incompatibility with --https off")
 	}
 	if !strings.Contains(helpText.String(), "--localhost-resolver auto|bonjour|webrtc|nip") {
 		t.Fatal("usage must document --localhost-resolver auto|bonjour|webrtc|nip")

@@ -89,7 +89,7 @@ func TestLoadArgs(t *testing.T) {
 		t.Fatalf("args = %v, want %v", args, want)
 	}
 
-	for _, bad := range []string{"--http 9090\n", "-http=9090\n", "--launcher=ish\n", "--data \"unclosed\n"} {
+	for _, bad := range []string{"--http 9090\n", "-http=9090\n", "--url-prefix /app\n", "-url-prefix=/app\n", "--launcher=ish\n", "--data \"unclosed\n"} {
 		badPath := filepath.Join(dir, "bad.args")
 		if err := os.WriteFile(badPath, []byte(bad), 0o600); err != nil {
 			t.Fatal(err)

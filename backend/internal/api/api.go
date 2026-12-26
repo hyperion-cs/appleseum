@@ -39,8 +39,8 @@ const (
 )
 
 type Config struct {
-	Public, SharedLibrary, Admin, StoreAdmin bool
-	UrlPrefix                 string
+	Public, ReverseProxy, SharedLibrary, Admin, StoreAdmin bool
+	UrlPrefix                                              string
 	// StoreAdminService manages store repositories when StoreAdmin is true.
 	StoreAdminService *storeadmin.Service
 	// StoreClient fetches public store catalogs and downloads store IPAs.
@@ -95,6 +95,8 @@ func New(cfg Config, registry *session.Registry, s *db.Db, lib *library.Service,
 	return a
 }
 
+func (a *Server) reverseProxy() bool { return a.cfg.Public || a.cfg.ReverseProxy }
+
 func (a *Server) report(operation string, err error) { a.cfg.Report(operation, err) }
 
 func (a *Server) prefixed(path string) string {
@@ -119,43 +121,14 @@ func (a *Server) csp() string {
 	return strings.Replace(contentSecurityPolicy, "connect-src 'self'", "connect-src 'self' http://*.local:"+port, 1)
 }
 
-// Handler serves the interface, the API and, in public mode, hosted files.
-func (a *Server) Handler() http.Handler {
-	front := a.debug.Trace("API", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.allowed(r.Host, false) {
-			a.fail(w, fault.InvalidRequest)
-			return
-		}
-		header := w.Header()
-		header.Set("X-Content-Type-Options", "nosniff")
-		header.Set("Referrer-Policy", "no-referrer")
-		header.Set("X-Frame-Options", "DENY")
-		header.Set("Content-Security-Policy", a.csp())
-		a.mux.ServeHTTP(w, r)
-	}))
-	packages := a.delivery()
-	dispatch := func(w http.ResponseWriter, r *http.Request) {
-		if id, host, ok := a.matchWebrtcPrepare(r); ok {
-			a.debug.Trace("Hosting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				a.prepareHostingWebrtc(w, r, id, host)
-			})).ServeHTTP(w, r)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/packages/") || a.cfg.Public && strings.HasPrefix(r.URL.Path, "/manifests/") {
-			// A large IPA transfer may outlive the API's write timeout.
-			http.NewResponseController(w).SetWriteDeadline(time.Time{})
-			packages.ServeHTTP(w, r)
-			return
-		}
-		front.ServeHTTP(w, r)
-	}
+func (a *Server) stripUrlPrefix(next http.Handler, redirectRoot bool) http.Handler {
 	if a.cfg.UrlPrefix == "" {
-		return a.tracked(http.HandlerFunc(dispatch))
+		return next
 	}
 	prefix := a.cfg.UrlPrefix
-	return a.tracked(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == prefix {
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if !redirectRoot || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 				http.NotFound(w, r)
 				return
 			}
@@ -182,12 +155,47 @@ func (a *Server) Handler() http.Handler {
 			r2.URL.RawPath = "/" + rawRest
 		}
 		defer func() { r.Pattern = r2.Pattern }()
-		dispatch(w, r2)
+		next.ServeHTTP(w, r2)
+	})
+}
+
+// Handler serves the interface, the API and, behind a reverse proxy, manifests.
+func (a *Server) Handler() http.Handler {
+	front := a.debug.Trace("API", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.allowed(r.Host, false) {
+			a.fail(w, fault.InvalidRequest)
+			return
+		}
+		header := w.Header()
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("Referrer-Policy", "no-referrer")
+		header.Set("X-Frame-Options", "DENY")
+		header.Set("Content-Security-Policy", a.csp())
+		a.mux.ServeHTTP(w, r)
 	}))
+	packages := a.delivery()
+	dispatch := func(w http.ResponseWriter, r *http.Request) {
+		if id, host, ok := a.matchWebrtcPrepare(r); ok {
+			a.debug.Trace("Hosting", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				a.prepareHostingWebrtc(w, r, id, host)
+			})).ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/packages/") || a.reverseProxy() && strings.HasPrefix(r.URL.Path, "/manifests/") {
+			// A large IPA transfer may outlive the API's write timeout.
+			http.NewResponseController(w).SetWriteDeadline(time.Time{})
+			packages.ServeHTTP(w, r)
+			return
+		}
+		front.ServeHTTP(w, r)
+	}
+	return a.tracked(a.stripUrlPrefix(http.HandlerFunc(dispatch), true))
 }
 
 // Distribution serves installation manifests and hosted files on the HTTPS listener.
-func (a *Server) Distribution() http.Handler { return a.tracked(a.delivery()) }
+func (a *Server) Distribution() http.Handler {
+	return a.tracked(a.stripUrlPrefix(a.delivery(), false))
+}
 
 // BeginShutdown refuses new requests; Wait returns when accepted ones finished.
 func (a *Server) BeginShutdown() {
@@ -452,7 +460,7 @@ func addressIdentity(r *http.Request) string {
 }
 
 func (a *Server) scheme(r *http.Request) string {
-	if a.cfg.Public || r.TLS != nil {
+	if a.reverseProxy() || r.TLS != nil {
 		return "https"
 	}
 	return "http"

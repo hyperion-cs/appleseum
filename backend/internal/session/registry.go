@@ -30,7 +30,7 @@ const (
 )
 
 type Config struct {
-	Public, SharedLibrary, Admin, StoreAdmin, Debug, Ish bool
+	Public, ReverseProxy, SharedLibrary, Admin, StoreAdmin, Debug, Ish bool
 	// Apple signs in and reopens sessions; nil talks to Apple.
 	Apple account.Apple
 	// AllowLogin limits sign-in attempts per login name.

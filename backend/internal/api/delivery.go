@@ -64,7 +64,7 @@ func (a *Server) allowedHost(host string, manifestAlias bool, sameDevice func() 
 	if err != nil {
 		return false
 	}
-	if a.cfg.Public {
+	if a.reverseProxy() {
 		return true
 	}
 	// iSH DNS aliases exist only for HTTPS manifests, never for the interface, the API or IPAs.

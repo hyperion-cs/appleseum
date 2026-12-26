@@ -51,6 +51,7 @@ type Tables struct {
 // Mode is how the server runs; it does not change while it runs.
 type Mode struct {
 	Public        bool `json:"public"`
+	ReverseProxy  bool `json:"reverseProxy"`
 	SharedLibrary bool `json:"sharedLibrary"`
 	Service       bool `json:"service"`
 	Admin         bool `json:"admin"`

@@ -57,7 +57,7 @@ func inventory(ctx context.Context, o options, ish bool) hostInventory {
 		}
 	}
 	result.hosts = (hosting.Config{
-		Ish: ish, Public: o.public, LocalHosts: hosts,
+		Ish: ish, Public: o.reverseProxy(), LocalHosts: hosts,
 		Resolver: o.resolver, BonjourName: result.bonjour,
 	}).Hosts()
 	return result
@@ -104,7 +104,7 @@ func startMdns(ctx context.Context, o options, ish bool, addresses *hostInventor
 }
 
 func mdnsConfigForOptions(o options, ish bool) (hosting.MdnsConfig, bool) {
-	if o.public || ish {
+	if o.reverseProxy() || ish {
 		return hosting.MdnsConfig{}, false
 	}
 	httpIp, httpSpec, httpDual, ok := parseBindAddr(o.http)

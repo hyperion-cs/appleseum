@@ -494,7 +494,7 @@ func (w *Workspace) State(ctx context.Context, locked bool) (wire.State, error) 
 	state := wire.State{
 		Csrf:          w.csrf,
 		SessionLocked: locked,
-		Mode:          wire.Mode{Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, StoreAdmin: cfg.StoreAdmin && !cfg.Public, Debug: cfg.Debug, Ish: cfg.Ish},
+		Mode:          wire.Mode{Public: cfg.Public, ReverseProxy: cfg.Public || cfg.ReverseProxy, SharedLibrary: cfg.SharedLibrary, Service: w.service, Admin: cfg.Admin && !w.service, StoreAdmin: cfg.StoreAdmin && !cfg.Public && !cfg.ReverseProxy, Debug: cfg.Debug, Ish: cfg.Ish},
 		Auth:          wire.Auth{State: wire.AuthReady},
 		Catalog:       wire.Catalog{Status: catalogIdle},
 	}

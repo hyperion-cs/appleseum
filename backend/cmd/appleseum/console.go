@@ -128,11 +128,11 @@ func selectQrUrl(o options, addresses hostInventory, httpPort string, consoleIps
 	if host == "" {
 		return ""
 	}
-	return "http://" + net.JoinHostPort(host, httpPort)
+	return "http://" + net.JoinHostPort(host, httpPort) + o.urlPrefix
 }
 
 func selectRemoteHost(o options, addresses hostInventory, consoleIps []net.IP) string {
-	if o.public {
+	if o.reverseProxy() {
 		return ""
 	}
 	if addresses.mdnsHost != "" {

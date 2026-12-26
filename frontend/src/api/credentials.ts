@@ -51,11 +51,12 @@ export const credentials = {
     this.csrf = value.csrf
     this.public = value.mode.public
     this.service = value.mode.service
+    if ((value.mode.public || value.mode.reverseProxy) && location.protocol !== 'https:')
+      throw new ApiError('https_required')
     if (!value.mode.public) {
       this.key = ''
       return true
     }
-    if (location.protocol !== 'https:') throw new ApiError('https_required')
     if (value.mode.service) {
       this.reset()
       return true

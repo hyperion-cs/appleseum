@@ -38,7 +38,7 @@ type smokePreferences struct {
 
 type smokeState struct {
 	Csrf        string
-	Mode        struct{ Admin, Debug, Public, Service bool }
+	Mode        struct{ Admin, Debug, Public, ReverseProxy, Service bool }
 	Preferences smokePreferences
 	PageSizes   json.RawMessage
 	Tables      map[string]struct{ Value map[string]json.RawMessage }
@@ -173,13 +173,35 @@ func startSmoke(t *testing.T, binary, data string, addresses []string, debug boo
 	t.Helper()
 	args := []string{"--data", data, "--http", addresses[0]}
 	public := false
-	for _, arg := range extraArgs {
-		public = public || arg == "--public"
+	httpsOff := false
+	urlPrefix := ""
+	for i := 0; i < len(extraArgs); i++ {
+		arg := extraArgs[i]
+		switch {
+		case arg == "--public":
+			public = true
+		case arg == "--https" && i+1 < len(extraArgs):
+			switch strings.ToLower(strings.TrimSpace(extraArgs[i+1])) {
+			case "off", "0", "false":
+				httpsOff = true
+			}
+			i++
+		case strings.HasPrefix(arg, "--https="):
+			switch strings.ToLower(strings.TrimSpace(strings.TrimPrefix(arg, "--https="))) {
+			case "off", "0", "false":
+				httpsOff = true
+			}
+		case arg == "--url-prefix" && i+1 < len(extraArgs):
+			urlPrefix = strings.TrimSuffix(extraArgs[i+1], "/")
+			i++
+		case strings.HasPrefix(arg, "--url-prefix="):
+			urlPrefix = strings.TrimSuffix(strings.TrimPrefix(arg, "--url-prefix="), "/")
+		}
 	}
 	started := " started"
 	if public {
 		started += " (public mode)"
-	} else {
+	} else if !httpsOff {
 		args = append(args, "--https", addresses[1])
 	}
 	startupOutput := started + "\nData directory: " + data + "\nHTTP: "
@@ -242,7 +264,7 @@ func startSmoke(t *testing.T, binary, data string, addresses []string, debug boo
 			t.Fatalf("server startup: %v\n%s", waitErr, output.String())
 		default:
 		}
-		response, err := c.http.Get(c.base + "/api/health")
+		response, err := c.http.Get(c.base + urlPrefix + "/api/health")
 		if err == nil {
 			io.Copy(io.Discard, response.Body)
 			response.Body.Close()
@@ -470,8 +492,10 @@ func TestStandaloneBinary(t *testing.T) {
 		}
 		for _, expected := range []string{
 			`The apps you need are here. Even apps missing from the App Store and your "purchases" — install them on iPhone/iPad without a cable.`,
-			"--http PORT|IP:PORT", "frontend, our API and IPA files", "--https PORT|IP:PORT", "--public", "--shared-library", "Requires --public.",
+			"--http PORT|IP:PORT", "frontend, our API and IPA files", "--https PORT|IP:PORT|off", "--public", "--shared-library", "Requires --public.",
 			"Cannot be combined with --debug=web or --https.",
+			"URL path prefix for the entire utility.",
+			"Cannot be combined with --public or --https off.",
 			"If only a port is specified, the server listens on all network interfaces.", "Default: 8080\n", "Default: 8443; disabled with --public\n",
 			`%LOCALAPPDATA%\Appleseum\data`, "~/Library/Application Support/Appleseum", "~/.local/share/appleseum", "absolute XDG_DATA_HOME",
 			"Requires a reverse proxy with a valid HTTPS certificate for the entire utility.",
@@ -480,7 +504,7 @@ func TestStandaloneBinary(t *testing.T) {
 				t.Fatalf("help is missing agreed text: %s", expected)
 			}
 		}
-		for _, removed := range []string{"\n  --host ", "--extra-host", "IP:PORT|off", "-packages", "-manifest", "Commands:", "appleseum init"} {
+		for _, removed := range []string{"\n  --host ", "--extra-host", "-packages", "-manifest", "Commands:", "appleseum init"} {
 			if bytes.Contains(output, []byte(removed)) {
 				t.Fatalf("removed option or command remains in help: %s", removed)
 			}
@@ -547,6 +571,49 @@ func TestStandaloneBinary(t *testing.T) {
 		}
 		c.request("POST", "/api/logout", nil, 204)
 	})
+	t.Run("https off", func(t *testing.T) {
+		httpsOffData := filepath.Join(directory, "https-off-data")
+		c := startSmoke(t, binary, httpsOffData, addresses, false, "--https", "off", "--url-prefix", "/secret", "--debug=raw")
+		upstream, err := url.Parse(c.base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(upstream))
+		defer proxy.Close()
+		c.base = proxy.URL
+		c.request("GET", "/api/state", nil, 404)
+		state := smokeJson[smokeState](t, c.get("/secret/api/state"))
+		c.csrf = state.Csrf
+		if state.Mode.Public || !state.Mode.ReverseProxy || state.Mode.Service || state.Mode.Debug || !state.Mode.Admin {
+			t.Fatalf("invalid https off startup flags: %+v", state.Mode)
+		}
+		c.get("/secret/api/library")
+		c.request("GET", "/secret/manifests/missing.plist", nil, 404)
+		c.request("PUT", "/secret/api/preferences", map[string]string{"language": "en", "theme": "light"}, 200)
+		entries, err := os.ReadDir(filepath.Join(httpsOffData, "logs"))
+		if err != nil {
+			t.Fatal("https off mode with --debug=raw did not create raw debug log directory", err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "debug.log" {
+			t.Fatalf("https off mode with --debug=raw created unexpected log entries: %v", entries)
+		}
+		if connection, err := net.DialTimeout("tcp", addresses[1], time.Second); err == nil {
+			connection.Close()
+			t.Fatal("https off mode opened a second listener")
+		}
+		for _, host := range []string{"apps.example.test", "apps.example.test:9443", "[2001:db8::1]:443", "203.0.113.10"} {
+			req, _ := http.NewRequest("GET", c.base+"/secret/api/health", nil)
+			req.Host = host
+			response, err := c.http.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if response.StatusCode != 200 {
+				t.Fatal("valid reverse proxy Host rejected", host)
+			}
+		}
+	})
 	if info, err := os.Stat(filepath.Join(data, "metadata.db")); err != nil || info.IsDir() {
 		t.Fatal("metadata database missing")
 	}
@@ -554,8 +621,8 @@ func TestStandaloneBinary(t *testing.T) {
 		t.Fatal("legacy database created")
 	}
 	for _, option := range []struct{ name, value string }{
-		{"--http", "off"}, {"--http", "65536"}, {"--https", "invalid"},
-		{"--https", "off"}, {"--extra-host", "apps.example.test"},
+		{"--http", ""}, {"--https", ""}, {"--http", "off"}, {"--http", "65536"},
+		{"--https", "invalid"}, {"--extra-host", "apps.example.test"},
 	} {
 		unused := filepath.Join(directory, "invalid-options")
 		output, err := exec.Command(binary, option.name, option.value, "--data", unused).CombinedOutput()
@@ -566,7 +633,7 @@ func TestStandaloneBinary(t *testing.T) {
 			t.Fatal("invalid options created a data directory", err)
 		}
 	}
-	for _, conflict := range [][]string{{"--public", "--debug=web"}, {"--public", "--https", addresses[1]}, {"--shared-library"}} {
+	for _, conflict := range [][]string{{"--public", "--debug=web"}, {"--public", "--https", addresses[1]}, {"--public", "--https", "off"}, {"--https", "off", "--debug=web"}, {"--shared-library"}} {
 		unused := filepath.Join(directory, "conflicting-options")
 		args := append(conflict, "--data", unused)
 		output, err := exec.Command(binary, args...).CombinedOutput()

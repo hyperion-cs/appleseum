@@ -569,7 +569,7 @@ const showTargetSelect = computed(() => {
                 </p>
               </template>
               <template v-else-if="qrSrc">
-                <p>{{ t.hostingQrIntro(state.mode.public) }}</p>
+                <p>{{ t.hostingQrIntro(state.mode.public || state.mode.reverseProxy) }}</p>
                 <div class="hosting-qr-box">
                   <img
                     class="hosting-qr-image"
@@ -594,7 +594,7 @@ const showTargetSelect = computed(() => {
                 </p>
               </template>
               <template v-else>
-                <p>{{ t.hostingSafariRequired(state.mode.public) }}</p>
+                <p>{{ t.hostingSafariRequired(state.mode.public || state.mode.reverseProxy) }}</p>
                 <p>{{ t.hostingCopyAlternative }}</p>
                 <div class="hosting-actions">
                   <button

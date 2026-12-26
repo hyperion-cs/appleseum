@@ -566,6 +566,82 @@ func TestAnnouncePublicUrlPrefix(t *testing.T) {
 	}
 }
 
+func TestAnnounceHttpsOffAndLocalUrlPrefix(t *testing.T) {
+	httpListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpListener.Close()
+	httpsListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer httpsListener.Close()
+
+	_, httpPort, _ := net.SplitHostPort(httpListener.Addr().String())
+	dataDir := t.TempDir()
+
+	t.Run("https off plain and colored", func(t *testing.T) {
+		listeners := []listener{{raw: httpListener}}
+		var out bytes.Buffer
+		writeAnnouncement(&out, options{httpsOff: true, settings: true, urlPrefix: "/secret"}, false, dataDir, "", "", hostInventory{}, listeners, consoleCapabilities{color: true})
+		text := out.String()
+		for _, want := range []string{
+			"HTTP:",
+			"URL prefix: /secret\n",
+			ansiYellow + "Requires an HTTPS reverse proxy (--https off)." + ansiReset + "\n",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q in:\n%q", want, text)
+			}
+		}
+		for _, unwanted := range []string{"public mode", "Manifest HTTPS:", "Available at:", "Temporary root account", "Settings disabled"} {
+			if strings.Contains(text, unwanted) {
+				t.Fatalf("unexpected %q in:\n%s", unwanted, text)
+			}
+		}
+
+		var plain bytes.Buffer
+		writeAnnouncement(&plain, options{httpsOff: true, settings: false}, false, dataDir, "", "", hostInventory{}, listeners, consoleCapabilities{})
+		if strings.Contains(plain.String(), "URL prefix:") {
+			t.Fatalf("unexpected URL prefix line:\n%s", plain.String())
+		}
+		if !strings.Contains(plain.String(), "Settings disabled\n") {
+			t.Fatalf("missing Settings disabled line:\n%s", plain.String())
+		}
+	})
+
+	t.Run("local url prefix links qr and web debug log", func(t *testing.T) {
+		listeners := []listener{{raw: httpListener}, {raw: httpsListener}}
+		addresses := hostInventory{
+			mdnsHost: "appleseum.local",
+			console:  []net.IP{net.ParseIP("192.168.1.10")},
+		}
+		o := options{settings: true, debug: debugWeb, urlPrefix: "/app"}
+		var out bytes.Buffer
+		writeAnnouncement(&out, o, false, dataDir, "", "", addresses, listeners, consoleCapabilities{})
+		text := out.String()
+		for _, want := range []string{
+			"URL prefix: /app\n",
+			"Web debug log: /app/debug\n",
+			"http://appleseum.local:" + httpPort + "/app\n",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q in:\n%s", want, text)
+			}
+		}
+		if got := selectQrUrl(o, addresses, httpPort, addresses.console); got != "http://appleseum.local:"+httpPort+"/app" {
+			t.Fatalf("selectQrUrl = %q", got)
+		}
+
+		var noPrefix bytes.Buffer
+		writeAnnouncement(&noPrefix, options{settings: true, debug: debugWeb}, false, dataDir, "", "", addresses, listeners, consoleCapabilities{})
+		if !strings.Contains(noPrefix.String(), "Web debug log: /debug\n") {
+			t.Fatalf("missing Web debug log without prefix:\n%s", noPrefix.String())
+		}
+	})
+}
+
 func TestApplyBonjourDiscovery(t *testing.T) {
 	discoverErr := errors.New("no Bonjour name resolving to loopback")
 	for _, tc := range []struct {

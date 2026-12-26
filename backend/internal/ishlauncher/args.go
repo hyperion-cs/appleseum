@@ -65,6 +65,8 @@ func validateArg(token string) error {
 	switch {
 	case token == "--http" || token == "-http" || strings.HasPrefix(token, "--http=") || strings.HasPrefix(token, "-http="):
 		return errors.New("--http cannot be overridden in launcher.args")
+	case token == "--url-prefix" || token == "-url-prefix" || strings.HasPrefix(token, "--url-prefix=") || strings.HasPrefix(token, "-url-prefix="):
+		return errors.New("--url-prefix cannot be used in launcher.args")
 	case token == "--launcher" || token == "-launcher" || strings.HasPrefix(token, "--launcher=") || strings.HasPrefix(token, "-launcher="):
 		return errors.New("--launcher cannot be used in launcher.args")
 	}

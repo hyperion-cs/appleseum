@@ -113,6 +113,7 @@ export function createDemo(now: () => number = Date.now) {
     csrf: '',
     mode: {
       public: false,
+      reverseProxy: false,
       sharedLibrary: false,
       service: false,
       admin: true,

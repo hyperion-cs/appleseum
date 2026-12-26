@@ -52,14 +52,16 @@ func registerBoolFlag(flags *flag.FlagSet, target *bool, name string, def bool, 
 
 // options is the validated command line.
 type options struct {
-	settings, storeAdmin, snapshot, public, sharedLibrary, version, explicitResolver bool
-	debug                                                                  debugMode
-	data, urlPrefix, launcher                                              string
-	idleTimeout                                                            time.Duration
-	resolver                                                               hosting.Resolver
-	// http and https are host:port; https is empty in public mode, where a proxy terminates TLS.
+	settings, storeAdmin, snapshot, public, sharedLibrary, httpsOff, version, explicitResolver bool
+	debug                                                                            debugMode
+	data, urlPrefix, launcher                                                        string
+	idleTimeout                                                                      time.Duration
+	resolver                                                                         hosting.Resolver
+	// http and https are host:port; https is empty in public mode or with --https off, where a proxy terminates TLS.
 	http, https string
 }
+
+func (o options) reverseProxy() bool { return o.public || o.httpsOff }
 
 // parseOptions reads the command line; --help returns flag.ErrHelp.
 func parseOptions(args []string) (options, error) {
@@ -71,7 +73,7 @@ func parseOptions(args []string) (options, error) {
 	flags.Var(&o.debug, "debug", "debug mode: web or raw")
 	registerBoolFlag(flags, &o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
 	registerBoolFlag(flags, &o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
-	flags.StringVar(&o.urlPrefix, "url-prefix", "", "URL path prefix behind a reverse proxy in public mode")
+	flags.StringVar(&o.urlPrefix, "url-prefix", "", "URL path prefix for the entire utility")
 	flags.BoolVar(&o.version, "version", false, "show version and exit")
 	flags.StringVar(&o.data, "data", "", "store runtime data in `PATH`")
 	flags.StringVar(&o.http, "http", product.DefHttpPort, "HTTP listen address")
@@ -105,26 +107,39 @@ func parseOptions(args []string) (options, error) {
 	if o.idleTimeout < 0 {
 		return o, errors.New("--idle-timeout must not be negative")
 	}
-	explicitHttps, explicitData, explicitUrlPrefix := false, false, false
+	explicitHttp, explicitHttps, explicitData, explicitUrlPrefix := false, false, false, false
 	flags.Visit(func(option *flag.Flag) {
+		explicitHttp = explicitHttp || option.Name == "http"
 		explicitHttps = explicitHttps || option.Name == "https"
 		explicitData = explicitData || option.Name == "data"
 		explicitUrlPrefix = explicitUrlPrefix || option.Name == "url-prefix"
 		o.explicitResolver = o.explicitResolver || option.Name == "localhost-resolver"
 	})
+	switch strings.ToLower(strings.TrimSpace(o.https)) {
+	case "off", "0", "false":
+		o.httpsOff = true
+	}
 	switch {
+	case explicitHttp && o.http == "":
+		return o, errors.New("--http must not be empty")
+	case explicitHttps && o.https == "":
+		return o, errors.New("--https must not be empty")
 	case explicitData && o.data == "":
 		return o, errors.New("--data must not be empty")
 	case explicitUrlPrefix && o.urlPrefix == "":
 		return o, errors.New("--url-prefix must not be empty")
-	case explicitUrlPrefix && !o.public:
-		return o, errors.New("--url-prefix requires --public")
 	case o.public && o.storeAdmin:
 		return o, errors.New("--store-admin cannot be combined with --public")
 	case o.public && (o.debug == debugWeb || explicitHttps):
 		return o, errors.New("--public cannot be combined with --debug=web or --https")
 	case o.public && o.explicitResolver:
 		return o, errors.New("--localhost-resolver cannot be combined with --public")
+	case o.httpsOff && o.storeAdmin:
+		return o, errors.New("--store-admin cannot be combined with --https off")
+	case o.httpsOff && o.debug == debugWeb:
+		return o, errors.New("--https off cannot be combined with --debug=web")
+	case o.httpsOff && o.explicitResolver:
+		return o, errors.New("--localhost-resolver cannot be combined with --https off")
 	case o.sharedLibrary && !o.public:
 		return o, errors.New("--shared-library requires --public")
 	}
@@ -135,7 +150,7 @@ func parseOptions(args []string) (options, error) {
 		}
 		o.urlPrefix = normalized
 	}
-	if o.public {
+	if o.reverseProxy() {
 		o.https = ""
 	}
 	for _, option := range []struct {
@@ -164,6 +179,9 @@ func validatePlatformOptionsFor(o options, platform string, ish bool) error {
 	}
 	if ish && o.public {
 		return errors.New("--public is not supported in iSH")
+	}
+	if ish && o.httpsOff {
+		return errors.New("--https off is not supported in iSH")
 	}
 	if !ish && o.explicitResolver {
 		return errors.New("--localhost-resolver is only supported in iSH")
@@ -216,9 +234,11 @@ Options:
     If only a port is specified, the server listens on all network interfaces.
     Default: %[5]s
 
-  --https PORT|IP:PORT
+  --https PORT|IP:PORT|off
     HTTPS listener for installation manifests, using a self-signed certificate.
     If only a port is specified, the server listens on all network interfaces.
+    off: disable the built-in HTTPS listener and serve everything on --http;
+      requires an HTTPS reverse proxy; cannot be combined with --debug=web.
     Cannot be specified with --public.
     Default: %[6]s; disabled with --public
 
@@ -240,8 +260,7 @@ Options:
     Requires --public. Other accounts’ apps remain read-only.
 
   --url-prefix PREFIX
-    URL path prefix when serving behind a reverse proxy (for example, /appleseum).
-    Requires --public. The reverse proxy must forward requests with the prefix intact.
+    URL path prefix for the entire utility.
 
   --data PATH
     Runtime data directory.
@@ -263,9 +282,9 @@ Options:
   --debug web|raw
     web: enable the debug tab, HTTP logs and internal errors.
          Web logs are stored in logs/ inside the data directory.
+         Cannot be combined with --public or --https off.
     raw: write process, network and database diagnostics to logs/debug.log
          inside the data directory, without the debug tab.
-    Only web mode is incompatible with --public.
 
   --version
     Show version and exit.

@@ -272,3 +272,54 @@ test('malformed success JSON is rejected and reset headers survive parsing error
   await assert.rejects(api.get('/malformed'), { code: 'error' })
   assert.equal(credentials.key, '')
 })
+
+test('local reverse proxy mode requires HTTPS without creating or sending session keys', async (t) => {
+  const savedLocal = new Map<string, string>()
+  const previousLocal = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => savedLocal.get(key) ?? null,
+      setItem: (key: string, value: string) => savedLocal.set(key, value),
+      removeItem: (key: string) => savedLocal.delete(key),
+    },
+  })
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { protocol: 'http:' },
+  })
+  t.after(() => {
+    if (previousLocal) Object.defineProperty(globalThis, 'localStorage', previousLocal)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+    if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation)
+    else Reflect.deleteProperty(globalThis, 'location')
+  })
+
+  const requests: RequestInit[] = []
+  t.mock.method(globalThis, 'fetch', async (path: string, input: RequestInit) => {
+    requests.push(input)
+    if (path === '/api/state') {
+      return Response.json({
+        csrf: 'rp-csrf',
+        mode: { public: false, reverseProxy: true, service: false },
+      })
+    }
+    return new Response(null, { status: 204 })
+  })
+
+  await assert.rejects(
+    state(),
+    (err: unknown) => err instanceof ApiError && err.code === 'https_required',
+  )
+
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { protocol: 'https:' },
+  })
+  await state()
+  assert.equal(savedLocal.has('appleseum.sessionKey'), false)
+  await api.post('/preferences', { language: 'en', theme: 'light' })
+  assert.equal(new Headers(requests.at(-1)!.headers).has('X-Session-Key'), false)
+  assert.equal(new Headers(requests.at(-1)!.headers).get('X-CSRF-Token'), 'rp-csrf')
+})

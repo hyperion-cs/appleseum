@@ -168,6 +168,7 @@ export async function fakeApi(
           csrf: 'test-token',
           mode: {
             public: false,
+            reverseProxy: false,
             sharedLibrary: false,
             service: false,
             admin,
