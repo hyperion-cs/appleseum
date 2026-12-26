@@ -178,6 +178,7 @@ func TestAuthenticateNativeResponseFailures(t *testing.T) {
 	}{
 		{"upstream", 503, "private upstream text", "upstream_http"},
 		{"empty", 200, "", "invalid_response"},
+		{"bad login", 200, `<?xml version="1.0" encoding="UTF-8" standalone="no"?><plist version="1.0"><dict><key>pings</key><array></array><key>failureType</key><string></string><key>customerMessage</key><string>MZFinance.BadLogin.Configurator_message</string><key>m-allowed</key><false/><key>cancel-purchase-batch</key><true/></dict></plist>`, "bad_login"},
 		{"unrecognized_result", 200, `<?xml version="1.0"?><plist version="1.0"><dict><key>status</key><integer>1</integer></dict></plist>`, "unrecognized_result"},
 		{"missing session", 200, `<?xml version="1.0"?><plist version="1.0"><dict><key>status</key><integer>0</integer></dict></plist>`, "missing_session"},
 		{"identity mismatch", 200, `<?xml version="1.0"?><plist version="1.0"><dict><key>status</key><integer>0</integer><key>passwordToken</key><string>token</string><key>dsPersonId</key><string>987654321</string></dict></plist>`, "identity_mismatch"},
@@ -190,6 +191,9 @@ func TestAuthenticateNativeResponseFailures(t *testing.T) {
 			var nativeErr *NativeError
 			if !errors.As(err, &nativeErr) || nativeErr.Reason != test.reason || strings.Contains(err.Error(), "private upstream text") {
 				t.Fatalf("unexpected native error: %v", err)
+			}
+			if errors.Is(err, ErrAccountSetupRequired) {
+				t.Fatalf("native %s unexpectedly matched ErrAccountSetupRequired: %v", test.reason, err)
 			}
 		})
 	}

@@ -64,6 +64,8 @@ type NativeSession struct {
 	Pod                 string
 }
 
+var ErrAccountSetupRequired = errors.New("Apple account requires setup")
+
 // NativeError contains allowlisted diagnostics only, never tokens or response text.
 type NativeError struct {
 	Status     int
@@ -72,6 +74,10 @@ type NativeError struct {
 	Action     string
 	BodyFormat string
 	BodyBytes  int
+}
+
+func (e *NativeError) Is(target error) bool {
+	return e != nil && target == ErrAccountSetupRequired && e.Reason == "account_setup_required"
 }
 
 func (e *NativeError) Error() string {
@@ -194,24 +200,28 @@ func decodeNativeSession(response *http.Response, raw []byte, expectedDsid, init
 		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "upstream_http"}
 	}
 	var result struct {
-		Status        any    `plist:"status"`
-		PasswordToken string `plist:"passwordToken"`
-		Dsid          string `plist:"dsPersonId"`
-		AlternateDsid string `plist:"altDsid"`
-		Allowed       any    `plist:"m-allowed"`
-		Action        any    `plist:"action"`
+		Status          any    `plist:"status"`
+		PasswordToken   string `plist:"passwordToken"`
+		Dsid            string `plist:"dsPersonId"`
+		AlternateDsid   string `plist:"altDsid"`
+		Allowed         any    `plist:"m-allowed"`
+		CustomerMessage string `plist:"customerMessage"`
+		Action          any    `plist:"action"`
 	}
 	_, decodeErr := plistutil.Unmarshal(raw, &result)
 	if decodeErr != nil {
 		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "invalid_response", BodyFormat: httpx.BodyFormat(raw), BodyBytes: len(raw)}
 	}
+	allowed, _ := result.Allowed.(bool)
 	status, ok := plistutil.Int64(result.Status)
 	if !ok {
+		if !allowed && result.CustomerMessage == "MZFinance.BadLogin.Configurator_message" {
+			return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "bad_login", BodyFormat: httpx.BodyFormat(raw), BodyBytes: len(raw)}
+		}
 		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "invalid_response", BodyFormat: httpx.BodyFormat(raw), BodyBytes: len(raw)}
 	}
 	storefront := response.Header.Get("X-Set-Apple-Store-Front")
 	action, _ := result.Action.(map[string]any)
-	allowed, _ := result.Allowed.(bool)
 	// -128 can accompany a valid session when SetUserAndReset changes the storefront.
 	// Require the observed reset action, allowed flag and complete matching credentials.
 	storefrontReset := status == -128 && action["kind"] == "SetUserAndReset" &&

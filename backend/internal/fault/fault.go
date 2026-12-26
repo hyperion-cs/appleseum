@@ -63,6 +63,7 @@ const (
 	AppleDeviceVerificationFailed Code = "apple_device_verification_failed"
 	AppleDeviceRejected           Code = "apple_device_rejected"
 	AppleAccountLocked            Code = "apple_account_locked"
+	AppleAccountSetupRequired     Code = "apple_account_setup_required"
 	AppleSignInDenied             Code = "apple_sign_in_denied"
 	DeliveryVerificationFailed    Code = "delivery_verification_failed"
 

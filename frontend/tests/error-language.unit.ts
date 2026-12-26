@@ -125,7 +125,17 @@ test('rejected virtual device points users to Settings in both languages', () =>
       message.value,
       'Apple temporarily locked sign-in for this account. Unlock it at iforgot.apple.com and try again.',
     )
+    code.value = 'apple_account_setup_required'
+    assert.equal(
+      message.value,
+      'This Apple Account needs to complete setup. Complete it through official Apple methods and try again.',
+    )
     language.value = 'ru'
+    assert.equal(
+      message.value,
+      'Требуется завершить настройку этого аккаунта Apple. Завершите её через официальные способы Apple и попробуйте снова.',
+    )
+    code.value = 'apple_account_locked'
     assert.equal(
       message.value,
       'Apple временно ограничила вход в этот аккаунт. Разблокируйте его на iforgot.apple.com и попробуйте снова.',

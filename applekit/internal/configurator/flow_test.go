@@ -458,3 +458,53 @@ func TestFlowComposesSmsVerification(t *testing.T) {
 		t.Fatalf("unexpected SMS flow completion: requests=%d", len(fixture.Requests()))
 	}
 }
+
+func TestFlowOpenStoreRepairBadLoginBecomesAccountSetupRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		auth       string
+		wantReason string
+		wantAction string
+		wantSetup  bool
+	}{
+		{"repair with bad login", "repair", "account_setup_required", "repair", true},
+		{"no repair with bad login", "", "bad_login", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flow := testFlow(t)
+			flow.deps.fetchBag = func(context.Context, *http.Client, ams.RequestContext) (*ams.Bag, error) {
+				return &ams.Bag{
+					AuthenticateURL:   "https://auth.itunes.apple.com/auth/v1/native",
+					SAPSetupURL:       "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy",
+					SAPCertificateURL: "https://s.mzstatic.com/sap/setupCert.plist",
+				}, nil
+			}
+			flow.deps.newSigner = func(context.Context, sap.Config) (sap.ActionSigner, error) {
+				return &testSigner{}, nil
+			}
+			flow.deps.native = func(context.Context, *http.Client, string, ams.ActionSigner, ams.NativeCredentials, ams.NativeDevice, ams.NativeOptions) (ams.NativeSession, error) {
+				return ams.NativeSession{}, &ams.NativeError{Status: 200, Reason: "bad_login", BodyFormat: "plist", BodyBytes: 326}
+			}
+			identity := &Identity{
+				AppleId: "person@example.invalid",
+				owner:   flow,
+				session: grandslam.SessionData{
+					Adsid:               "a",
+					DirectoryServicesId: "1",
+					Auth:                tc.auth,
+					Tokens:              map[string]grandslam.ServiceToken{"com.apple.gs.idms.pet": {Token: "pet"}},
+				},
+			}
+			_, err := flow.OpenStore(context.Background(), identity)
+			var nativeErr *ams.NativeError
+			if !errors.As(err, &nativeErr) {
+				t.Fatalf("expected NativeError, got %v", err)
+			}
+			if nativeErr.Reason != tc.wantReason || nativeErr.Action != tc.wantAction || errors.Is(err, ams.ErrAccountSetupRequired) != tc.wantSetup {
+				t.Fatalf("got reason=%q action=%q setup=%v, want reason=%q action=%q setup=%v",
+					nativeErr.Reason, nativeErr.Action, errors.Is(err, ams.ErrAccountSetupRequired),
+					tc.wantReason, tc.wantAction, tc.wantSetup)
+			}
+		})
+	}
+}

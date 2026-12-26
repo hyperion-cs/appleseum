@@ -47,6 +47,8 @@ export const ru = {
       'Apple отклонила устройство для входа (возможно, из-за частых попыток или параметров виртуального профиля). Попробуйте позже и/или используйте другой профиль в "Настройках".',
     apple_account_locked:
       'Apple временно ограничила вход в этот аккаунт. Разблокируйте его на iforgot.apple.com и попробуйте снова.',
+    apple_account_setup_required:
+      'Требуется завершить настройку этого аккаунта Apple. Завершите её через официальные способы Apple и попробуйте снова.',
     apple_response_unexpected:
       'Не удалось завершить вход: неожиданный ответ Apple. Подробности — в журнале сервера.',
     login_processing_failed: 'Не удалось обработать данные входа. Подробности — в журнале сервера.',
@@ -170,6 +172,8 @@ export const en: typeof ru = {
       'Apple rejected the sign-in device (possibly due to too many attempts or the virtual profile settings). Try again later and/or use another profile in "Settings".',
     apple_account_locked:
       'Apple temporarily locked sign-in for this account. Unlock it at iforgot.apple.com and try again.',
+    apple_account_setup_required:
+      'This Apple Account needs to complete setup. Complete it through official Apple methods and try again.',
     apple_response_unexpected:
       'Could not complete sign-in: unexpected response from Apple. See the server log for details.',
     login_processing_failed: 'Could not process sign-in data. See the server log for details.',

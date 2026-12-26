@@ -31,6 +31,7 @@ const (
 var ErrCredentialsRejected = grandslam.ErrCredentialsRejected
 var ErrPasswordRejected = grandslam.ErrPasswordRejected
 var ErrAccountLocked = grandslam.ErrAccountLocked
+var ErrAccountSetupRequired = ams.ErrAccountSetupRequired
 var ErrVerificationCodeRejected = grandslam.ErrVerificationCodeRejected
 var ErrVerificationCodeUnavailable = grandslam.ErrVerificationCodeUnavailable
 var ErrVerificationCodeLimit = grandslam.ErrVerificationCodeLimit

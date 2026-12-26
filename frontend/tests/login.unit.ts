@@ -36,6 +36,7 @@ test('rejected password never opens 2FA; rejected code retains its challenge; ex
     'apple_device_verification_failed',
     'apple_device_rejected',
     'apple_account_locked',
+    'apple_account_setup_required',
     'apple_response_unexpected',
     'apple_unavailable',
     'login_processing_failed',

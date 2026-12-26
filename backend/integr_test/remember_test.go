@@ -189,7 +189,7 @@ func TestRememberedCredentialsSurviveRestartAndRenewCatalog(t *testing.T) {
 }
 
 func TestRememberedCatalogRenewsOnceAndKeepsOwner(t *testing.T) {
-	for _, mode := range []string{"success", "still rejected", "wrong owner", "network login", "credentials rejected", "password rejected", "account locked", "network operation"} {
+	for _, mode := range []string{"success", "still rejected", "wrong owner", "network login", "credentials rejected", "password rejected", "account locked", "account setup required", "network operation"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			old := &rememberedApple{fakeApple: fakeApple{owner: "same"}, reject: mode != "network operation", signedInAt: time.Unix(1_700_000_000, 0)}
@@ -217,6 +217,9 @@ func TestRememberedCatalogRenewsOnceAndKeepsOwner(t *testing.T) {
 				if mode == "account locked" {
 					return nil, applekit.ErrAccountLocked
 				}
+				if mode == "account setup required" {
+					return nil, applekit.ErrAccountSetupRequired
+				}
 				return fresh, nil
 			}}})
 			defer stopRemembered(h)
@@ -234,6 +237,9 @@ func TestRememberedCatalogRenewsOnceAndKeepsOwner(t *testing.T) {
 			}
 			if mode == "account locked" && (state.Auth.State == wire.AuthReady || state.Auth.Error != "apple_account_locked") {
 				t.Fatal("account locked did not require manual sign-in", state)
+			}
+			if mode == "account setup required" && (state.Auth.State == wire.AuthReady || state.Auth.Error != "apple_account_setup_required") {
+				t.Fatal("account setup required did not require manual sign-in", state)
 			}
 			if mode == "success" {
 				if state.Catalog.Status != "ready" || state.Auth.State != wire.AuthReady {
@@ -313,7 +319,7 @@ func TestRememberedLoginNeedsOnlyNewVerificationCode(t *testing.T) {
 }
 
 func TestFailedLoginNeverStoresCredentials(t *testing.T) {
-	for _, err := range []error{applekit.ErrTwoFactorRequired, applekit.ErrCredentialsRejected, applekit.ErrPasswordRejected, applekit.ErrAccountLocked} {
+	for _, err := range []error{applekit.ErrTwoFactorRequired, applekit.ErrCredentialsRejected, applekit.ErrPasswordRejected, applekit.ErrAccountLocked, applekit.ErrAccountSetupRequired} {
 		dir := t.TempDir()
 		h := rememberedHarness(t, server.Config{DataDir: dir, Apple: &testApple{signIn: func(context.Context, string, string, string) (account.Session, error) { return nil, err }}})
 		h.request(t, "POST", "/api/login", wire.LoginRequest{Email: "fixture@example.test", Password: "not-saved", Remember: true}, 401, nil)

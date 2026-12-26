@@ -292,6 +292,16 @@ func (f *Flow) OpenStore(ctx context.Context, identity *Identity) (*storekit.Ses
 		ComplianceId: f.device.ComplianceId, ClientTime: f.device.ClientTime, Amd: amd,
 	})
 	if err != nil {
+		var nativeErr *ams.NativeError
+		if identity.session.Auth == "repair" && errors.As(err, &nativeErr) && nativeErr.Reason == "bad_login" {
+			err = &ams.NativeError{
+				Status:     nativeErr.Status,
+				Reason:     "account_setup_required",
+				Action:     "repair",
+				BodyFormat: nativeErr.BodyFormat,
+				BodyBytes:  nativeErr.BodyBytes,
+			}
+		}
 		return nil, stageError("native", err)
 	}
 	session, err := f.deps.bridge(f.http, credentials, native, bag)

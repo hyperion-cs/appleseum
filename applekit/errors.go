@@ -21,6 +21,7 @@ const (
 	LoginDenied
 	LoginDeviceRejected
 	LoginAccountLocked
+	LoginAccountSetupRequired
 )
 
 // LoginFailure classifies a sign-in failure independently of an application's
@@ -58,6 +59,9 @@ func ClassifyLoginError(err error) LoginFailure {
 		if errors.Is(err, ErrAccountLocked) {
 			return LoginAccountLocked
 		}
+		if errors.Is(err, ErrAccountSetupRequired) {
+			return LoginAccountSetupRequired
+		}
 		return LoginProcessingFailed
 	case diagnostic.Stage == "device_storage":
 		return LoginStorageFailed
@@ -75,9 +79,11 @@ func ClassifyLoginError(err error) LoginFailure {
 		return LoginDeviceRejected
 	case "account_locked":
 		return LoginAccountLocked
+	case "account_setup_required":
+		return LoginAccountSetupRequired
 	case "dns", "network", "timeout", "certificate":
 		return LoginUnavailable
-	case "unrecognized_result", "invalid_response", "missing_session", "identity_mismatch", "amd_action_limit":
+	case "unrecognized_result", "invalid_response", "bad_login", "missing_session", "identity_mismatch", "amd_action_limit":
 		return LoginResponseUnexpected
 	case "upstream_http":
 		if diagnostic.Status == http.StatusForbidden {
