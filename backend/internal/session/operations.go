@@ -94,8 +94,10 @@ func (w *Workspace) RefreshCatalog() error {
 				}
 			})
 			rawErr = unwrapRemote(err)
+			var remote *catalog.RemoteError
+			isRemote := errors.As(err, &remote)
 			if err = w.remote(ctx, err); err != nil {
-				if code = fault.Of(err); code == fault.StorageFailed {
+				if code = fault.Of(err); code == fault.StorageFailed && !isRemote {
 					w.r.cfg.Report("catalog_save", err)
 				}
 			}

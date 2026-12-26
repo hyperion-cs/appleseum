@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/gob"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,7 +113,13 @@ func seedV12Database(t *testing.T, dir string, public bool) (localKey []byte, de
 		sealedSecrets := sealLegacyForTest(t, localKey, "local", vault.LegacySecrets{
 			Password:      "secret-pass",
 			PasswordToken: "tok-123",
-			Cookies:       nil,
+			Cookies: []applekit.SessionCookie{
+				{
+					Created: 1,
+					URL:     "https://buy.itunes.apple.com/auth/login",
+					Cookie:  http.Cookie{Name: "myacinfo", Value: "tok-cookie", Domain: ".apple.com", Path: "/"},
+				},
+			},
 		})
 		if _, err := conn.ExecContext(ctx, `UPDATE sessions SET device_id='dev-1',authenticated_at=?,last_success_at=?,storefront='143441',pod='p1',secrets=? WHERE id='local'`,
 			nowText, nowText, sealedSecrets); err != nil {
@@ -179,6 +186,9 @@ func TestMigrateV12ToV13Local(t *testing.T) {
 	}
 	if sv.Auth == nil || sv.Auth.Password != "secret-pass" || sv.Auth.PasswordToken != "tok-123" || sv.Auth.Dsid != "123456789" {
 		t.Fatalf("unexpected sv.Auth: %+v", sv.Auth)
+	}
+	if len(sv.Auth.Cookies) != 1 || sv.Auth.Cookies[0].Created != 1 || sv.Auth.Cookies[0].URL != "https://buy.itunes.apple.com/auth/login" || sv.Auth.Cookies[0].Cookie.Name != "myacinfo" || sv.Auth.Cookies[0].Cookie.Value != "tok-cookie" {
+		t.Fatalf("unexpected migrated cookies: %+v", sv.Auth.Cookies)
 	}
 	anch := sv.Auth.AccountAnch
 	if anch == "" || anch == "123456789" {

@@ -110,6 +110,25 @@ func (w *Workspace) perform(ctx context.Context, action func(account.Session) er
 	})
 }
 
+func dropZeroedCookies(cookies []applekit.SessionCookie) ([]applekit.SessionCookie, int) {
+	if len(cookies) == 0 {
+		return cookies, 0
+	}
+	cleaned := make([]applekit.SessionCookie, 0, len(cookies))
+	dropped := 0
+	for _, c := range cookies {
+		if c.URL == "" && c.Created == 0 && c.Cookie.Name == "" {
+			dropped++
+			continue
+		}
+		cleaned = append(cleaned, c)
+	}
+	if dropped == 0 {
+		return cookies, 0
+	}
+	return cleaned, dropped
+}
+
 func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.Authenticator, account.Session) error) error {
 	defer rawlog.Begin("apple call")()
 	sessionKey := w.sessionKey()
@@ -135,6 +154,7 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 	av, err := w.openAccountVault(ctx, anch, innerKey)
 	if err != nil {
 		acctLock.Unlock()
+		w.r.cfg.Report("account_vault_open", err)
 		return fault.Of(err)
 	}
 	idx := findDeviceIndex(av.Devices, deviceId)
@@ -151,6 +171,7 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 	sv, hasVault, err := w.openSessionVault(ctx, sessionKey)
 	w.sessionVaultMu.Unlock()
 	if err != nil {
+		w.r.cfg.Report("session_vault_open", err)
 		return fault.Of(err)
 	}
 	defer sv.Clear()
@@ -171,6 +192,7 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 
 	auth, err := applekit.NewAuthenticator(applekit.AuthenticatorOptions{Store: store, Transport: rt})
 	if err != nil {
+		w.r.cfg.Report("authenticator_new", err)
 		return fault.Of(err)
 	}
 	identity := account.Identity{
@@ -181,8 +203,14 @@ func (w *Workspace) performWithAuth(ctx context.Context, action func(*applekit.A
 		Parameters: sv.Auth.Parameters,
 		DeviceId:   sv.DeviceId,
 	}
-	session, err := w.r.cfg.Apple.Open(auth, identity, applekit.SessionSecrets{PasswordToken: sv.Auth.PasswordToken, Cookies: sv.Auth.Cookies}, transport)
+	cookies, dropped := dropZeroedCookies(sv.Auth.Cookies)
+	if dropped > 0 {
+		defer clear(cookies)
+		rawlog.Log("session open dropped zeroed_cookies=%d", dropped)
+	}
+	session, err := w.r.cfg.Apple.Open(auth, identity, applekit.SessionSecrets{PasswordToken: sv.Auth.PasswordToken, Cookies: cookies}, transport)
 	if err != nil {
+		w.r.cfg.Report("session_open", err)
 		return fault.Of(err)
 	}
 	err = action(auth, session)

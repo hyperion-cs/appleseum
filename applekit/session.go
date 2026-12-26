@@ -2,9 +2,11 @@ package applekit
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/ams"
+	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 	"github.com/hyperion-cs/appleseum/applekit/internal/storekit"
 )
 
@@ -49,13 +51,27 @@ func (c *Client) ForgetSecrets() { c.s.ForgetSecrets() }
 
 func (c *Client) HttpClient() *http.Client { return c.s.Client }
 
+func wrapOpenSessionDiag(stage string, err error) error {
+	if err == nil {
+		return nil
+	}
+	detail := "open_session stage=" + stage
+	var diag interface{ Diagnostic() string }
+	if errors.As(err, &diag) {
+		if inner := diag.Diagnostic(); inner != "" {
+			detail += " " + inner
+		}
+	}
+	return &httpx.DiagnosticError{Message: err.Error(), Detail: detail, Err: err}
+}
+
 // OpenSession combines persisted device identity with caller-supplied metadata and secrets.
 func (a *Authenticator) OpenSession(account Account, owner string, p SessionParameters, secrets SessionSecrets, transport *http.Client) (*Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.state = nil // Always reread the store; the application may have replaced the device.
 	if err := a.loadState(); err != nil {
-		return nil, err
+		return nil, wrapOpenSessionDiag("load_state", err)
 	}
 	identity := storekit.Account{Email: account.Email, Name: account.Name, DirectoryServicesId: owner, Guid: a.state.guid()}
 	if transport == nil {
@@ -63,15 +79,19 @@ func (a *Authenticator) OpenSession(account Account, owner string, p SessionPara
 	}
 	s, err := storekit.OpenSession(transport, identity, p, secrets)
 	if err != nil {
-		return nil, err
+		return nil, wrapOpenSessionDiag("storekit", err)
 	}
 	a.transport = s.Client.Transport
 	provider, err := a.state.amdProvider()
 	if err != nil {
-		return nil, err
+		return nil, &httpx.DiagnosticError{
+			Message: err.Error(),
+			Detail:  fmt.Sprintf("open_session stage=amd_provider amd_len=%d", len(a.state.Amd)),
+			Err:     err,
+		}
 	}
 	if err = s.ConfigureAmd(&ams.AmdController{Provider: provider, Bag: p.Bag}, a.options.requestContext(p.Storefront, a.now())); err != nil {
-		return nil, err
+		return nil, wrapOpenSessionDiag("configure_amd", err)
 	}
 	return &Client{s: s}, nil
 }

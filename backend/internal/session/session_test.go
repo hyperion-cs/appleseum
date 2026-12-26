@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -983,5 +984,196 @@ func TestLocalSwitchToNewAccountDoesNotBorrowOldAccountDevice(t *testing.T) {
 	bidx := findDeviceIndex(betaAv.Devices, betaDevId)
 	if bidx < 0 || len(betaAv.Devices[bidx].Record.Idms) == 0 {
 		t.Fatalf("Beta's fresh device missing accepted Idms: %+v", betaAv.Devices)
+	}
+}
+
+func seedLocalSession(t *testing.T, s *db.Db, w *Workspace, localKey []byte, cookies []applekit.SessionCookie) func() {
+	t.Helper()
+	ctx := context.Background()
+	release, locked, err := w.Acquire(ctx, localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire = (locked=%t, err=%v)", locked, err)
+	}
+	rec, err := applekit.NewDeviceRecord()
+	if err != nil {
+		release()
+		t.Fatal(err)
+	}
+	anch := "synthetic-owner"
+	devId := db.NewId()
+	sealedAv, err := vault.SealAccountVault(localKey, anch, vault.AccountVault{
+		Devices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
+	})
+	if err != nil {
+		release()
+		t.Fatal(err)
+	}
+	sealedSv, err := vault.SealSessionVault(localKey, w.Id, vault.SessionVault{
+		DeviceId: devId,
+		Auth: &vault.AuthState{
+			PasswordToken: "synthetic-token",
+			Login:         "alice@example.com",
+			Dsid:          "10001",
+			AccountAnch:   anch,
+			Cookies:       cookies,
+		},
+	})
+	if err != nil {
+		release()
+		t.Fatal(err)
+	}
+	if err := s.CommitLogin(ctx, db.LoginCommit{
+		AccountAnch:  anch,
+		AccountVault: sealedAv,
+		SessionId:    w.Id,
+		SessionVault: sealedSv,
+	}); err != nil {
+		release()
+		t.Fatal(err)
+	}
+	release()
+	release2, locked, err := w.Acquire(ctx, localKey)
+	if err != nil || locked {
+		t.Fatalf("Acquire after CommitLogin = (locked=%t, err=%v)", locked, err)
+	}
+	return release2
+}
+
+type failingOpenApple struct {
+	err error
+}
+
+func (failingOpenApple) SignIn(context.Context, *applekit.Authenticator, string, string, string) (account.Session, error) {
+	return nil, errors.New("not used")
+}
+
+func (a failingOpenApple) Open(*applekit.Authenticator, account.Identity, applekit.SessionSecrets, *http.Client) (account.Session, error) {
+	return nil, a.err
+}
+
+func TestRefreshCatalogReportsSessionOpenInsteadOfCatalogSave(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "packages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := db.OpenWith(dir, db.OpenOptions{Public: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type reportEvent struct {
+		op  string
+		err error
+	}
+	var mu sync.Mutex
+	var events []reportEvent
+	report := func(op string, err error) {
+		mu.Lock()
+		events = append(events, reportEvent{op: op, err: err})
+		mu.Unlock()
+	}
+	wantErr := errors.New("invalid Apple session parameters")
+	lib := library.New(s, func(context.Context, string) ([]byte, error) { return nil, errors.New("offline") }, report, false)
+	r, err := New(context.Background(), Config{
+		Public:     false,
+		Apple:      failingOpenApple{err: wantErr},
+		AllowLogin: func(string) bool { return true },
+		Report:     report,
+		Trace:      func(ctx context.Context) context.Context { return ctx },
+	}, s, lib)
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(); s.Close() })
+
+	w := r.Local()
+	defer seedLocalSession(t, s, w, r.localKey, nil)()
+
+	if err := w.RefreshCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var status wire.CatalogStatus
+	var catErr fault.Code
+	for {
+		w.mu.Lock()
+		status, catErr = w.catalog.status, w.catalog.err
+		w.mu.Unlock()
+		if status != wire.CatalogLoading {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for catalog refresh")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status != wire.CatalogFailed || catErr != fault.StorageFailed {
+		t.Fatalf("catalog state = (%s, %s), want (failed, storage_failed)", status, catErr)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var sawOpen, sawCatalogSave bool
+	for _, ev := range events {
+		if ev.op == "session_open" && errors.Is(ev.err, wantErr) {
+			sawOpen = true
+		}
+		if ev.op == "catalog_save" {
+			sawCatalogSave = true
+		}
+	}
+	if !sawOpen {
+		t.Fatalf("expected session_open report with original error, got %+v", events)
+	}
+	if sawCatalogSave {
+		t.Fatalf("unexpected catalog_save report for OpenSession failure: %+v", events)
+	}
+}
+
+type captureCookiesApple struct {
+	got applekit.SessionSecrets
+}
+
+func (captureCookiesApple) SignIn(context.Context, *applekit.Authenticator, string, string, string) (account.Session, error) {
+	return nil, errors.New("not used")
+}
+
+func (a *captureCookiesApple) Open(_ *applekit.Authenticator, identity account.Identity, secrets applekit.SessionSecrets, _ *http.Client) (account.Session, error) {
+	a.got = applekit.SessionSecrets{
+		PasswordToken: secrets.PasswordToken,
+		Cookies:       slices.Clone(secrets.Cookies),
+	}
+	return signedSession{identity: identity}, nil
+}
+
+func TestDropZeroedCookiesAndPerformWithAuth(t *testing.T) {
+	valid := applekit.SessionCookie{
+		Created: 1,
+		URL:     "https://buy.itunes.apple.com/auth/login",
+		Cookie:  http.Cookie{Name: "myacinfo", Value: "tok-cookie"},
+	}
+	malformed := applekit.SessionCookie{
+		Created: 2,
+		URL:     "not-a-url",
+		Cookie:  http.Cookie{Name: "bad", Value: "val"},
+	}
+	cleaned, dropped := dropZeroedCookies([]applekit.SessionCookie{{}, valid, {}, malformed})
+	if dropped != 2 || len(cleaned) != 2 {
+		t.Fatalf("dropZeroedCookies = (len=%d, dropped=%d), want (2, 2)", len(cleaned), dropped)
+	}
+	if cleaned[0].Cookie.Name != "myacinfo" || cleaned[1].URL != "not-a-url" {
+		t.Fatalf("unexpected cleaned cookies: %+v", cleaned)
+	}
+
+	apple := &captureCookiesApple{}
+	f := newFixture(t, false, apple)
+	w := f.r.Local()
+	defer seedLocalSession(t, f.s, w, f.r.localKey, []applekit.SessionCookie{{}, valid, {}})()
+
+	if err := w.perform(context.Background(), func(account.Session) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(apple.got.Cookies) != 1 || apple.got.Cookies[0].URL != valid.URL || apple.got.Cookies[0].Cookie.Name != valid.Cookie.Name {
+		t.Fatalf("Apple.Open received cookies %+v, want only %+v", apple.got.Cookies, valid)
 	}
 }

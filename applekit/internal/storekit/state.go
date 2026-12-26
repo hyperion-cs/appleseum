@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -60,15 +61,32 @@ func (s *Session) Secrets() (SessionSecrets, error) {
 // Preserve the supplied transport while restoring a private cookie jar.
 func OpenSession(client *http.Client, account Account, p SessionParameters, secrets SessionSecrets) (*Session, error) {
 	if account.DirectoryServicesId == "" || secrets.PasswordToken == "" || !httpx.IsAppleUrl(p.Bag.DownloadURL) || p.Bag.RedownloadURL != "" && !httpx.IsAppleUrl(p.Bag.RedownloadURL) {
-		return nil, errors.New("invalid Apple session parameters")
+		return nil, &httpx.DiagnosticError{
+			Message: "invalid Apple session parameters",
+			Detail: fmt.Sprintf("reason=invalid_params has_dsid=%t has_token=%t has_download_url=%t download_url_valid=%t has_redownload_url=%t redownload_url_valid=%t",
+				account.DirectoryServicesId != "",
+				secrets.PasswordToken != "",
+				p.Bag.DownloadURL != "",
+				httpx.IsAppleUrl(p.Bag.DownloadURL),
+				p.Bag.RedownloadURL != "",
+				p.Bag.RedownloadURL == "" || httpx.IsAppleUrl(p.Bag.RedownloadURL),
+			),
+		}
 	}
 	hardware, err := hex.DecodeString(account.Guid)
 	if err != nil || len(hardware) != 6 {
-		return nil, errors.New("invalid Apple device GUID")
+		return nil, &httpx.DiagnosticError{
+			Message: "invalid Apple device GUID",
+			Detail:  fmt.Sprintf("reason=invalid_guid guid_len=%d", len(account.Guid)),
+		}
 	}
 	jar, err := restoreJar(secrets.Cookies)
 	if err != nil {
-		return nil, err
+		return nil, &httpx.DiagnosticError{
+			Message: err.Error(),
+			Detail:  fmt.Sprintf("reason=invalid_cookies count=%d", len(secrets.Cookies)),
+			Err:     err,
+		}
 	}
 	if client == nil {
 		client = newSessionClient(jar)

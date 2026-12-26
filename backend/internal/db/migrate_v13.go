@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 
 	"github.com/hyperion-cs/appleseum/applekit"
@@ -399,7 +400,7 @@ func (d *Db) migrateV13Tx(ctx context.Context, tx *sql.Tx, script string, liveDa
 				sv.Auth = &vault.AuthState{
 					Password:      legacySec.Password,
 					PasswordToken: legacySec.PasswordToken,
-					Cookies:       legacySec.Cookies,
+					Cookies:       slices.Clone(legacySec.Cookies),
 					Parameters:    params,
 					Login:         login,
 					Name:          nameByOld[oldDsid],
