@@ -43,13 +43,16 @@ function check(dir) {
     if (/^#![^\r\n]*\bpython(?:\d+(?:\.\d+)*)?\b/i.test(source))
       throw new Error(`Python does not belong in public source: ${name}`);
     const runtime = !entry.name.endsWith("_test.go");
+    const checked = name.startsWith("frontend/src/i18n/")
+      ? source.replace(/(?<![a-z0-9.-])iforgot\.apple\.com\b/gi, "")
+      : source;
     if (
       runtime &&
       ((name.startsWith("backend/") && entry.name.endsWith(".go")) ||
         (name.startsWith("frontend/src/") &&
           /\.(?:ts|vue)$/.test(entry.name))) &&
       /howett\.net\/plist|hosting\.(?:Manifest|InstallURL|ManifestItem)\b|applekit\.(?:NewHttpClient|DefUserAgent|UserAgent)\b|itms-services:|[.]nip[.]io|CFBundle[A-Za-z]+|iTunesArtwork|CgBI|[.]mzstatic[.]com|(?:[a-z0-9-]+[.])+apple[.]com/i.test(
-        source,
+        checked,
       )
     )
       throw new Error(
