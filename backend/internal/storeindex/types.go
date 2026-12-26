@@ -358,18 +358,20 @@ type VersionRef struct {
 
 // ReleaseDiff summarizes changes included in a draft or published release.
 type ReleaseDiff struct {
-	Added             []VersionRef `json:"added,omitempty"`
-	Removed           []VersionRef `json:"removed,omitempty"`
-	CategoriesAdded   []string     `json:"categoriesAdded,omitempty"`
-	CategoriesUpdated []string     `json:"categoriesUpdated,omitempty"`
-	CategoriesRemoved []string     `json:"categoriesRemoved,omitempty"`
-	TagsAdded         []string     `json:"tagsAdded,omitempty"`
-	TagsUpdated       []string     `json:"tagsUpdated,omitempty"`
-	TagsRemoved       []string     `json:"tagsRemoved,omitempty"`
-	ProductsAdded     []string     `json:"productsAdded,omitempty"`
-	ProductsUpdated   []string     `json:"productsUpdated,omitempty"`
-	ProductsRemoved   []string     `json:"productsRemoved,omitempty"`
+	Added              []VersionRef `json:"added,omitempty"`
+	Removed            []VersionRef `json:"removed,omitempty"`
+	BundlesAdded      []string     `json:"bundlesAdded,omitempty"`
 	BundlesUpdated    []string     `json:"bundlesUpdated,omitempty"`
+	BundlesRemoved    []string     `json:"bundlesRemoved,omitempty"`
+	CategoriesAdded   []string     `json:"categoriesAdded,omitempty"`
+	CategoriesUpdated  []string     `json:"categoriesUpdated,omitempty"`
+	CategoriesRemoved  []string     `json:"categoriesRemoved,omitempty"`
+	TagsAdded          []string     `json:"tagsAdded,omitempty"`
+	TagsUpdated        []string     `json:"tagsUpdated,omitempty"`
+	TagsRemoved        []string     `json:"tagsRemoved,omitempty"`
+	ProductsAdded      []string     `json:"productsAdded,omitempty"`
+	ProductsUpdated    []string     `json:"productsUpdated,omitempty"`
+	ProductsRemoved    []string     `json:"productsRemoved,omitempty"`
 }
 
 // EntityChanges lists entity IDs added or updated in the working draft relative to the latest published release.
@@ -388,6 +390,9 @@ type EntityChanges struct {
 func (d ReleaseDiff) IsEmpty() bool {
 	return len(d.Added) == 0 &&
 		len(d.Removed) == 0 &&
+		len(d.BundlesAdded) == 0 &&
+		len(d.BundlesUpdated) == 0 &&
+		len(d.BundlesRemoved) == 0 &&
 		len(d.CategoriesAdded) == 0 &&
 		len(d.CategoriesUpdated) == 0 &&
 		len(d.CategoriesRemoved) == 0 &&
@@ -396,8 +401,7 @@ func (d ReleaseDiff) IsEmpty() bool {
 		len(d.TagsRemoved) == 0 &&
 		len(d.ProductsAdded) == 0 &&
 		len(d.ProductsUpdated) == 0 &&
-		len(d.ProductsRemoved) == 0 &&
-		len(d.BundlesUpdated) == 0
+		len(d.ProductsRemoved) == 0
 }
 
 // DuplicateError reports that a candidate IPA duplicates an existing store version.

@@ -39,44 +39,43 @@ func FormatReleaseNotes(idx Index, latest *Index, diff ReleaseDiff) string {
 		}
 	}
 
+	addedSet := toStringSet(diff.BundlesAdded)
+	updatedSet := toStringSet(diff.BundlesUpdated)
+	removedSet := toStringSet(diff.BundlesRemoved)
+	metaUpdatedSet := updatedBundleMetaSet(idx, latest, updatedSet)
+
+	addedByBundle, updatedAddedByBundle, addedVersionCount, updatedAddedCount := partitionVersionRefs(diff.Added, updatedSet, addedSet)
+	removedByBundle, updatedRemovedByBundle, removedVersionCount, updatedRemovedCount := partitionVersionRefs(diff.Removed, updatedSet, removedSet)
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "Release `%s` — %s (%s total).\n",
 		idx.ReleaseId,
 		pluralCount(len(idx.Bundles), "bundle", "bundles"),
 		pluralCount(totalVersions, "version", "versions"),
 	)
-	if len(diff.Added) > 0 {
-		lines := formatReleaseSectionLines(diff.Added, labelsByBundle)
-		fmt.Fprintf(&b, "\n### Bundles added — %s (%s)\n",
-			pluralCount(len(lines), "bundle", "bundles"),
-			pluralCount(len(diff.Added), "version", "versions"),
-		)
-		for _, line := range lines {
-			fmt.Fprintf(&b, "- %s\n", line)
+	writeBundleVersionSection(&b, "Bundles added", addedSet, addedByBundle, addedVersionCount, labelsByBundle)
+	if len(updatedSet) > 0 {
+		bundleIds := sortedSetKeys(updatedSet, labelsByBundle)
+		var versionParts []string
+		if updatedAddedCount > 0 {
+			versionParts = append(versionParts, "+"+pluralCount(updatedAddedCount, "version", "versions"))
+		}
+		if updatedRemovedCount > 0 {
+			versionParts = append(versionParts, "-"+pluralCount(updatedRemovedCount, "version", "versions"))
+		}
+		if len(versionParts) > 0 {
+			fmt.Fprintf(&b, "\n### Bundles updated — %s (%s)\n",
+				pluralCount(len(bundleIds), "bundle", "bundles"),
+				strings.Join(versionParts, ", "),
+			)
+		} else {
+			fmt.Fprintf(&b, "\n### Bundles updated — %s\n", pluralCount(len(bundleIds), "bundle", "bundles"))
+		}
+		for _, bundleId := range bundleIds {
+			fmt.Fprintf(&b, "- %s\n", formatUpdatedBundleLine(bundleId, updatedAddedByBundle[bundleId], updatedRemovedByBundle[bundleId], metaUpdatedSet[bundleId], labelsByBundle))
 		}
 	}
-	if len(diff.BundlesUpdated) > 0 {
-		bundles := uniqueSortedStrings(diff.BundlesUpdated)
-		sortBundlesByLabel(bundles, labelsByBundle)
-		fmt.Fprintf(&b, "\n### Bundles updated — %s\n", pluralCount(len(bundles), "bundle", "bundles"))
-		for _, bundleId := range bundles {
-			if label := labelsByBundle[bundleId]; label != "" {
-				fmt.Fprintf(&b, "- \\[%s]: `%s`\n", label, bundleId)
-			} else {
-				fmt.Fprintf(&b, "- `%s`\n", bundleId)
-			}
-		}
-	}
-	if len(diff.Removed) > 0 {
-		lines := formatReleaseSectionLines(diff.Removed, labelsByBundle)
-		fmt.Fprintf(&b, "\n### Bundles removed — %s (%s)\n",
-			pluralCount(len(lines), "bundle", "bundles"),
-			pluralCount(len(diff.Removed), "version", "versions"),
-		)
-		for _, line := range lines {
-			fmt.Fprintf(&b, "- %s\n", line)
-		}
-	}
+	writeBundleVersionSection(&b, "Bundles removed", removedSet, removedByBundle, removedVersionCount, labelsByBundle)
 	writeReleaseListSection(&b, "Products added", "product", "products", diff.ProductsAdded)
 	writeReleaseListSection(&b, "Products updated", "product", "products", diff.ProductsUpdated)
 	writeReleaseListSection(&b, "Products removed", "product", "products", diff.ProductsRemoved)
@@ -87,6 +86,134 @@ func FormatReleaseNotes(idx Index, latest *Index, diff ReleaseDiff) string {
 	writeReleaseListSection(&b, "Tags updated", "tag", "tags", diff.TagsUpdated)
 	writeReleaseListSection(&b, "Tags removed", "tag", "tags", diff.TagsRemoved)
 	return b.String()
+}
+
+func toStringSet(items []string) map[string]bool {
+	out := make(map[string]bool, len(items))
+	for _, item := range items {
+		out[item] = true
+	}
+	return out
+}
+
+func updatedBundleMetaSet(idx Index, latest *Index, updatedSet map[string]bool) map[string]bool {
+	if latest == nil || len(updatedSet) == 0 {
+		return nil
+	}
+	latestBundles := make(map[string]Bundle, len(latest.Bundles))
+	for _, b := range latest.Bundles {
+		if updatedSet[b.Id] {
+			latestBundles[b.Id] = b
+		}
+	}
+	if len(latestBundles) == 0 {
+		return nil
+	}
+	catRenames := detectCategoryRenames(latest, idx)
+	out := make(map[string]bool)
+	for _, b := range idx.Bundles {
+		if prev, ok := latestBundles[b.Id]; ok && bundleMetaChanged(prev, b, catRenames) {
+			out[b.Id] = true
+		}
+	}
+	return out
+}
+
+func partitionVersionRefs(refs []VersionRef, updatedSet, fallbackSet map[string]bool) (fallbackByBundle, updatedByBundle map[string][]VersionRef, fallbackCount, updatedCount int) {
+	fallbackByBundle = make(map[string][]VersionRef)
+	updatedByBundle = make(map[string][]VersionRef)
+	for _, ref := range refs {
+		if updatedSet[ref.BundleId] {
+			updatedByBundle[ref.BundleId] = append(updatedByBundle[ref.BundleId], ref)
+			updatedCount++
+		} else {
+			fallbackByBundle[ref.BundleId] = append(fallbackByBundle[ref.BundleId], ref)
+			fallbackSet[ref.BundleId] = true
+			fallbackCount++
+		}
+	}
+	return fallbackByBundle, updatedByBundle, fallbackCount, updatedCount
+}
+
+func writeBundleVersionSection(b *strings.Builder, heading string, bundleSet map[string]bool, refsByBundle map[string][]VersionRef, versionCount int, labelsByBundle map[string]string) {
+	if len(bundleSet) == 0 {
+		return
+	}
+	bundleIds := sortedSetKeys(bundleSet, labelsByBundle)
+	if versionCount > 0 {
+		fmt.Fprintf(b, "\n### %s — %s (%s)\n",
+			heading,
+			pluralCount(len(bundleIds), "bundle", "bundles"),
+			pluralCount(versionCount, "version", "versions"),
+		)
+	} else {
+		fmt.Fprintf(b, "\n### %s — %s\n", heading, pluralCount(len(bundleIds), "bundle", "bundles"))
+	}
+	for _, bundleId := range bundleIds {
+		fmt.Fprintf(b, "- %s\n", formatBundleVersionLine(bundleId, refsByBundle[bundleId], labelsByBundle))
+	}
+}
+
+func sortedSetKeys(set map[string]bool, labelsByBundle map[string]string) []string {
+	out := make([]string, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	sortBundlesByLabel(out, labelsByBundle)
+	return out
+}
+
+func formatBundlePrefix(bundleId string, labelsByBundle map[string]string) string {
+	if label := labelsByBundle[bundleId]; label != "" {
+		return fmt.Sprintf("\\[%s]: `%s`", label, bundleId)
+	}
+	return fmt.Sprintf("`%s`", bundleId)
+}
+
+func sortVersionRefs(refs []VersionRef) []VersionRef {
+	vers := slices.Clone(refs)
+	slices.SortFunc(vers, func(a, b VersionRef) int {
+		if cmp := compareNatural(a.Version, b.Version); cmp != 0 {
+			return cmp
+		}
+		return compareNatural(a.Build, b.Build)
+	})
+	return vers
+}
+
+func formatBundleVersionLine(bundleId string, refs []VersionRef, labelsByBundle map[string]string) string {
+	prefix := formatBundlePrefix(bundleId, labelsByBundle)
+	if len(refs) == 0 {
+		return prefix
+	}
+	vers := sortVersionRefs(refs)
+	parts := make([]string, len(vers))
+	for i, ref := range vers {
+		parts[i] = formatVersionTag(ref)
+	}
+	return prefix + " " + strings.Join(parts, "; ")
+}
+
+func formatUpdatedBundleLine(bundleId string, added, removed []VersionRef, metaChanged bool, labelsByBundle map[string]string) string {
+	prefix := formatBundlePrefix(bundleId, labelsByBundle)
+	details := make([]string, 0, len(added)+len(removed))
+	for _, ref := range sortVersionRefs(added) {
+		if tag := formatVersionTag(ref); tag != "" {
+			details = append(details, "+"+tag)
+		}
+	}
+	for _, ref := range sortVersionRefs(removed) {
+		if tag := formatVersionTag(ref); tag != "" {
+			details = append(details, "-"+tag)
+		}
+	}
+	if len(details) == 0 {
+		return prefix + " (metadata)"
+	}
+	if metaChanged {
+		return prefix + " " + strings.Join(details, "; ") + "; metadata"
+	}
+	return prefix + " " + strings.Join(details, "; ")
 }
 
 func formatBundleContextLabel(b Bundle, productById map[string]Product) string {
@@ -134,40 +261,6 @@ func pluralCount(count int, singular, plural string) string {
 		return "1 " + singular
 	}
 	return fmt.Sprintf("%d %s", count, plural)
-}
-
-func formatReleaseSectionLines(refs []VersionRef, labelsByBundle map[string]string) []string {
-	byBundle := make(map[string][]VersionRef)
-	bundleIds := make([]string, 0)
-	for _, ref := range refs {
-		if _, exists := byBundle[ref.BundleId]; !exists {
-			bundleIds = append(bundleIds, ref.BundleId)
-		}
-		byBundle[ref.BundleId] = append(byBundle[ref.BundleId], ref)
-	}
-	sortBundlesByLabel(bundleIds, labelsByBundle)
-
-	lines := make([]string, 0, len(bundleIds))
-	for _, bundleId := range bundleIds {
-		vers := slices.Clone(byBundle[bundleId])
-		slices.SortFunc(vers, func(a, b VersionRef) int {
-			if cmp := compareNatural(a.Version, b.Version); cmp != 0 {
-				return cmp
-			}
-			return compareNatural(a.Build, b.Build)
-		})
-		parts := make([]string, len(vers))
-		for i, ref := range vers {
-			parts[i] = formatVersionTag(ref)
-		}
-		joined := strings.Join(parts, "; ")
-		if label := labelsByBundle[bundleId]; label != "" {
-			lines = append(lines, fmt.Sprintf("\\[%s]: `%s` %s", label, bundleId, joined))
-		} else {
-			lines = append(lines, fmt.Sprintf("`%s` %s", bundleId, joined))
-		}
-	}
-	return lines
 }
 
 func formatVersionTag(ref VersionRef) string {

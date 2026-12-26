@@ -90,6 +90,9 @@ const hasDiff = computed(() => {
   return Boolean(
     diff.added?.length ||
     diff.removed?.length ||
+    diff.bundlesAdded?.length ||
+    diff.bundlesUpdated?.length ||
+    diff.bundlesRemoved?.length ||
     diff.categoriesAdded?.length ||
     diff.categoriesUpdated?.length ||
     diff.categoriesRemoved?.length ||
@@ -98,8 +101,7 @@ const hasDiff = computed(() => {
     diff.productsRemoved?.length ||
     diff.tagsAdded?.length ||
     diff.tagsUpdated?.length ||
-    diff.tagsRemoved?.length ||
-    diff.bundlesUpdated?.length,
+    diff.tagsRemoved?.length,
   )
 })
 
@@ -473,11 +475,34 @@ await store.loadStores()
         </div>
         <div v-if="!hasDiff" class="muted">{{ t.storeDraftNoChanges }}</div>
         <div v-else-if="store.overview.value?.diff" class="draft-diff-summary">
-          <span v-if="store.overview.value.diff.added?.length" class="badge">
-            {{ t.storeDraftStatVersionsAdded(store.overview.value.diff.added.length) }}
+          <span
+            v-if="
+              store.overview.value.diff.bundlesAdded?.length ||
+              store.overview.value.diff.bundlesUpdated?.length ||
+              store.overview.value.diff.bundlesRemoved?.length
+            "
+            class="badge"
+          >
+            {{
+              t.storeDraftStatBundles(
+                store.overview.value.diff.bundlesAdded?.length ?? 0,
+                store.overview.value.diff.bundlesUpdated?.length ?? 0,
+                store.overview.value.diff.bundlesRemoved?.length ?? 0,
+              )
+            }}
           </span>
-          <span v-if="store.overview.value.diff.removed?.length" class="badge">
-            {{ t.storeDraftStatVersionsRemoved(store.overview.value.diff.removed.length) }}
+          <span
+            v-if="
+              store.overview.value.diff.added?.length || store.overview.value.diff.removed?.length
+            "
+            class="badge"
+          >
+            {{
+              t.storeDraftStatVersions(
+                store.overview.value.diff.added?.length ?? 0,
+                store.overview.value.diff.removed?.length ?? 0,
+              )
+            }}
           </span>
           <span
             v-if="
@@ -526,9 +551,6 @@ await store.loadStores()
                 store.overview.value.diff.tagsRemoved?.length ?? 0,
               )
             }}
-          </span>
-          <span v-if="store.overview.value.diff.bundlesUpdated?.length" class="badge">
-            {{ t.storeDraftStatBundles(store.overview.value.diff.bundlesUpdated.length) }}
           </span>
         </div>
         <pre class="release-notes" data-scrollbar>{{

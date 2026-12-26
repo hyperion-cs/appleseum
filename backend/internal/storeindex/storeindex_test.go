@@ -465,7 +465,7 @@ func TestV2OpsCategoriesProductsTagsBundlesAndReleaseNotes(t *testing.T) {
 		t.Fatalf("did not expect tag name in bundle label:\n%s", notes)
 	}
 	updatedNotes := FormatReleaseNotes(idx, nil, ReleaseDiff{BundlesUpdated: []string{"com.example.app"}})
-	if !strings.Contains(updatedNotes, "- \\[Example Product]: `com.example.app`\n") {
+	if !strings.Contains(updatedNotes, "- \\[Example Product]: `com.example.app` (metadata)\n") {
 		t.Fatalf("expected escaped product label in Bundles updated:\n%s", updatedNotes)
 	}
 
@@ -796,5 +796,229 @@ func TestPublishedAtRoundTripValidationAndStamp(t *testing.T) {
 	invalid.Bundles[0].Versions[0].PublishedAt = "not-a-timestamp"
 	if err := Validate(invalid); err == nil || !strings.Contains(err.Error(), "publishedAt") {
 		t.Fatalf("expected invalid publishedAt validation error, got %v", err)
+	}
+}
+
+func TestComputeDiffAndFormatReleaseNotesBundleLifecycle(t *testing.T) {
+	makeVer := func(releaseId, version, build, cd string) Version {
+		return Version{
+			Version: version,
+			Build:   build,
+			CdHash:  repeatHex(cd, cdHashHexLen),
+			File: AssetFile{
+				Path:   releaseId + "/" + version + "-" + build + ".ipa",
+				Size:   100,
+				Sha256: repeatHex(cd, sha256HexLen),
+			},
+		}
+	}
+
+	// Verify IsEmpty checks every new bundle diff slice.
+	for name, d := range map[string]ReleaseDiff{
+		"BundlesAdded":   {BundlesAdded: []string{"a"}},
+		"BundlesUpdated": {BundlesUpdated: []string{"a"}},
+		"BundlesRemoved": {BundlesRemoved: []string{"a"}},
+	} {
+		if d.IsEmpty() {
+			t.Fatalf("expected IsEmpty=false for %s", name)
+		}
+	}
+
+	prodId := NewProductId()
+	latest := Index{
+		Version:   FormatVersion,
+		ReleaseId: "2026-12-25-001",
+		Products: []Product{
+			{Id: prodId, Name: "Prod Alpha", Icon: "0123456789abcdef.png", Country: "us", Categories: []string{"tools"}},
+		},
+		Bundles: []Bundle{
+			{
+				Id:        "com.example.veradd",
+				ProductId: prodId,
+				Name:      "Ver Add",
+				Versions:  []Version{makeVer("2026-12-25-001", "1.0.0", "1", "a1")},
+			},
+			{
+				Id:   "com.example.verrm",
+				Name: "Ver Rm",
+				Versions: []Version{
+					makeVer("2026-12-25-001", "1.0.0", "1", "b1"),
+					makeVer("2026-12-25-001", "1.1.0", "2", "b2"),
+				},
+			},
+			{
+				Id:       "com.example.replace",
+				Name:     "Replace",
+				Versions: []Version{makeVer("2026-12-25-001", "1.0.0", "10", "c1")},
+			},
+			{
+				Id:       "com.example.metaonly",
+				Name:     "Meta Only",
+				Versions: []Version{makeVer("2026-12-25-001", "1.0.0", "1", "d1")},
+			},
+			{
+				Id:       "com.example.addmeta",
+				Name:     "Add Meta",
+				Versions: []Version{makeVer("2026-12-25-001", "1.0.0", "1", "e1")},
+			},
+			{
+				Id:   "com.example.rmmeta",
+				Name: "Rm Meta",
+				Versions: []Version{
+					makeVer("2026-12-25-001", "1.0.0", "1", "f1"),
+					makeVer("2026-12-25-001", "2.0.0", "2", "f2"),
+				},
+			},
+			{
+				Id:   "com.example.allthree",
+				Name: "All Three",
+				Versions: []Version{
+					makeVer("2026-12-25-001", "1.0.0", "1", "11"),
+					makeVer("2026-12-25-001", "1.1.0", "2", "12"),
+				},
+			},
+			{
+				Id:        "com.example.gone",
+				ProductId: prodId,
+				Name:      "Gone",
+				Versions: []Version{
+					makeVer("2026-12-25-001", "1.0.0", "1", "21"),
+					makeVer("2026-12-25-001", "1.2.0", "3", "22"),
+				},
+			},
+		},
+	}
+
+	active := Index{
+		Version:   FormatVersion,
+		ReleaseId: "2026-12-26-001",
+		Products:  slices.Clone(latest.Products),
+		Bundles: []Bundle{
+			{
+				Id:        "com.example.brandnew",
+				ProductId: prodId,
+				Name:      "Brand New",
+				Versions: []Version{
+					makeVer("2026-12-26-001", "2.0.0", "20", "31"),
+					makeVer("2026-12-26-001", "2.1.0", "2.1.0", "32"),
+				},
+			},
+			{
+				Id:        "com.example.veradd",
+				ProductId: prodId,
+				Name:      "Ver Add",
+				Versions: []Version{
+					makeVer("2026-12-25-001", "1.0.0", "1", "a1"),
+					makeVer("2026-12-26-001", "1.1.0", "2", "a2"),
+					makeVer("2026-12-26-001", "1.2.0", "3", "a3"),
+				},
+			},
+			{
+				Id:       "com.example.verrm",
+				Name:     "Ver Rm",
+				Versions: []Version{makeVer("2026-12-25-001", "1.1.0", "2", "b2")},
+			},
+			{
+				Id:   "com.example.replace",
+				Name: "Replace",
+				Versions: []Version{
+					makeVer("2026-12-26-001", "2.0.0", "20", "c2"),
+				},
+			},
+			{
+				Id:       "com.example.metaonly",
+				Name:     "Meta Only Renamed",
+				Versions: []Version{makeVer("2026-12-25-001", "1.0.0", "1", "d1")},
+			},
+			{
+				Id:   "com.example.addmeta",
+				Name: "Add Meta Renamed",
+				Versions: []Version{
+					makeVer("2026-12-25-001", "1.0.0", "1", "e1"),
+					makeVer("2026-12-26-001", "2.0.0", "2", "e2"),
+				},
+			},
+			{
+				Id:       "com.example.rmmeta",
+				Name:     "Rm Meta Renamed",
+				Versions: []Version{makeVer("2026-12-25-001", "2.0.0", "2", "f2")},
+			},
+			{
+				Id:   "com.example.allthree",
+				Name: "All Three Renamed",
+				Versions: []Version{
+					makeVer("2026-12-25-001", "1.1.0", "2", "12"),
+					makeVer("2026-12-26-001", "2.0.0", "3", "13"),
+				},
+			},
+		},
+	}
+
+	diff := ComputeDiff(&latest, active)
+	if !slices.Equal(diff.BundlesAdded, []string{"com.example.brandnew"}) {
+		t.Fatalf("BundlesAdded = %v", diff.BundlesAdded)
+	}
+	wantUpdated := []string{
+		"com.example.veradd",
+		"com.example.verrm",
+		"com.example.replace",
+		"com.example.metaonly",
+		"com.example.addmeta",
+		"com.example.rmmeta",
+		"com.example.allthree",
+	}
+	if !slices.Equal(diff.BundlesUpdated, wantUpdated) {
+		t.Fatalf("BundlesUpdated = %v, want %v", diff.BundlesUpdated, wantUpdated)
+	}
+	if !slices.Equal(diff.BundlesRemoved, []string{"com.example.gone"}) {
+		t.Fatalf("BundlesRemoved = %v", diff.BundlesRemoved)
+	}
+
+	notes := FormatReleaseNotes(active, &latest, diff)
+	for _, want := range []string{
+		"### Bundles added — 1 bundle (2 versions)\n- \\[Prod Alpha]: `com.example.brandnew` v2.0.0 (`20`); v2.1.0\n",
+		"### Bundles updated — 7 bundles (+5 versions, -4 versions)\n",
+		"- \\[Prod Alpha]: `com.example.veradd` +v1.1.0 (`2`); +v1.2.0 (`3`)\n",
+		"- `com.example.addmeta` +v2.0.0 (`2`); metadata\n",
+		"- `com.example.allthree` +v2.0.0 (`3`); -v1.0.0 (`1`); metadata\n",
+		"- `com.example.metaonly` (metadata)\n",
+		"- `com.example.replace` +v2.0.0 (`20`); -v1.0.0 (`10`)\n",
+		"- `com.example.rmmeta` -v1.0.0 (`1`); metadata\n",
+		"- `com.example.verrm` -v1.0.0 (`1`)\n",
+		"### Bundles removed — 1 bundle (2 versions)\n- \\[Prod Alpha]: `com.example.gone` v1.0.0 (`1`); v1.2.0 (`3`)\n",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Fatalf("missing %q in notes:\n%s", want, notes)
+		}
+	}
+
+	// Heading variants for Bundles updated.
+	onlyAddNotes := FormatReleaseNotes(active, &latest, ReleaseDiff{
+		BundlesUpdated: []string{"com.example.veradd"},
+		Added:          []VersionRef{{BundleId: "com.example.veradd", Version: "1.1.0", Build: "2"}},
+	})
+	if !strings.Contains(onlyAddNotes, "### Bundles updated — 1 bundle (+1 version)\n") {
+		t.Fatalf("unexpected only-add heading:\n%s", onlyAddNotes)
+	}
+
+	onlyRmNotes := FormatReleaseNotes(active, &latest, ReleaseDiff{
+		BundlesUpdated: []string{"com.example.verrm"},
+		Removed:        []VersionRef{{BundleId: "com.example.verrm", Version: "1.0.0", Build: "1"}},
+	})
+	if !strings.Contains(onlyRmNotes, "### Bundles updated — 1 bundle (-1 version)\n") {
+		t.Fatalf("unexpected only-rm heading:\n%s", onlyRmNotes)
+	}
+
+	onlyMetaNotes := FormatReleaseNotes(active, &latest, ReleaseDiff{
+		BundlesUpdated: []string{"com.example.metaonly"},
+	})
+	if !strings.Contains(onlyMetaNotes, "### Bundles updated — 1 bundle\n- `com.example.metaonly` (metadata)\n") {
+		t.Fatalf("unexpected only-meta heading:\n%s", onlyMetaNotes)
+	}
+
+	// Initial release puts all bundles in BundlesAdded.
+	initDiff := ComputeDiff(nil, latest)
+	if len(initDiff.BundlesAdded) != len(latest.Bundles) || len(initDiff.BundlesUpdated) != 0 || len(initDiff.BundlesRemoved) != 0 {
+		t.Fatalf("unexpected initial release bundle diff: added=%d updated=%d removed=%d", len(initDiff.BundlesAdded), len(initDiff.BundlesUpdated), len(initDiff.BundlesRemoved))
 	}
 }

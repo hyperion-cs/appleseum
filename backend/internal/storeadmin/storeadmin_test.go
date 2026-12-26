@@ -1157,6 +1157,9 @@ func TestComputeDraftDiffSkipsNewAppsAndSeparatesTags(t *testing.T) {
 	}
 
 	diff := storeindex.ComputeDiff(&latest, active)
+	if !slices.Equal(diff.BundlesAdded, []string{"com.example.brandnew"}) {
+		t.Fatalf("expected BundlesAdded=[com.example.brandnew], got %v", diff.BundlesAdded)
+	}
 	if !slices.Equal(diff.BundlesUpdated, []string{"com.example.existing"}) {
 		t.Fatalf("expected BundlesUpdated=[com.example.existing], got %v", diff.BundlesUpdated)
 	}
@@ -1170,7 +1173,7 @@ func TestComputeDraftDiffSkipsNewAppsAndSeparatesTags(t *testing.T) {
 		t.Fatalf("expected TagsRemoved=[Устаревший], got %v", diff.TagsRemoved)
 	}
 	notes := storeindex.FormatReleaseNotes(active, &latest, diff)
-	if !strings.Contains(notes, "### Bundles updated — 1 bundle\n- `com.example.existing`\n") {
+	if !strings.Contains(notes, "### Bundles updated — 1 bundle\n- `com.example.existing` (metadata)\n") {
 		t.Fatalf("expected Bundles updated line without tag label in notes:\n%s", notes)
 	}
 }
@@ -1408,7 +1411,7 @@ func TestLocalTagLifecycleDiffAfterPublish(t *testing.T) {
 	if !slices.Equal(ov.Diff.BundlesUpdated, []string{"com.example.base"}) || len(ov.Diff.TagsUpdated) != 0 {
 		t.Fatalf("expected only BundlesUpdated=[com.example.base], got diff=%+v", ov.Diff)
 	}
-	if !strings.Contains(ov.ReleaseNotes, "### Bundles updated — 1 bundle\n- `com.example.base`\n") {
+	if !strings.Contains(ov.ReleaseNotes, "### Bundles updated — 1 bundle\n- `com.example.base` (metadata)\n") {
 		t.Fatalf("expected Bundles updated without tag label in releaseNotes:\n%s", ov.ReleaseNotes)
 	}
 
@@ -2882,5 +2885,100 @@ func TestPublishStampsPublishedAtOnlyOnUnpublishedVersions(t *testing.T) {
 	}
 	if versions[1].Version != "1.0.0" || versions[1].PublishedAt != want1 {
 		t.Fatalf("expected v1 PublishedAt preserved as %q, got %+v", want1, versions[1])
+	}
+}
+
+func TestBundleVersionUpdateAndPartialRemovalNotes(t *testing.T) {
+	const pat = "github_pat_bundle_lifecycle"
+	ctx := context.Background()
+	mockGh := newMockGithubServer(t, pat)
+	curNow := time.Date(2_026, 12, 26, 10, 0, 0, 0, time.UTC)
+
+	svc, err := New(Config{
+		DataDir:    t.TempDir(),
+		LocalKey:   bytes.Repeat([]byte{0x77}, 32),
+		ApiBaseUrl: mockGh.apiSrv.URL,
+		Now:        func() time.Time { return curNow },
+		InspectFn:  syntheticZipInspector(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddStore(ctx, "hyperion-cs", "appleseum-store"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetToken(ctx, "hyperion-cs", "appleseum-store", pat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Sync(ctx, "hyperion-cs", "appleseum-store"); err != nil {
+		t.Fatal(err)
+	}
+
+	ipaV1 := buildSyntheticStoreIpa(t, syntheticIpaSpec{
+		bundleId:  "com.example.life",
+		appId:     500_001,
+		name:      "Life App",
+		version:   "1.0.0",
+		build:     "10",
+		minimumOs: "15.0",
+		cdHash:    strings.Repeat("aa", 20),
+		iconPng:   makeTestPngBytes(t, color.NRGBA{R: 0x10, G: 0x40, B: 0x80, A: 0xff}),
+	})
+	if _, err := svc.AddIpa(ctx, "hyperion-cs", "appleseum-store", ipaV1, wire.StoreAddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PushDraft(ctx, "hyperion-cs", "appleseum-store"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(ctx, "hyperion-cs", "appleseum-store"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Adding a second version to an already-published bundle reports BundlesUpdated (+1 version).
+	curNow = time.Date(2_026, 12, 26, 11, 0, 0, 0, time.UTC)
+	ipaV2 := buildSyntheticStoreIpa(t, syntheticIpaSpec{
+		bundleId:  "com.example.life",
+		appId:     500_001,
+		name:      "Life App",
+		version:   "2.0.0",
+		build:     "20",
+		minimumOs: "15.0",
+		cdHash:    strings.Repeat("bb", 20),
+		iconPng:   makeTestPngBytes(t, color.NRGBA{R: 0x10, G: 0x40, B: 0x80, A: 0xff}),
+	})
+	ov, err := svc.AddIpa(ctx, "hyperion-cs", "appleseum-store", ipaV2, wire.StoreAddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.Diff.BundlesAdded) != 0 || !slices.Equal(ov.Diff.BundlesUpdated, []string{"com.example.life"}) {
+		t.Fatalf("expected BundlesUpdated=[com.example.life], got added=%v updated=%v", ov.Diff.BundlesAdded, ov.Diff.BundlesUpdated)
+	}
+	if !strings.Contains(ov.ReleaseNotes, "### Bundles updated — 1 bundle (+1 version)\n- `com.example.life` +v2.0.0 (`20`)\n") {
+		t.Fatalf("unexpected release notes after adding second version:\n%s", ov.ReleaseNotes)
+	}
+	if strings.Contains(ov.ReleaseNotes, "### Bundles added") {
+		t.Fatalf("did not expect Bundles added section:\n%s", ov.ReleaseNotes)
+	}
+	if _, err := svc.PushDraft(ctx, "hyperion-cs", "appleseum-store"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(ctx, "hyperion-cs", "appleseum-store"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Removing one of two published versions reports BundlesUpdated (-1 version), not BundlesRemoved.
+	curNow = time.Date(2_026, 12, 26, 12, 0, 0, 0, time.UTC)
+	ov, err = svc.RemoveVersion(ctx, "hyperion-cs", "appleseum-store", "com.example.life", strings.Repeat("aa", 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.Diff.BundlesRemoved) != 0 || !slices.Equal(ov.Diff.BundlesUpdated, []string{"com.example.life"}) {
+		t.Fatalf("expected BundlesUpdated=[com.example.life] on partial removal, got removed=%v updated=%v", ov.Diff.BundlesRemoved, ov.Diff.BundlesUpdated)
+	}
+	if !strings.Contains(ov.ReleaseNotes, "### Bundles updated — 1 bundle (-1 version)\n- `com.example.life` -v1.0.0 (`10`)\n") {
+		t.Fatalf("unexpected release notes after partial version removal:\n%s", ov.ReleaseNotes)
+	}
+	if strings.Contains(ov.ReleaseNotes, "### Bundles removed") {
+		t.Fatalf("did not expect Bundles removed section:\n%s", ov.ReleaseNotes)
 	}
 }

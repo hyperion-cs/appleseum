@@ -734,6 +734,9 @@ export interface VersionRef {
 export interface ReleaseDiff {
   added: VersionRef[]
   removed: VersionRef[]
+  bundlesAdded: string[]
+  bundlesUpdated: string[]
+  bundlesRemoved: string[]
   categoriesAdded: string[]
   categoriesUpdated: string[]
   categoriesRemoved: string[]
@@ -743,7 +746,6 @@ export interface ReleaseDiff {
   productsAdded: string[]
   productsUpdated: string[]
   productsRemoved: string[]
-  bundlesUpdated: string[]
 }
 export interface EntityChanges {
   bundlesAdded: string[]

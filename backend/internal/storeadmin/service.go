@@ -515,20 +515,29 @@ func (s *Service) overviewLocked(ctx context.Context, storeDb *db.StoreAdminDb, 
 				changes = storeindex.ComputeEntityChanges(latestIdx, parsed)
 			} else {
 				for _, b := range parsed.Bundles {
-					bundleUpdated := false
+					var draftVersions []storeindex.VersionRef
+					hasExistingVersion := false
 					for _, ver := range b.Versions {
 						if (remotePrefix != "" && strings.HasPrefix(ver.File.Path, remotePrefix)) ||
 							(localPrefix != "" && strings.HasPrefix(ver.File.Path, localPrefix)) {
-							diff.Added = append(diff.Added, storeindex.VersionRef{
+							draftVersions = append(draftVersions, storeindex.VersionRef{
 								BundleId: b.Id,
 								Version:  ver.Version,
 								Build:    ver.Build,
 							})
-							bundleUpdated = true
+						} else {
+							hasExistingVersion = true
 						}
 					}
-					if bundleUpdated {
-						changes.BundlesUpdated = append(changes.BundlesUpdated, b.Id)
+					if len(draftVersions) > 0 {
+						diff.Added = append(diff.Added, draftVersions...)
+						if hasExistingVersion {
+							diff.BundlesUpdated = append(diff.BundlesUpdated, b.Id)
+							changes.BundlesUpdated = append(changes.BundlesUpdated, b.Id)
+						} else {
+							diff.BundlesAdded = append(diff.BundlesAdded, b.Id)
+							changes.BundlesAdded = append(changes.BundlesAdded, b.Id)
+						}
 					}
 				}
 			}

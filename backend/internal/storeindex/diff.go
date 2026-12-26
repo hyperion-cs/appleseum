@@ -10,6 +10,7 @@ func ComputeDiff(latest *Index, active Index) ReleaseDiff {
 	var diff ReleaseDiff
 	if latest == nil {
 		for _, b := range active.Bundles {
+			diff.BundlesAdded = append(diff.BundlesAdded, b.Id)
 			for _, ver := range b.Versions {
 				diff.Added = append(diff.Added, VersionRef{
 					BundleId: b.Id,
@@ -40,12 +41,16 @@ func ComputeDiff(latest *Index, active Index) ReleaseDiff {
 		}
 	}
 
+	activeBundles := make(map[string]bool, len(active.Bundles))
 	activeVersions := make(map[string]bool)
 	for _, b := range active.Bundles {
+		activeBundles[b.Id] = true
+		hasAddedVersion := false
 		for _, ver := range b.Versions {
 			key := b.Id + ":" + ver.CdHash
 			activeVersions[key] = true
 			if !latestVersions[key] {
+				hasAddedVersion = true
 				diff.Added = append(diff.Added, VersionRef{
 					BundleId: b.Id,
 					Version:  ver.Version,
@@ -53,12 +58,28 @@ func ComputeDiff(latest *Index, active Index) ReleaseDiff {
 				})
 			}
 		}
-		if prev, exists := latestBundles[b.Id]; exists && bundleMetaChanged(prev, b, catRenames) {
+		prev, exists := latestBundles[b.Id]
+		if !exists {
+			diff.BundlesAdded = append(diff.BundlesAdded, b.Id)
+			continue
+		}
+		hasRemovedVersion := false
+		for _, ver := range prev.Versions {
+			if !activeVersions[b.Id+":"+ver.CdHash] {
+				hasRemovedVersion = true
+				break
+			}
+		}
+		metaChanged := bundleMetaChanged(prev, b, catRenames)
+		if hasAddedVersion || hasRemovedVersion || metaChanged {
 			diff.BundlesUpdated = append(diff.BundlesUpdated, b.Id)
 		}
 	}
 
 	for _, b := range latest.Bundles {
+		if !activeBundles[b.Id] {
+			diff.BundlesRemoved = append(diff.BundlesRemoved, b.Id)
+		}
 		for _, ver := range b.Versions {
 			if !activeVersions[b.Id+":"+ver.CdHash] {
 				diff.Removed = append(diff.Removed, VersionRef{
