@@ -47,6 +47,7 @@ func TestMidServiceSyncPreservesIdentityRoutingAndResponseCookies(t *testing.T) 
 					"Content-Type":            {"application/x-www-form-urlencoded"},
 				},
 			}
+			syncStep.Header.Set("X-Apple-I-SRL-NO", state.serialNumber())
 			backend := applebackemu.NewTest(t, applebackemu.InMemory, syncStep)
 			observer := &sdkActorObserver{next: backend.Client().Transport}
 			client := storekit.NewSessionHttpClientWithTransport(observer)

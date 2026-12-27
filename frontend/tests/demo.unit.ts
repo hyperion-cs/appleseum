@@ -194,6 +194,8 @@ test('virtual hostings, profile, account and device operations stay inside the m
   }).json()
   assert.equal(remodeled.deviceId, created.deviceId)
   assert.equal(remodeled.guid, created.guid)
+  assert.equal(created.serialNumber.length, 10)
+  assert.equal(remodeled.serialNumber, created.serialNumber)
   assert.equal(remodeled.settings.model, 'MacBookAir10,1')
   assert.notEqual(remodeled.modelName, created.modelName)
   assert.equal(remodeled.machineName, created.machineName)

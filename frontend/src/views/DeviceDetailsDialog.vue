@@ -174,6 +174,13 @@ function close() {
           </div>
           <div class="profile-field">
             <dt>
+              {{ t.deviceSerialNumber }}
+              <FieldHelp :label="t.deviceSerialNumber" :text="t.deviceSerialNumberHelp" />
+            </dt>
+            <dd class="device-identifier">{{ device.serialNumber }}</dd>
+          </div>
+          <div class="profile-field">
+            <dt>
               {{ t.deviceName }}
               <FieldHelp :label="t.deviceName" :text="t.deviceNameHelp" />
             </dt>

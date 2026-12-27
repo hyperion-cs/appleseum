@@ -672,6 +672,7 @@ export interface DeviceSummary {
   id: string
   deviceId: string
   guid: string
+  serialNumber: string
   machineName: string
   modelName: string
   settings: DeviceSettings

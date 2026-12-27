@@ -55,6 +55,7 @@ func DeviceSummary(entry vault.DeviceEntry, current, inUse bool) wire.DeviceSumm
 		Id:           entry.Id,
 		DeviceId:     prof.Id,
 		Guid:         prof.Guid,
+		SerialNumber: prof.SerialNumber,
 		MachineName:  prof.MachineName,
 		ModelName:    applekit.DeviceModelName(prof.Settings.Model),
 		Settings:     DeviceSettings(prof.Settings),

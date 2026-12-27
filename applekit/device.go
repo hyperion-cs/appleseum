@@ -37,6 +37,7 @@ type DeviceProfile struct {
 	Settings        DeviceSettings `json:"settings"`
 	Id              string         `json:"id"`
 	Guid            string         `json:"guid"`
+	SerialNumber    string         `json:"serialNumber"`
 	MachineName     string         `json:"machineName"`
 	Model           string         `json:"model"`
 	OsVersion       string         `json:"osVersion"`
@@ -115,10 +116,12 @@ func (o AuthenticatorOptions) requestContext(storefront string, now time.Time) a
 func (a *Authenticator) profile() DeviceProfile {
 	s := a.state
 	return DeviceProfile{
-		Settings: a.options.settings(),
-		Id:       s.deviceId(), Guid: s.guid(),
-		MachineName: deviceMachineName(s.Uuid),
-		Model:       a.options.Model, OsVersion: a.options.OsVersion + " / " + a.options.platform().Build,
+		Settings:     a.options.settings(),
+		Id:           s.deviceId(),
+		Guid:         s.guid(),
+		SerialNumber: s.serialNumber(),
+		MachineName:  deviceMachineName(s.Uuid),
+		Model:        a.options.Model, OsVersion: a.options.OsVersion + " / " + a.options.platform().Build,
 		ClientVersion:   "Configurator " + httpx.ConfiguratorVersion,
 		IdmsProvisioned: len(s.Idms) > 0 && s.IdmsGeneration == idmsProvisioningGeneration,
 		AmdProvisioned:  len(s.Amd) > adi.AmdStateHeaderSize,

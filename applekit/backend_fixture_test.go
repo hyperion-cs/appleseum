@@ -23,6 +23,7 @@ func midStep(t *testing.T, state *installation, endpoint string, input map[strin
 		"User-Agent":      {"akd/1.0 CFNetwork/3860.600.21 Darwin/25.5.0"},
 		"X-Mme-Device-Id": {state.deviceId()},
 	}
+	header.Set("X-Apple-I-SRL-NO", state.serialNumber())
 	step, err := applebackemu.PlistRequest(endpoint, input, header, response)
 	if err != nil {
 		t.Fatal(err)

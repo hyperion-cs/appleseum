@@ -116,6 +116,9 @@ func TestAdminDeviceGateAndPersistence(t *testing.T) {
 	if remodeled.DeviceId != first.DeviceId || remodeled.Guid != first.Guid || remodeled.Settings != d || remodeled.ModelLocked {
 		t.Fatalf("unexpected remodeled device: %+v", remodeled)
 	}
+	if len(first.SerialNumber) != 10 || remodeled.SerialNumber != first.SerialNumber {
+		t.Fatalf("unexpected serialNumber: before=%q after=%q", first.SerialNumber, remodeled.SerialNumber)
+	}
 	if remodeled.ModelName == first.ModelName || remodeled.MachineName != first.MachineName {
 		t.Fatalf("unexpected display names after model change: before=%+v after=%+v", first, remodeled)
 	}

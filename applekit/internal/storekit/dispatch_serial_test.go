@@ -6,9 +6,9 @@ import (
 )
 
 func TestDeviceSerialNumber(t *testing.T) {
-	s1 := deviceSerialNumber("001122aabbcc")
-	s2 := deviceSerialNumber(" 001122AABBCC ")
-	s3 := deviceSerialNumber("FFEEDDCCBBAA")
+	s1 := DeviceSerialNumber("001122aabbcc")
+	s2 := DeviceSerialNumber(" 001122AABBCC ")
+	s3 := DeviceSerialNumber("FFEEDDCCBBAA")
 
 	if len(s1) != serialLength {
 		t.Fatalf("serial length = %d, want %d", len(s1), serialLength)

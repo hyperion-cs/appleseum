@@ -14,6 +14,9 @@ export const ru = {
     'Уникальный идентификатор виртуального устройства. Создаётся автоматически и не меняется после создания.',
   deviceGuidHelp:
     'Короткий идентификатор виртуального устройства. Вычисляется из ID устройства и не меняется.',
+  deviceSerialNumber: 'Серийный номер',
+  deviceSerialNumberHelp:
+    'Серийный номер виртуального устройства для запросов к Apple. Вычисляется из ID устройства и не меняется.',
   deviceName: 'Имя устройства',
   deviceNameHelp:
     'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства.',
@@ -113,6 +116,9 @@ export const en: typeof ru = {
     'Unique identifier of the virtual device. Generated automatically and kept unchanged after creation.',
   deviceGuidHelp:
     'Short identifier of the virtual device. Derived from the device ID and does not change.',
+  deviceSerialNumber: 'Serial number',
+  deviceSerialNumberHelp:
+    'Serial number of the virtual device used in Apple requests. Derived from the device ID and does not change.',
   deviceName: 'Device name',
   deviceNameHelp:
     'Name of the virtual device used during machine authorization. Generated automatically from the device ID.',

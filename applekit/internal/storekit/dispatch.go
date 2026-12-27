@@ -148,7 +148,7 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 		"guid":          s.Account.Guid,
 		"kbsync":        kb,
 		"salableAdamId": strconv.FormatInt(appId, 10),
-		"serialNumber":  deviceSerialNumber(s.Account.Guid),
+		"serialNumber":  DeviceSerialNumber(s.Account.Guid),
 	}
 	if externalVersionId != "" {
 		payload["externalVersionId"] = externalVersionId
@@ -285,7 +285,7 @@ func dialogIsAuthorization(data map[string]any) bool {
 	return kind == "authorization"
 }
 
-func deviceSerialNumber(guid string) string {
+func DeviceSerialNumber(guid string) string {
 	digest := sha256.Sum256([]byte("serial:" + strings.ToUpper(strings.TrimSpace(guid))))
 	var out [serialLength]byte
 	for i := range out {

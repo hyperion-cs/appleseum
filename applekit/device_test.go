@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/adi"
+	"github.com/hyperion-cs/appleseum/applekit/internal/storekit"
 	"github.com/hyperion-cs/appleseum/applekit/internal/testfixture"
 )
 
@@ -173,6 +174,10 @@ func TestDeviceSettingsPreserveLegacyProvisioningAndReachSnapshot(t *testing.T) 
 	if snap.Language != d.Language || snap.Locale != d.Locale || snap.TimeZone != d.TimeZone || snap.ComplianceId != d.ComplianceId || snap.Guid != profile.Guid || snap.Cpd["X-Mme-Device-Id"] != profile.Id {
 		t.Fatal("protocol snapshot ignored persisted settings")
 	}
+	wantSerial := storekit.DeviceSerialNumber(profile.Guid)
+	if profile.SerialNumber != wantSerial || snap.Cpd["X-Apple-I-SRL-NO"] != wantSerial {
+		t.Fatalf("serial mismatch: profile=%q cpd=%q want=%q", profile.SerialNumber, snap.Cpd["X-Apple-I-SRL-NO"], wantSerial)
+	}
 	if snap.ClientInfo != "<MacBookPro18,1> <macOS;26.5;25F71> <com.apple.AuthKit/1 (com.apple.akd/1.0)>" {
 		t.Fatal("platform not applied to ClientInfo", snap.ClientInfo)
 	}
@@ -193,6 +198,9 @@ func TestDeviceSettingsPreserveLegacyProvisioningAndReachSnapshot(t *testing.T) 
 	}
 	if changed.Id == profile.Id || changed.Guid == profile.Guid || b.state.LocalUser == old.LocalUser || changed.IdmsProvisioned || changed.AmdProvisioned || len(b.state.Idms) != 0 || len(b.state.Amd) != 0 || b.state.IdmsGeneration != 0 || b.state.Storefront != "" || b.state.Routing != 0 {
 		t.Fatal("model change retained old identity or provisioning")
+	}
+	if changed.SerialNumber == profile.SerialNumber {
+		t.Fatal("model change retained old serial number")
 	}
 	c, _ := NewAuthenticator(AuthenticatorOptions{StatePath: path})
 	persisted, err := c.Device()
@@ -437,7 +445,7 @@ func TestNewDeviceRecordAndProfileOf(t *testing.T) {
 		t.Fatalf("NewDeviceRecord produced invalid record: %v", err)
 	}
 	prof := DeviceProfileOf(rec)
-	if prof.Id == "" || prof.Guid == "" || prof.MachineName == "" || prof.Settings.Model == "" || prof.Settings.OsVersion == "" {
+	if prof.Id == "" || prof.Guid == "" || prof.SerialNumber == "" || prof.MachineName == "" || prof.Settings.Model == "" || prof.Settings.OsVersion == "" {
 		t.Fatalf("incomplete profile: %+v", prof)
 	}
 	// Legacy stored/imported UUID v4 devices must stay accepted.

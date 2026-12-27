@@ -75,7 +75,14 @@ const filtered = computed(() => {
   if (!q.norm) return items.value
   return items.value.filter((item) =>
     matchesSearch(
-      [item.machineName, item.guid, item.modelName, item.settings.model, item.deviceId],
+      [
+        item.machineName,
+        item.guid,
+        item.serialNumber,
+        item.modelName,
+        item.settings.model,
+        item.deviceId,
+      ],
       q,
     ),
   )

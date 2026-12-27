@@ -181,6 +181,20 @@ export function createDemo(now: () => number = Date.now) {
     return `${prefix}eseum`
   }
 
+  const demoSerialAlphabet = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+  function demoSerialNumber(guid: string): string {
+    let state = 2_166_136_261
+    for (const char of guid.toUpperCase()) {
+      state = Math.imul(state ^ char.charCodeAt(0), 16_777_619) >>> 0
+    }
+    let out = ''
+    for (let i = 0; i < 10; i++) {
+      state = Math.imul(state ^ (i + 1), 16_777_619) >>> 0
+      out += demoSerialAlphabet[state % demoSerialAlphabet.length]
+    }
+    return out
+  }
+
   const deviceLocalUsers = new Map<string, string>()
   const modelOptions = deviceModels.map(({ id, name, minOS, maxOS }) => ({
     id,
@@ -219,11 +233,13 @@ export function createDemo(now: () => number = Date.now) {
     provisioning: DeviceSummary['provisioning'] = modelLocked ? 'full' : 'none',
   ): DeviceSummary {
     const id = randomId()
+    const guid = guidOf(deviceUuid)
     deviceLocalUsers.set(id, localUser)
     return {
       id,
       deviceId: deviceUuid.toUpperCase(),
-      guid: guidOf(deviceUuid),
+      guid,
+      serialNumber: demoSerialNumber(guid),
       machineName: demoMachineName(deviceUuid),
       modelName: deviceModelName(settingsValue.model),
       settings: { ...settingsValue },
@@ -1380,6 +1396,7 @@ export function createDemo(now: () => number = Date.now) {
             existing.settings = { ...entry.settings }
             existing.modelName = deviceModelName(entry.settings.model)
             existing.machineName = demoMachineName(entry.uuid)
+            existing.serialNumber = demoSerialNumber(guidOf(entry.uuid))
             existing.updatedAt = timestamp()
             deviceLocalUsers.set(existing.id, entry.localUser)
             if (existing.current) state.account = null

@@ -29,13 +29,14 @@ type DeviceSettings struct {
 
 // DeviceSummary describes one virtual device and its status in the current session.
 type DeviceSummary struct {
-	Id          string         `json:"id"`
-	DeviceId    string         `json:"deviceId"`
-	Guid        string         `json:"guid"`
-	MachineName string         `json:"machineName"`
-	ModelName   string         `json:"modelName"`
-	Settings    DeviceSettings `json:"settings"`
-	UpdatedAt   string         `json:"updatedAt"`
+	Id           string             `json:"id"`
+	DeviceId     string             `json:"deviceId"`
+	Guid         string             `json:"guid"`
+	SerialNumber string             `json:"serialNumber"`
+	MachineName  string             `json:"machineName"`
+	ModelName    string             `json:"modelName"`
+	Settings     DeviceSettings     `json:"settings"`
+	UpdatedAt    string             `json:"updatedAt"`
 	Current      bool               `json:"current"`
 	ModelLocked  bool               `json:"modelLocked"`
 	Provisioning DeviceProvisioning `json:"provisioning"`

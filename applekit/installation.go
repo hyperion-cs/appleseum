@@ -19,6 +19,7 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/adi"
 	"github.com/hyperion-cs/appleseum/applekit/internal/ams"
 	"github.com/hyperion-cs/appleseum/applekit/internal/configurator"
+	"github.com/hyperion-cs/appleseum/applekit/internal/storekit"
 )
 
 type AuthenticatorOptions struct {
@@ -209,6 +210,8 @@ func (s *installation) deviceId() string {
 
 func (s *installation) guid() string { return strings.ToUpper(hex.EncodeToString(s.Uuid[:6])) }
 
+func (s *installation) serialNumber() string { return storekit.DeviceSerialNumber(s.guid()) }
+
 func (s *installation) amdProvider() (*adi.Amd, error) {
 	if len(s.Amd) > 0 {
 		return adi.ParseAmd(s.Amd)
@@ -228,7 +231,7 @@ func (s *installation) snapshot(options AuthenticatorOptions, at time.Time) (con
 	device := ams.NativeDevice{LocalUser: s.LocalUser, Md: base64.StdEncoding.EncodeToString(otp), MachineId: base64.StdEncoding.EncodeToString(mid), Routing: strconv.FormatUint(s.Routing, 10)}
 	cpd := map[string]any{
 		"X-Apple-I-MD": device.Md, "X-Apple-I-MD-M": device.MachineId, "X-Apple-I-MD-LU": device.LocalUser, "X-Apple-I-MD-RINFO": device.Routing,
-		"X-Mme-Device-Id": s.deviceId(), "X-Apple-I-Client-Time": at.UTC().Format(time.RFC3339), "X-Apple-Locale": options.Locale, "X-Apple-I-TimeZone": options.TimeZone,
+		"X-Mme-Device-Id": s.deviceId(), "X-Apple-I-SRL-NO": s.serialNumber(), "X-Apple-I-Client-Time": at.UTC().Format(time.RFC3339), "X-Apple-Locale": options.Locale, "X-Apple-I-TimeZone": options.TimeZone,
 		"svct": "itunesstore", "at": uint64(2), "capp": "Apple Configurator", "cbid": "com.apple.configurator.ui", "bootstrap": true,
 	}
 	return configurator.DeviceSnapshot{Cpd: cpd, Native: device, Guid: s.guid(), ClientInfo: clientInfo(options), Language: options.Language, Locale: options.Locale, TimeZone: options.TimeZone, ComplianceId: options.ComplianceId, ClientTime: at}, nil
