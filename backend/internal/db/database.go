@@ -98,7 +98,7 @@ func (d *Db) prepare(ctx context.Context) error {
 	if err := d.recoverPackagesDir(ctx, true); err != nil {
 		return err
 	}
-	if _, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error=? WHERE status IN "+statusList(wire.Downloading, wire.Preparing), wire.Failed, fault.Interrupted); err != nil {
+	if _, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error=? WHERE status IN (?,?)", wire.Failed, fault.Interrupted, wire.Downloading, wire.Preparing); err != nil {
 		return err
 	}
 	if _, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0 WHERE status=?", wire.Canceled, wire.Canceling); err != nil {

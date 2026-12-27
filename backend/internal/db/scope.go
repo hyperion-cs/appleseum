@@ -47,9 +47,9 @@ func (s Scope) readyFilter(mine bool) (string, []any) {
 
 func (s Scope) transferFilter() (string, []any) {
 	if s.Service {
-		return "WHERE status NOT IN ('done','canceled')", nil
+		return "WHERE status NOT IN (?,?)", []any{wire.Done, wire.Canceled}
 	}
-	return "WHERE status NOT IN ('done','canceled') AND account_anch=?", []any{s.Owner}
+	return "WHERE status NOT IN (?,?) AND account_anch=?", []any{wire.Done, wire.Canceled, s.Owner}
 }
 
 func (s Scope) catalogPackages() string {
@@ -92,7 +92,7 @@ func (s Scope) savedVersionSql(appExpr, ownerExpr, versionExpr string) string {
 // requested versionId (empty means latest, resolved later by the worker).
 func (s Scope) catalogDownloadableVersion(versionParam string) string {
 	return "(" + versionParam + "='' OR NOT " + s.savedVersionSql("catalog.app_id", "catalog.account_anch", versionParam) + ")" +
-		" AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_anch=catalog.account_anch AND j.app_id=catalog.app_id AND j.version_id=" + versionParam + " AND j.status IN " + activeStatuses + ")"
+		" AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_anch=catalog.account_anch AND j.app_id=catalog.app_id AND j.version_id=" + versionParam + " AND j.status IN (?,?,?,?))"
 }
 
 // versionInLibrarySql builds a SQL predicate testing whether a ready package in scope

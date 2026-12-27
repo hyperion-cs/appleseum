@@ -23,7 +23,10 @@ import (
 func publishedFixture(t *testing.T, s *Db) string {
 	t.Helper()
 	id := NewId()
-	if _, err := s.conn.Exec("INSERT OR IGNORE INTO accounts(anch,vault) VALUES('owner',X''); INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES(?,'owner',1,'Fixture','',1)", id); err != nil {
+	if _, err := s.conn.Exec("INSERT OR IGNORE INTO accounts(anch,vault) VALUES('owner',X'')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.conn.Exec("INSERT INTO packages(id,account_anch,app_id,name,created_at,size) VALUES(?,'owner',1,'Fixture','',1)", id); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(s.PackagePath(id), []byte("x"), 0600); err != nil {
@@ -299,7 +302,16 @@ func TestMigrationV4ToV5PreservesLegacyAndSupportsBlobs(t *testing.T) {
 		}
 	}
 	legacyId := NewId()
-	if _, err := rawDb.Exec("INSERT INTO accounts(id) VALUES('owner'); INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture'); INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,size) VALUES(?,'owner',1,'Legacy','','test.legacy','1','1.0',6)", legacyId); err != nil {
+	for _, stmt := range []string{
+		"INSERT INTO accounts(id) VALUES('owner')",
+		"INSERT INTO sessions(id,scope,csrf) VALUES('local','local','fixture')",
+	} {
+		if _, err := rawDb.Exec(stmt); err != nil {
+			rawDb.Close()
+			t.Fatal(err)
+		}
+	}
+	if _, err := rawDb.Exec("INSERT INTO packages(id,account_id,app_id,name,created_at,bundle,version,display_version,size) VALUES(?,'owner',1,'Legacy','','test.legacy','1','1.0',6)", legacyId); err != nil {
 		rawDb.Close()
 		t.Fatal(err)
 	}

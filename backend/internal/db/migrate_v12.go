@@ -78,7 +78,7 @@ func (d *Db) migrateUnsupportedDevicesTx(ctx context.Context, tx *sql.Tx) error 
 		if _, err := tx.ExecContext(ctx, "DELETE FROM drm_keys WHERE session_id IN (SELECT id FROM sessions WHERE device_id=? AND scope='public')", row.id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error='' WHERE status IN "+activeStatuses+" AND session_id IN (SELECT id FROM sessions WHERE device_id=?)", wire.Canceled, row.id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error='' WHERE status IN (?,?,?,?) AND session_id IN (SELECT id FROM sessions WHERE device_id=?)", wire.Canceled, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling, row.id); err != nil {
 			return err
 		}
 	}

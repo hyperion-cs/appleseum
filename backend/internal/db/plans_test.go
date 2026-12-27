@@ -32,6 +32,7 @@ func TestCurrentQueryPlans(t *testing.T) {
 	assertQueryPlan(t, s.conn, "SELECT EXISTS(SELECT 1 FROM packages WHERE blob_sha256=? AND blob_sha256!='')", []any{strings.Repeat("a", 64)}, "packages_blob_sha256")
 	assertQueryPlan(t, s.conn, "SELECT blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted FROM packages WHERE size IS NOT NULL AND cache_trusted=1 AND app_id=? AND version_id=? AND version_id!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", []any{int64(1), "100"}, "packages_trusted_app_version")
 	assertQueryPlan(t, s.conn, "SELECT blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted FROM packages WHERE size IS NOT NULL AND cache_trusted=1 AND bundle=? AND cd_hash=? AND cd_hash!='' AND blob_sha256!='' ORDER BY id DESC LIMIT 1", []any{"com.example.fixture", "cd1234"}, "packages_trusted_bundle_cdhash")
+	assertQueryPlan(t, s.conn, "SELECT id FROM sessions WHERE id!='local' AND expires_at>0 AND expires_at<=?", []any{int64(1)}, "sessions_expiry")
 }
 
 func assertQueryPlan(t *testing.T, db *sql.DB, query string, args []any, indexes ...string) {

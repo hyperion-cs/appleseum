@@ -134,18 +134,6 @@ func (d *Db) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// statusList is an SQL list of fixed status constants, never of user input.
-func statusList(statuses ...wire.DownloadStatus) string {
-	quoted := make([]string, len(statuses))
-	for i, status := range statuses {
-		quoted[i] = "'" + string(status) + "'"
-	}
-	return "(" + strings.Join(quoted, ",") + ")"
-}
-
-// activeStatuses are transfers that still hold their place in the queue.
-var activeStatuses = statusList(wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling)
-
 // jsonArray binds a variable-length list as one parameter, read with json_each.
 type jsonArray[T any] []T
 

@@ -15,12 +15,6 @@ const (
 	AccountOwnerPrefix = "account:"
 )
 
-const (
-	localSessionSql   = "'" + LocalSessionId + "'"
-	liveSessionSql    = "(id=" + localSessionSql + " OR expires_at>?)"
-	browserSessionSql = "id!=" + localSessionSql
-)
-
 // AccountOwner returns the canonical owner_anch key for an Apple account anchor.
 func AccountOwner(anch string) string { return AccountOwnerPrefix + anch }
 
@@ -30,35 +24,35 @@ func parseTime(value string) time.Time {
 }
 
 func (d *Db) HasLocalSecrets(ctx context.Context) (bool, error) {
-	return exists(ctx, d.conn, "SELECT 1 FROM sessions WHERE id="+localSessionSql+" AND vault IS NOT NULL UNION ALL SELECT 1 FROM accounts WHERE length(vault)>0 LIMIT 1")
+	return exists(ctx, d.conn, "SELECT 1 FROM sessions WHERE id=? AND vault IS NOT NULL UNION ALL SELECT 1 FROM accounts WHERE length(vault)>0 LIMIT 1", LocalSessionId)
 }
 
 // ExpirePublicSession wipes a public session's vault, expires it, and cancels its active downloads atomically.
 func (d *Db) ExpirePublicSession(ctx context.Context, id string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET vault=NULL,expires_at=0 WHERE id=? AND "+browserSessionSql, id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET vault=NULL,expires_at=0 WHERE id=? AND id!=?", id, LocalSessionId); err != nil {
 			return err
 		}
-		return cancelSessionDownloads(ctx, tx, "?", id)
+		return cancelSessionDownloads(ctx, tx, id)
 	})
 }
 
 func (d *Db) LoginService(ctx context.Context, id string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET vault=NULL WHERE id=? AND "+browserSessionSql, id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET vault=NULL WHERE id=? AND id!=?", id, LocalSessionId); err != nil {
 			return err
 		}
-		return cancelSessionDownloads(ctx, tx, "?", id)
+		return cancelSessionDownloads(ctx, tx, id)
 	})
 }
 
-func cancelSessionDownloads(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
-	_, err := tx.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error='' WHERE status IN "+activeStatuses+" AND session_id IN ("+where+")", append([]any{wire.Canceled}, args...)...)
+func cancelSessionDownloads(ctx context.Context, tx *sql.Tx, sessionId string) error {
+	_, err := tx.ExecContext(ctx, "UPDATE downloads SET status=?,speed=0,error='' WHERE status IN (?,?,?,?) AND session_id=?", wire.Canceled, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling, sessionId)
 	return err
 }
 
 func (d *Db) EnsureLocalSession(ctx context.Context, csrf string) error {
-	_, err := d.conn.ExecContext(ctx, "INSERT OR IGNORE INTO sessions(id,csrf,expires_at) VALUES("+localSessionSql+",?,0)", csrf)
+	_, err := d.conn.ExecContext(ctx, "INSERT OR IGNORE INTO sessions(id,csrf,expires_at) VALUES(?,?,0)", LocalSessionId, csrf)
 	return err
 }
 
@@ -69,12 +63,12 @@ type Workspace struct {
 // Workspace reads a browser session that has not expired, or the local session.
 func (d *Db) Workspace(ctx context.Context, id string) (Workspace, error) {
 	var w Workspace
-	err := d.conn.QueryRowContext(ctx, "SELECT csrf FROM sessions WHERE id=? AND "+liveSessionSql, id, time.Now().Unix()).Scan(&w.Csrf)
+	err := d.conn.QueryRowContext(ctx, "SELECT csrf FROM sessions WHERE id=? AND (id=? OR expires_at>?)", id, LocalSessionId, time.Now().Unix()).Scan(&w.Csrf)
 	return w, err
 }
 
 func (d *Db) RefreshBrowserSession(ctx context.Context, id string, now, expires time.Time) (bool, error) {
-	n, err := changed(ctx, d.conn, "UPDATE sessions SET expires_at=? WHERE id=? AND "+browserSessionSql+" AND expires_at>?", expires.Unix(), id, now.Unix())
+	n, err := changed(ctx, d.conn, "UPDATE sessions SET expires_at=? WHERE id=? AND id!=? AND expires_at>?", expires.Unix(), id, LocalSessionId, now.Unix())
 	return n == 1, err
 }
 
@@ -84,12 +78,13 @@ func (d *Db) CreateBrowserSession(ctx context.Context, id, csrf string, expires 
 }
 
 func (d *Db) ExpiredSessions(ctx context.Context, now time.Time) ([]string, error) {
-	return collect(ctx, d.conn, value[string], "SELECT id FROM sessions WHERE "+browserSessionSql+" AND expires_at>0 AND expires_at<=?", now.Unix())
+	// Literal id!='local' matches the partial index sessions_expiry.
+	return collect(ctx, d.conn, value[string], "SELECT id FROM sessions WHERE id!='local' AND expires_at>0 AND expires_at<=?", now.Unix())
 }
 
 // RevokeSession ends a browser session unless it was renewed after the given moment.
 func (d *Db) RevokeSession(ctx context.Context, id string, before time.Time) (bool, error) {
-	n, err := changed(ctx, d.conn, "UPDATE sessions SET vault=NULL,expires_at=0 WHERE id=? AND "+browserSessionSql+" AND expires_at<=?", id, before.Unix())
+	n, err := changed(ctx, d.conn, "UPDATE sessions SET vault=NULL,expires_at=0 WHERE id=? AND id!=? AND expires_at<=?", id, LocalSessionId, before.Unix())
 	return n == 1, err
 }
 

@@ -54,7 +54,10 @@ var (
 	httpUsers = []string{"api", "app", "debuglog", "rawlog", "session", "account", "storeadmin", "storeclient", "updatecheck", "ishlauncher", "httpclient"}
 )
 
-var sqlStatement = regexp.MustCompile(`(?i)^\s*(SELECT|INSERT|UPDATE|CREATE|DROP|PRAGMA)\s|^\s*DELETE\s+FROM\s`)
+var (
+	sqlStatement = regexp.MustCompile(`(?i)^\s*(SELECT|INSERT|UPDATE|CREATE|DROP|PRAGMA)\s|^\s*DELETE\s+FROM\s`)
+	sqlFragment  = regexp.MustCompile(`(?i)\b(SELECT|INSERT|UPDATE|DELETE|WHERE|FROM|PRAGMA)\b`)
+)
 
 func TestLayerBoundaries(t *testing.T) {
 	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
@@ -95,6 +98,8 @@ func TestLayerBoundaries(t *testing.T) {
 				}
 				return true
 			})
+		} else {
+			checkSqlParameterization(t, path, file)
 		}
 		return nil
 	})
@@ -131,4 +136,115 @@ func checkHttpClientUsage(t *testing.T, path string, file *ast.File) {
 		}
 		return true
 	})
+}
+
+func checkSqlParameterization(t *testing.T, path string, file *ast.File) {
+	t.Helper()
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.BinaryExpr:
+			if n.Op != token.ADD {
+				return true
+			}
+			checkQuoteBoundary(t, path, n.X, true)
+			checkQuoteBoundary(t, path, n.Y, false)
+		case *ast.AssignStmt:
+			if n.Tok != token.ADD_ASSIGN {
+				return true
+			}
+			for _, rhs := range n.Rhs {
+				if lit, ok := rhs.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if val, err := strconv.Unquote(lit.Value); err == nil && strings.Count(val, "'")%2 != 0 {
+						t.Errorf("%s: SQL string += has unbalanced single quote; use a ? parameter", path)
+					}
+				}
+			}
+		case *ast.CallExpr:
+			if name, ok := fmtSprintCall(n); ok {
+				for _, arg := range n.Args {
+					if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if val, err := strconv.Unquote(lit.Value); err == nil && sqlFragment.MatchString(val) {
+							t.Errorf("%s: SQL query must not use fmt.%s; use ? parameters", path, name)
+						}
+					}
+				}
+			}
+			idx := sqlQueryArgIndex(n.Fun)
+			if idx < 0 || idx >= len(n.Args) {
+				return true
+			}
+			ast.Inspect(n.Args[idx], func(inner ast.Node) bool {
+				if call, ok := inner.(*ast.CallExpr); ok {
+					if name, ok := fmtSprintCall(call); ok {
+						t.Errorf("%s: SQL query must not use fmt.%s; use ? parameters", path, name)
+					}
+				}
+				return true
+			})
+		}
+		return true
+	})
+}
+
+func checkQuoteBoundary(t *testing.T, path string, expr ast.Expr, suffix bool) {
+	t.Helper()
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return
+	}
+	val, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return
+	}
+	if suffix && strings.HasSuffix(val, "'") {
+		t.Errorf("%s: SQL string concatenation ends with single quote; use a ? parameter", path)
+	}
+	if !suffix && strings.HasPrefix(val, "'") {
+		t.Errorf("%s: SQL string concatenation starts with single quote; use a ? parameter", path)
+	}
+}
+
+func fmtSprintCall(call *ast.CallExpr) (string, bool) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return "", false
+	}
+	ident, ok := sel.X.(*ast.Ident)
+	if !ok || ident.Name != "fmt" {
+		return "", false
+	}
+	switch sel.Sel.Name {
+	case "Sprintf", "Sprint", "Sprintln":
+		return sel.Sel.Name, true
+	}
+	return "", false
+}
+
+func sqlQueryArgIndex(fun ast.Expr) int {
+	for {
+		switch e := fun.(type) {
+		case *ast.IndexExpr:
+			fun = e.X
+		case *ast.IndexListExpr:
+			fun = e.X
+		default:
+			switch f := fun.(type) {
+			case *ast.SelectorExpr:
+				switch f.Sel.Name {
+				case "Query", "QueryRow", "Exec", "Prepare":
+					return 0
+				case "QueryContext", "QueryRowContext", "ExecContext", "PrepareContext":
+					return 1
+				}
+			case *ast.Ident:
+				switch f.Name {
+				case "exists", "changed":
+					return 2
+				case "collect":
+					return 3
+				}
+			}
+			return -1
+		}
+	}
 }

@@ -19,9 +19,6 @@ const (
 	cachedBlobCols = "blob_sha256,cd_hash,bundle,version,display_version,minimum_os,released_at,version_id,size,cache_trusted"
 )
 
-// running are transfers a worker or an upload is processing.
-var running = statusList(wire.Downloading, wire.Preparing)
-
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
 func checkQueueLimits(ctx context.Context, tx *sql.Tx, scope Scope) error {
@@ -30,7 +27,7 @@ func checkQueueLimits(ctx context.Context, tx *sql.Tx, scope Scope) error {
 		accountLimit, serverLimit = 128, 4_096
 	}
 	var accountCount, serverCount int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(account_anch=?),0) FROM transfers WHERE source IN ('appstore','store') AND status IN "+activeStatuses, scope.Owner).Scan(&serverCount, &accountCount); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*),COALESCE(sum(account_anch=?),0) FROM transfers WHERE source IN ('appstore','store') AND status IN (?,?,?,?)", scope.Owner, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling).Scan(&serverCount, &accountCount); err != nil {
 		return err
 	}
 	if accountCount > accountLimit || serverCount > serverLimit {
@@ -50,7 +47,7 @@ func (d *Db) EnqueueDownloads(ctx context.Context, scope Scope, sessionId string
 		for _, appId := range appIds {
 			id := NewId()
 			versionId := versions[appId]
-			result, err := insert.ExecContext(ctx, id, now(), scope.Owner, appId, versionId)
+			result, err := insert.ExecContext(ctx, id, now(), scope.Owner, appId, versionId, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling)
 			if err != nil {
 				return err
 			}
@@ -137,7 +134,7 @@ func (d *Db) ClaimResolvedVersion(ctx context.Context, scope Scope, id string, a
 			return nil
 		}
 		if versionId != "" {
-			activeDup, err := exists(ctx, tx, "SELECT 1 FROM transfers j WHERE j.id!=? AND j.account_anch=? AND j.app_id=? AND j.version_id=? AND j.status IN "+activeStatuses, id, scope.Owner, appId, versionId)
+			activeDup, err := exists(ctx, tx, "SELECT 1 FROM transfers j WHERE j.id!=? AND j.account_anch=? AND j.app_id=? AND j.version_id=? AND j.status IN (?,?,?,?)", id, scope.Owner, appId, versionId, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling)
 			if err != nil {
 				return err
 			}
@@ -164,7 +161,7 @@ func (d *Db) RequeueFailedDownloads(ctx context.Context, scope Scope, sessionId 
 		appStmt, err := tx.PrepareContext(ctx, `UPDATE downloads SET session_id=?,status=?,received=0,total=0,speed=0,error=''
  WHERE package_id=? AND status=?
  AND EXISTS(SELECT 1 FROM packages p WHERE p.id=downloads.package_id AND p.account_anch=? AND p.size IS NULL
-  AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_anch=p.account_anch AND j.app_id=p.app_id AND j.version_id=downloads.version_id AND j.status IN `+activeStatuses+`))`)
+  AND NOT EXISTS(SELECT 1 FROM transfers j WHERE j.account_anch=p.account_anch AND j.app_id=p.app_id AND j.version_id=downloads.version_id AND j.status IN (?,?,?,?)))`)
 		if err != nil {
 			return err
 		}
@@ -183,7 +180,7 @@ func (d *Db) RequeueFailedDownloads(ctx context.Context, scope Scope, sessionId 
 		storeStmt, err := tx.PrepareContext(ctx, `UPDATE downloads SET status=?,received=0,speed=0,error=''
  WHERE package_id=? AND status=?
  AND EXISTS(SELECT 1 FROM packages p WHERE p.id=downloads.package_id AND p.source='store' AND p.size IS NULL AND `+storeOwnerGuard+`
-  AND NOT EXISTS(SELECT 1 FROM downloads d2 JOIN packages p2 ON p2.id=d2.package_id WHERE p2.id!=p.id AND `+storeDupScope+` AND p2.source='store' AND d2.store_bundle=downloads.store_bundle AND d2.store_cd_hash=downloads.store_cd_hash AND d2.status IN `+activeStatuses+`)
+  AND NOT EXISTS(SELECT 1 FROM downloads d2 JOIN packages p2 ON p2.id=d2.package_id WHERE p2.id!=p.id AND `+storeDupScope+` AND p2.source='store' AND d2.store_bundle=downloads.store_bundle AND d2.store_cd_hash=downloads.store_cd_hash AND d2.status IN (?,?,?,?))
   AND NOT EXISTS(SELECT 1 FROM ready_packages rp WHERE `+storeReadyScope+` AND rp.bundle=downloads.store_bundle AND ((rp.cd_hash!='' AND downloads.store_cd_hash!='' AND rp.cd_hash=downloads.store_cd_hash) OR (rp.cd_hash='' AND rp.shown_version=downloads.store_version AND (downloads.store_build='' OR rp.version=downloads.store_build)))))`)
 		if err != nil {
 			return err
@@ -204,7 +201,7 @@ func (d *Db) RequeueFailedDownloads(ctx context.Context, scope Scope, sessionId 
 				if !canRetryAppStore {
 					continue
 				}
-				res, err := appStmt.ExecContext(ctx, sessionId, wire.Queued, id, wire.Failed, scope.Owner)
+				res, err := appStmt.ExecContext(ctx, sessionId, wire.Queued, id, wire.Failed, scope.Owner, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling)
 				if err != nil {
 					return err
 				}
@@ -218,6 +215,7 @@ func (d *Db) RequeueFailedDownloads(ctx context.Context, scope Scope, sessionId 
 				if !scope.ManagesAll() {
 					args = append(args, scope.Owner)
 				}
+				args = append(args, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling)
 				res, err := storeStmt.ExecContext(ctx, args...)
 				if err != nil {
 					return err
@@ -279,7 +277,7 @@ func (d *Db) SaveProgress(ctx context.Context, id string, p Progress) error {
 	}
 	d.progressMu.Unlock()
 
-	res, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,received=?,total=CASE WHEN ?>0 THEN ? ELSE total END,speed=? WHERE package_id=? AND status IN "+running, p.Status, p.Received, total, total, p.Speed, id)
+	res, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,received=?,total=CASE WHEN ?>0 THEN ? ELSE total END,speed=? WHERE package_id=? AND status IN (?,?)", p.Status, p.Received, total, total, p.Speed, id, wire.Downloading, wire.Preparing)
 	if err != nil {
 		return err
 	}
@@ -339,7 +337,7 @@ func (d *Db) CancelDownload(ctx context.Context, scope Scope, id string) (bool, 
 
 // Canceling reports whether someone asked to stop this running transfer.
 func (d *Db) Canceling(ctx context.Context, id string) (bool, error) {
-	return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE package_id=? AND status IN "+statusList(wire.Canceling, wire.Canceled), id)
+	return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE package_id=? AND status IN (?,?)", id, wire.Canceling, wire.Canceled)
 }
 
 // FinishDownload records how a transfer ended; a canceled one stays canceled.
@@ -361,10 +359,11 @@ func (d *Db) FinishDownload(ctx context.Context, id string, status wire.Download
 }
 
 func (d *Db) finishDownload(ctx context.Context, id string, end transferEnd) error {
-	stopped := statusList(wire.Canceling, wire.Canceled)
 	_, err := d.conn.ExecContext(ctx, "UPDATE downloads SET speed=0,"+
-		"status=CASE WHEN status IN "+stopped+" THEN ? ELSE ? END,"+
-		"error=CASE WHEN status IN "+stopped+" THEN '' ELSE ? END WHERE package_id=?", wire.Canceled, end.status, end.code, id)
+		"status=CASE WHEN status IN (?,?) THEN ? ELSE ? END,"+
+		"error=CASE WHEN status IN (?,?) THEN '' ELSE ? END WHERE package_id=?",
+		wire.Canceling, wire.Canceled, wire.Canceled, end.status,
+		wire.Canceling, wire.Canceled, end.code, id)
 	return err
 }
 
@@ -372,19 +371,19 @@ func (d *Db) finishDownload(ctx context.Context, id string, end transferEnd) err
 // Store downloads preserve total so storage capacity checks on retry still reserve the known IPA size.
 func (d *Db) RetryDownload(ctx context.Context, id string) error {
 	d.clearLiveProgress(id)
-	_, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,received=0,total=CASE WHEN (SELECT source FROM packages WHERE id=downloads.package_id)='store' THEN total ELSE 0 END,speed=0,error='' WHERE package_id=? AND status IN "+running, wire.Queued, id)
+	_, err := d.conn.ExecContext(ctx, "UPDATE downloads SET status=?,received=0,total=CASE WHEN (SELECT source FROM packages WHERE id=downloads.package_id)='store' THEN total ELSE 0 END,speed=0,error='' WHERE package_id=? AND status IN (?,?)", wire.Queued, id, wire.Downloading, wire.Preparing)
 	return err
 }
 
 func (d *Db) HasActiveDownloads(ctx context.Context, scope Scope) (bool, error) {
 	if scope.ManagesAll() {
-		return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE status IN "+activeStatuses)
+		return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE status IN (?,?,?,?)", wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling)
 	}
-	return exists(ctx, d.conn, "SELECT 1 FROM transfers WHERE account_anch=? AND status IN "+activeStatuses, scope.Owner)
+	return exists(ctx, d.conn, "SELECT 1 FROM transfers WHERE account_anch=? AND status IN (?,?,?,?)", scope.Owner, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling)
 }
 
 func (d *Db) SessionTransfersRunning(ctx context.Context, sessionId string) (bool, error) {
-	return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE session_id=? AND status IN "+statusList(wire.Downloading, wire.Preparing, wire.Canceling), sessionId)
+	return exists(ctx, d.conn, "SELECT 1 FROM downloads WHERE session_id=? AND status IN (?,?,?)", sessionId, wire.Downloading, wire.Preparing, wire.Canceling)
 }
 
 func boolInt(v bool) int {
@@ -542,7 +541,7 @@ func (d *Db) publish(ctx context.Context, id, partial string, size int64, versio
 				return err
 			}
 		}
-		n, err := changed(ctx, tx, "UPDATE downloads SET status=?,received=?,total=?,speed=0,error='',version_id=CASE WHEN version_id='' THEN ? ELSE version_id END WHERE package_id=? AND status IN "+running, wire.Done, size, size, versionId, id)
+		n, err := changed(ctx, tx, "UPDATE downloads SET status=?,received=?,total=?,speed=0,error='',version_id=CASE WHEN version_id='' THEN ? ELSE version_id END WHERE package_id=? AND status IN (?,?)", wire.Done, size, size, versionId, id, wire.Downloading, wire.Preparing)
 		if err == nil && n == 1 {
 			n, err = changed(ctx, tx, update, args...)
 		}
@@ -649,8 +648,8 @@ func (d *Db) EnqueueStoreDownloads(ctx context.Context, scope Scope, sessionId s
 			if !scope.shared() {
 				activeArgs = append(activeArgs, scope.Owner)
 			}
-			activeArgs = append(activeArgs, item.Bundle, item.CdHash)
-			dupActive, err := exists(ctx, tx, "SELECT 1 FROM downloads d JOIN packages p ON p.id=d.package_id WHERE "+activeScope+" AND p.source='store' AND d.status IN "+activeStatuses+" AND d.store_bundle=? AND d.store_cd_hash=?", activeArgs...)
+			activeArgs = append(activeArgs, wire.Queued, wire.Downloading, wire.Preparing, wire.Canceling, item.Bundle, item.CdHash)
+			dupActive, err := exists(ctx, tx, "SELECT 1 FROM downloads d JOIN packages p ON p.id=d.package_id WHERE "+activeScope+" AND p.source='store' AND d.status IN (?,?,?,?) AND d.store_bundle=? AND d.store_cd_hash=?", activeArgs...)
 			if err != nil {
 				return err
 			}

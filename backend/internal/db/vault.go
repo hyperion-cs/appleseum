@@ -81,7 +81,7 @@ func (d *Db) CommitLogin(ctx context.Context, input LoginCommit) error {
 			}
 		}
 		if input.CancelDownloads {
-			if err := cancelSessionDownloads(ctx, tx, "?", input.SessionId); err != nil {
+			if err := cancelSessionDownloads(ctx, tx, input.SessionId); err != nil {
 				return err
 			}
 		}
@@ -94,8 +94,8 @@ func (d *Db) CommitLogin(ctx context.Context, input LoginCommit) error {
 				return err
 			}
 		}
-		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND "+liveSessionSql,
-			input.SessionVault, input.SessionId, time.Now().Unix())
+		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND (id=? OR expires_at>?)",
+			input.SessionVault, input.SessionId, LocalSessionId, time.Now().Unix())
 		if err == nil && n != 1 {
 			return errors.New("session no longer exists")
 		}
@@ -110,12 +110,12 @@ func (d *Db) CommitAppleSave(ctx context.Context, anch string, accountVault []by
 			return err
 		}
 		if cancelDownloads {
-			if err := cancelSessionDownloads(ctx, tx, "?", sessionId); err != nil {
+			if err := cancelSessionDownloads(ctx, tx, sessionId); err != nil {
 				return err
 			}
 		}
-		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND "+liveSessionSql,
-			sessionVault, sessionId, time.Now().Unix())
+		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND (id=? OR expires_at>?)",
+			sessionVault, sessionId, LocalSessionId, time.Now().Unix())
 		if err == nil && n != 1 {
 			return errors.New("session no longer exists")
 		}
@@ -135,8 +135,8 @@ func (d *Db) CommitLocalVaults(ctx context.Context, accounts []AccountRow, sessi
 				return errors.New("account no longer exists")
 			}
 		}
-		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND "+liveSessionSql,
-			sessionVault, LocalSessionId, time.Now().Unix())
+		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=?",
+			sessionVault, LocalSessionId)
 		if err == nil && n != 1 {
 			return errors.New("session no longer exists")
 		}
@@ -147,8 +147,8 @@ func (d *Db) CommitLocalVaults(ctx context.Context, accounts []AccountRow, sessi
 // ReadSessionVault returns the session's sealed vault blob (nil if empty/signed out).
 func (d *Db) ReadSessionVault(ctx context.Context, sessionId string) ([]byte, error) {
 	var sealed []byte
-	err := d.conn.QueryRowContext(ctx, "SELECT vault FROM sessions WHERE id=? AND "+liveSessionSql,
-		sessionId, time.Now().Unix()).Scan(&sealed)
+	err := d.conn.QueryRowContext(ctx, "SELECT vault FROM sessions WHERE id=? AND (id=? OR expires_at>?)",
+		sessionId, LocalSessionId, time.Now().Unix()).Scan(&sealed)
 	if err != nil {
 		return nil, found(err)
 	}
@@ -157,13 +157,13 @@ func (d *Db) ReadSessionVault(ctx context.Context, sessionId string) ([]byte, er
 
 // HasSessionVault reports whether a live session currently stores a non-null vault blob.
 func (d *Db) HasSessionVault(ctx context.Context, sessionId string) (bool, error) {
-	return exists(ctx, d.conn, "SELECT 1 FROM sessions WHERE id=? AND vault IS NOT NULL AND "+liveSessionSql, sessionId, time.Now().Unix())
+	return exists(ctx, d.conn, "SELECT 1 FROM sessions WHERE id=? AND vault IS NOT NULL AND (id=? OR expires_at>?)", sessionId, LocalSessionId, time.Now().Unix())
 }
 
 // WriteSessionVault updates the sealed vault blob of a live session.
 func (d *Db) WriteSessionVault(ctx context.Context, sessionId string, sealed []byte) error {
-	n, err := changed(ctx, d.conn, "UPDATE sessions SET vault=? WHERE id=? AND "+liveSessionSql,
-		sealed, sessionId, time.Now().Unix())
+	n, err := changed(ctx, d.conn, "UPDATE sessions SET vault=? WHERE id=? AND (id=? OR expires_at>?)",
+		sealed, sessionId, LocalSessionId, time.Now().Unix())
 	if err == nil && n != 1 {
 		return errors.New("session no longer exists")
 	}
@@ -173,14 +173,14 @@ func (d *Db) WriteSessionVault(ctx context.Context, sessionId string, sealed []b
 // UpdateSessionVaultAndCancel updates sessions.vault and cancels active downloads atomically.
 func (d *Db) UpdateSessionVaultAndCancel(ctx context.Context, sessionId string, sealed []byte) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND "+liveSessionSql,
-			sealed, sessionId, time.Now().Unix())
+		n, err := changed(ctx, tx, "UPDATE sessions SET vault=? WHERE id=? AND (id=? OR expires_at>?)",
+			sealed, sessionId, LocalSessionId, time.Now().Unix())
 		if err != nil {
 			return err
 		}
 		if n != 1 {
 			return errors.New("session no longer exists")
 		}
-		return cancelSessionDownloads(ctx, tx, "?", sessionId)
+		return cancelSessionDownloads(ctx, tx, sessionId)
 	})
 }
