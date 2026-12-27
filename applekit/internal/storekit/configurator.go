@@ -81,7 +81,7 @@ func (s *Session) addAmdHeaders(header http.Header) error {
 	if err != nil {
 		return err
 	}
-	header.Set("X-Apple-AMD", amd)
-	header.Set("X-Apple-AMD-M", machine)
+	httpx.SetHeader(header, "X-Apple-AMD", amd)
+	httpx.SetHeader(header, "X-Apple-AMD-M", machine)
 	return nil
 }

@@ -30,11 +30,11 @@ func (p setupProtocol) applyHeaders(request *http.Request) {
 	if request.Header == nil {
 		request.Header = make(http.Header)
 	}
-	if request.Header.Get("User-Agent") == "" {
-		request.Header.Set("User-Agent", httpx.UserAgentFor(request.Context()))
+	if httpx.GetHeader(request.Header, "User-Agent") == "" {
+		httpx.SetHeader(request.Header, "User-Agent", httpx.UserAgentFor(request.Context()))
 	}
-	if request.Header.Get("Accept") == "" {
-		request.Header.Set("Accept", "*/*")
+	if httpx.GetHeader(request.Header, "Accept") == "" {
+		httpx.SetHeader(request.Header, "Accept", "*/*")
 	}
 }
 
@@ -66,7 +66,7 @@ func (p setupProtocol) exchange(ctx context.Context, endpoint string, input []by
 	}
 
 	p.applyHeaders(request)
-	request.Header.Set("Content-Type", "application/x-apple-plist")
+	httpx.SetHeader(request.Header, "Content-Type", "application/x-apple-plist")
 
 	body, err := p.send(request)
 	if err != nil {

@@ -176,13 +176,13 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 				return nil, 0, err
 			}
 		} else {
-			req.Header.Set("User-Agent", httpx.UserAgentFor(reqCtx))
+			httpx.SetHeader(req.Header, "User-Agent", httpx.UserAgentFor(reqCtx))
 		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
-		req.Header.Set("iCloud-DSID", s.Account.DirectoryServicesId)
-		req.Header.Set("X-Dsid", s.Account.DirectoryServicesId)
-		req.Header.Set("X-Apple-Store-Front", s.Account.StoreFront)
-		req.Header.Set("X-Token", s.Account.PasswordToken)
+		httpx.SetHeader(req.Header, "Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+		httpx.SetHeader(req.Header, "iCloud-DSID", s.Account.DirectoryServicesId)
+		httpx.SetHeader(req.Header, "X-Dsid", s.Account.DirectoryServicesId)
+		httpx.SetHeader(req.Header, "X-Apple-Store-Front", s.Account.StoreFront)
+		httpx.SetHeader(req.Header, "X-Token", s.Account.PasswordToken)
 		resp, err := s.Client.Do(req)
 		if err != nil {
 			return nil, 0, fmt.Errorf("download request: %w", err)

@@ -72,15 +72,15 @@ func (a *Authenticator) prepareMachineAuthorizationWithPayload(ctx context.Conte
 	}
 	for _, name := range []string{"X-Apple-I-MD", "X-Apple-I-MD-M", "X-Apple-I-MD-LU", "X-Apple-I-MD-RINFO", "X-Mme-Device-Id", "X-Apple-I-Client-Time", "X-Apple-Locale", "X-Apple-I-TimeZone"} {
 		if value, ok := device.Cpd[name].(string); ok && value != "" {
-			headers.Set(name, value)
+			httpx.SetHeader(headers, name, value)
 		}
 	}
-	headers.Set("X-MMe-Client-Info", device.ClientInfo)
-	headers.Set("X-FM-Dsid", c.OwnerId())
-	headers.Set("X-Dsid", c.OwnerId())
-	headers.Set("ICloud-DSID", c.OwnerId())
-	headers.Set("X-Token", xToken)
-	headers.Set("Content-Type", "application/x-apple-plist")
+	httpx.SetHeader(headers, "X-MMe-Client-Info", device.ClientInfo)
+	httpx.SetHeader(headers, "X-FM-Dsid", c.OwnerId())
+	httpx.SetHeader(headers, "X-Dsid", c.OwnerId())
+	httpx.SetHeader(headers, "ICloud-DSID", c.OwnerId())
+	httpx.SetHeader(headers, "X-Token", xToken)
+	httpx.SetHeader(headers, "Content-Type", "application/x-apple-plist")
 	if len(a.state.Amd) > 0 {
 		provider, err := a.state.amdProvider()
 		if err != nil {
@@ -94,8 +94,8 @@ func (a *Authenticator) prepareMachineAuthorizationWithPayload(ctx context.Conte
 			clear(payload[:])
 			return nil, nil, emptyPayload, emptyHardware, 0, err
 		}
-		headers.Set("X-Apple-AMD", base64.StdEncoding.EncodeToString(amd.Otp))
-		headers.Set("X-Apple-AMD-M", base64.StdEncoding.EncodeToString(amd.MachineId))
+		httpx.SetHeader(headers, "X-Apple-AMD", base64.StdEncoding.EncodeToString(amd.Otp))
+		httpx.SetHeader(headers, "X-Apple-AMD-M", base64.StdEncoding.EncodeToString(amd.MachineId))
 	}
 	request, err := http.NewRequestWithContext(httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.NativeAuthentication), a.options.platform()), "authorize_machine"), http.MethodPost, bag.AuthorizeMachineURL, bytes.NewReader(body))
 	if err != nil {

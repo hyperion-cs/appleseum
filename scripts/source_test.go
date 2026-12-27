@@ -34,6 +34,11 @@ func TestSourceConventions(t *testing.T) {
 			checkConstantLayout(t, set, file)
 			checkIdentifierStyle(t, set, file)
 			runtime := !strings.HasSuffix(path, "_test.go")
+			rel, _ := filepath.Rel(root, path)
+			slash := filepath.ToSlash(rel)
+			if runtime && strings.HasPrefix(slash, "applekit/") && !strings.HasPrefix(slash, "applekit/internal/applebackemu/") {
+				checkApplekitHeaders(t, set, file)
+			}
 			ast.Inspect(file, func(node ast.Node) bool {
 				switch value := node.(type) {
 				case *ast.BasicLit:
@@ -201,6 +206,62 @@ func checkIdentifierStyle(t *testing.T, set *token.FileSet, file *ast.File) {
 						check(name)
 					}
 				}
+			}
+		}
+		return true
+	})
+}
+
+func checkApplekitHeaders(t *testing.T, set *token.FileSet, file *ast.File) {
+	t.Helper()
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch value := node.(type) {
+		case *ast.CallExpr:
+			selector, ok := value.Fun.(*ast.SelectorExpr)
+			if !ok || (selector.Sel.Name != "Set" && selector.Sel.Name != "Add" && selector.Sel.Name != "Del") {
+				return true
+			}
+			switch target := selector.X.(type) {
+			case *ast.SelectorExpr:
+				if target.Sel.Name == "Header" {
+					t.Errorf("%s: use httpx.SetHeader/DelHeader to preserve HTTP/1.1 wire header casing", set.Position(value.Pos()))
+				}
+			case *ast.Ident:
+				if target.Name == "header" || target.Name == "headers" {
+					t.Errorf("%s: use httpx.SetHeader/DelHeader to preserve HTTP/1.1 wire header casing", set.Position(value.Pos()))
+				}
+			}
+		case *ast.CompositeLit:
+			if len(value.Elts) == 0 {
+				return true
+			}
+			selector, ok := value.Type.(*ast.SelectorExpr)
+			if !ok || selector.Sel.Name != "Header" {
+				return true
+			}
+			pkg, ok := selector.X.(*ast.Ident)
+			if !ok || pkg.Name != "http" {
+				return true
+			}
+			seen := map[string]bool{}
+			for _, elt := range value.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				lit, ok := kv.Key.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				key, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					continue
+				}
+				lower := strings.ToLower(key)
+				if seen[lower] {
+					t.Errorf("%s: duplicate header key %q in http.Header literal", set.Position(kv.Pos()), key)
+				}
+				seen[lower] = true
 			}
 		}
 		return true

@@ -153,11 +153,11 @@ func AuthenticateNative(ctx context.Context, client *http.Client, endpoint strin
 			return NativeSession{}, errors.New("create AMS native request")
 		}
 		request.Header = headers
-		request.Header.Set("X-Apple-ActionSignature", base64.StdEncoding.EncodeToString(signature))
+		httpx.SetHeader(request.Header, "X-Apple-ActionSignature", base64.StdEncoding.EncodeToString(signature))
 		clear(signature)
 		if amd != "" {
-			request.Header.Set("X-Apple-AMD", amd)
-			request.Header.Set("X-Apple-AMD-M", machine)
+			httpx.SetHeader(request.Header, "X-Apple-AMD", amd)
+			httpx.SetHeader(request.Header, "X-Apple-AMD-M", machine)
 		}
 		response, err := nativeClient.Do(request)
 		if err != nil {
@@ -182,9 +182,9 @@ func AuthenticateNative(ctx context.Context, client *http.Client, endpoint strin
 				clear(raw)
 				// Let the cookie jar and AMD provider supply fresh values for the retry.
 				headers = headers.Clone()
-				headers.Del("Cookie")
-				headers.Del("X-Apple-AMD")
-				headers.Del("X-Apple-AMD-M")
+				httpx.DelHeader(headers, "Cookie")
+				httpx.DelHeader(headers, "X-Apple-AMD")
+				httpx.DelHeader(headers, "X-Apple-AMD-M")
 				continue
 			}
 		}
@@ -282,17 +282,17 @@ func nativeHeaders(credentials NativeCredentials, device NativeDevice, options N
 	if options.ClientTime.IsZero() || len(options.ComplianceId) != 2 || options.ComplianceId[0] < 'A' || options.ComplianceId[0] > 'Z' || options.ComplianceId[1] < 'A' || options.ComplianceId[1] > 'Z' {
 		return nil, errors.New("invalid AMS native input")
 	}
-	headers.Set("Content-Type", "application/x-apple-plist")
-	headers.Set("X-Apple-ADSID", credentials.Adsid)
-	headers.Set("X-DSID", credentials.DirectoryServicesId)
-	headers.Set("ICloud-DSID", credentials.DirectoryServicesId)
-	headers.Set("X-Apple-I-MD", device.Md)
-	headers.Set("X-Apple-I-MD-M", device.MachineId)
-	headers.Set("X-Apple-I-MD-LU", device.LocalUser)
-	headers.Set("X-Apple-I-MD-RINFO", device.Routing)
-	headers.Set("X-Apple-I-Client-Time", options.ClientTime.UTC().Format(time.RFC3339))
-	headers.Set("X-Apple-I-Locale", options.Locale)
-	headers.Set("X-Apple-I-TimeZone", options.TimeZone)
-	headers.Set("X-Apple-Age-Area-Compliance-ID", options.ComplianceId)
+	httpx.SetHeader(headers, "Content-Type", "application/x-apple-plist")
+	httpx.SetHeader(headers, "X-Apple-ADSID", credentials.Adsid)
+	httpx.SetHeader(headers, "X-DSID", credentials.DirectoryServicesId)
+	httpx.SetHeader(headers, "ICloud-DSID", credentials.DirectoryServicesId)
+	httpx.SetHeader(headers, "X-Apple-I-MD", device.Md)
+	httpx.SetHeader(headers, "X-Apple-I-MD-M", device.MachineId)
+	httpx.SetHeader(headers, "X-Apple-I-MD-LU", device.LocalUser)
+	httpx.SetHeader(headers, "X-Apple-I-MD-RINFO", device.Routing)
+	httpx.SetHeader(headers, "X-Apple-I-Client-Time", options.ClientTime.UTC().Format(time.RFC3339))
+	httpx.SetHeader(headers, "X-Apple-I-Locale", options.Locale)
+	httpx.SetHeader(headers, "X-Apple-I-TimeZone", options.TimeZone)
+	httpx.SetHeader(headers, "X-Apple-Age-Area-Compliance-ID", options.ComplianceId)
 	return headers, nil
 }

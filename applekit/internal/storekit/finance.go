@@ -53,16 +53,18 @@ func (s *Session) financeJson(ctx context.Context, endpoint string, input, outpu
 		if err != nil {
 			return err
 		}
-		req.Header.Set("User-Agent", httpx.UserAgentFor(ctx))
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Accept-Encoding", "br, gzip, deflate")
-		req.Header.Set("Accept-Language", cmp.Or(s.metadata.Language, "en-us"))
-		req.Header.Set("X-Apple-Client-Application", "com.apple.AppStore")
-		req.Header.Set("X-Mme-Client-Info", httpx.PlatformFromContext(ctx).ClientInfo("com.apple.AppStore/3.0 (com.apple.AppStore/3.0)"))
-		req.Header.Set("X-Apple-Store-Front", strings.Split(s.Account.StoreFront, "-")[0]+"-2,13")
-		req.Header.Set("X-Dsid", s.Account.DirectoryServicesId)
+		req.Header = http.Header{
+			"User-Agent":                 {httpx.UserAgentFor(ctx)},
+			"Accept":                     {"application/json"},
+			"Accept-Encoding":            {"br, gzip, deflate"},
+			"Accept-Language":            {cmp.Or(s.metadata.Language, "en-us")},
+			"X-Apple-Client-Application": {"com.apple.AppStore"},
+			"X-MMe-Client-Info":          {httpx.PlatformFromContext(ctx).ClientInfo("com.apple.AppStore/3.0 (com.apple.AppStore/3.0)")},
+			"X-Apple-Store-Front":        {strings.Split(s.Account.StoreFront, "-")[0] + "-2,13"},
+			"X-Dsid":                     {s.Account.DirectoryServicesId},
+		}
 		if input != nil {
-			req.Header.Set("Content-Type", "application/json")
+			httpx.SetHeader(req.Header, "Content-Type", "application/json")
 		}
 		if err := s.addAmdHeaders(req.Header); err != nil {
 			return err

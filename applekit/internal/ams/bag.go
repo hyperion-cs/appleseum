@@ -82,10 +82,14 @@ func (c RequestContext) Headers() (http.Header, error) {
 		application = "com.apple.configurator.ui"
 	}
 	return http.Header{
-		"User-Agent": {c.Platform.UserAgent(actor.tls)}, "Accept": {"*/*"},
-		"Accept-Encoding": {"br, gzip, deflate"}, "Accept-Language": {c.Language},
-		"Priority": {"u=3, i"}, "X-Apple-Client-Application": {application},
-		"X-Apple-Store-Front": {c.Storefront}, "X-Apple-Tz": {strconv.Itoa(c.UtcOffsetSeconds)},
+		"User-Agent":                 {c.Platform.UserAgent(actor.tls)},
+		"Accept":                     {"*/*"},
+		"Accept-Encoding":            {"br, gzip, deflate"},
+		"Accept-Language":            {c.Language},
+		"Priority":                   {"u=3, i"},
+		"X-Apple-Client-Application": {application},
+		"X-Apple-Store-Front":        {c.Storefront},
+		"X-Apple-Tz":                 {strconv.Itoa(c.UtcOffsetSeconds)},
 	}, nil
 }
 
@@ -124,7 +128,7 @@ func FetchBag(ctx context.Context, client *http.Client, metadata RequestContext)
 		return nil, err
 	}
 	request.Header = headers
-	request.Header.Set("Cache-Control", "no-cache")
+	httpx.SetHeader(request.Header, "Cache-Control", "no-cache")
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("fetch AMS bag: %w", err)

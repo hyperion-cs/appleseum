@@ -134,13 +134,21 @@ func midServiceExchange(ctx context.Context, client *http.Client, s *installatio
 		return nil, err
 	}
 	req.Header = http.Header{
-		"User-Agent": {httpx.UserAgentFor(reqCtx)}, "Accept": {"*/*"}, "Accept-Encoding": {"br, gzip, deflate"}, "Accept-Language": {options.Language}, "Content-Type": {"text/x-xml-plist"},
-		"X-Mme-Device-Id": {s.deviceId()}, "X-MMe-Client-Info": {clientInfo(options)}, "X-Apple-I-MD-LU": {s.LocalUser}, "X-Apple-Client-App-Name": {"Setup"}, "X-Apple-I-Client-Time": {at.UTC().Format(time.RFC3339)},
+		"User-Agent":              {httpx.UserAgentFor(reqCtx)},
+		"Accept":                  {"*/*"},
+		"Accept-Encoding":         {"br, gzip, deflate"},
+		"Accept-Language":         {options.Language},
+		"Content-Type":            {"text/x-xml-plist"},
+		"X-Mme-Device-Id":         {s.deviceId()},
+		"X-MMe-Client-Info":       {clientInfo(options)},
+		"X-Apple-I-MD-LU":         {s.LocalUser},
+		"X-Apple-Client-App-Name": {"Setup"},
+		"X-Apple-I-Client-Time":   {at.UTC().Format(time.RFC3339)},
+		"X-Apple-I-SRL-NO":        {s.serialNumber()},
 	}
-	req.Header.Set("X-Apple-I-SRL-NO", s.serialNumber())
 	if synchronize {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("X-Apple-Client-App-Name", "Apple Configurator")
+		httpx.SetHeader(req.Header, "Content-Type", "application/x-www-form-urlencoded")
+		httpx.SetHeader(req.Header, "X-Apple-Client-App-Name", "Apple Configurator")
 	}
 	resp, err := client.Do(req)
 	if err != nil {

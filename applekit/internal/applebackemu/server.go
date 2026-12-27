@@ -64,10 +64,12 @@ type Response struct {
 type Request struct {
 	Method, Url, Host string
 	Header            http.Header
-	Body              []byte
-	Protocol          string
-	ServerName        string
-	TlsVersion        uint16
+	// RawHeader preserves outgoing map keys in InMemory mode; in HTTPS mode net/http canonicalizes incoming headers.
+	RawHeader  http.Header
+	Body       []byte
+	Protocol   string
+	ServerName string
+	TlsVersion uint16
 }
 
 // Server consumes steps in order. Requests and verification are concurrency safe;
@@ -163,6 +165,7 @@ func (s *Server) Requests() []Request {
 	requests := slices.Clone(s.requests)
 	for i := range requests {
 		requests[i].Header = requests[i].Header.Clone()
+		requests[i].RawHeader = requests[i].RawHeader.Clone()
 		requests[i].Body = bytes.Clone(requests[i].Body)
 	}
 	return requests
@@ -185,7 +188,13 @@ func (s *Server) dispatch(r *http.Request) (Response, error) {
 		u.Scheme = "https"
 		u.Host = r.Host
 	}
-	request := Request{Method: r.Method, Url: u.String(), Host: r.Host, Header: r.Header.Clone(), Protocol: r.Proto}
+	header := make(http.Header, len(r.Header))
+	for name, values := range r.Header {
+		for _, value := range values {
+			header.Add(name, value)
+		}
+	}
+	request := Request{Method: r.Method, Url: u.String(), Host: r.Host, Header: header, RawHeader: r.Header.Clone(), Protocol: r.Proto}
 	if request.Host == "" {
 		request.Host = u.Host
 	}
@@ -254,6 +263,7 @@ func match(step Step, request Request) error {
 
 func cloneRequest(request Request) Request {
 	request.Header = request.Header.Clone()
+	request.RawHeader = request.RawHeader.Clone()
 	request.Body = bytes.Clone(request.Body)
 	return request
 }
@@ -326,9 +336,9 @@ func (m memoryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()
 	}
 	// Match the real httpx transport's default User-Agent without opening a socket.
-	if r.Header.Get("User-Agent") == "" {
+	if httpx.GetHeader(r.Header, "User-Agent") == "" {
 		r = r.Clone(r.Context())
-		r.Header.Set("User-Agent", httpx.UserAgentFor(r.Context()))
+		httpx.SetHeader(r.Header, "User-Agent", httpx.UserAgentFor(r.Context()))
 	}
 	response, err := m.server.dispatch(r)
 	if err != nil {

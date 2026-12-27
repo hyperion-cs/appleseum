@@ -289,6 +289,20 @@ func TestServiceRejectsIncompleteDeviceBeforeSending(t *testing.T) {
 	if _, err := s.Init(context.Background(), InitRequest{"probe@example.invalid", []byte{2}, cpd}); err == nil {
 		t.Fatal("header injection accepted")
 	}
+	headers, err := s.headers(context.Background(), testCpd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"X-Apple-I-MD", "X-Apple-I-MD-M", "X-Apple-I-MD-LU", "X-Apple-I-MD-RINFO", "X-MMe-Client-Info", "X-Apple-AK-Context-Type"} {
+		if len(headers[name]) != 1 {
+			t.Fatalf("missing raw header %q in %+v", name, headers)
+		}
+	}
+	for _, forbidden := range []string{"X-Apple-I-Md", "X-Apple-I-Md-M", "X-Apple-I-Md-Lu", "X-Apple-I-Md-Rinfo", "X-Mme-Client-Info", "X-Apple-Ak-Context-Type"} {
+		if _, found := headers[forbidden]; found {
+			t.Fatalf("unexpected canonicalized header %q in %+v", forbidden, headers)
+		}
+	}
 }
 
 func TestServiceRejectsMalformedCompleteAndOversizedBodies(t *testing.T) {

@@ -55,6 +55,15 @@ func TestMidServiceSyncPreservesIdentityRoutingAndResponseCookies(t *testing.T) 
 			if (err == nil) != accepted || len(backend.Requests()) != 1 {
 				t.Fatal("incorrect sync result", err)
 			}
+			rawHeaders := backend.Requests()[0].RawHeader
+			for _, name := range []string{"X-Apple-I-SRL-NO", "X-Apple-I-MD-LU", "X-MMe-Client-Info"} {
+				if len(rawHeaders[name]) != 1 {
+					t.Fatalf("missing raw header %q in %+v", name, rawHeaders)
+				}
+			}
+			if _, canonicalized := rawHeaders["X-Apple-I-Srl-No"]; canonicalized {
+				t.Fatalf("unexpected canonicalized header X-Apple-I-Srl-No in %+v", rawHeaders)
+			}
 			observer.checkAuthKit(t, 1)
 			var wire struct {
 				Request struct {

@@ -240,25 +240,26 @@ func (s Service) headers(ctx context.Context, cpd map[string]any) (http.Header, 
 	if !valid(userAgent) || !valid(s.Metadata.ClientInfo) || !valid(s.Metadata.Language) {
 		return nil, errors.New("grandslam: invalid client description or language")
 	}
-	headers := http.Header{}
+	// AuthKit headers must use the same device snapshot as CPD.
+	headers := http.Header{
+		"User-Agent":                 {userAgent},
+		"Accept":                     {"*/*"},
+		"Accept-Encoding":            {"gzip, deflate, br"},
+		"Accept-Language":            {s.Metadata.Language},
+		"Content-Type":               {"text/x-xml-plist"},
+		"Connection":                 {"keep-alive"},
+		"X-MMe-Client-Info":          {s.Metadata.ClientInfo},
+		"X-Apple-AK-Context-Type":    {"itunesstore"},
+		"X-Apple-I-Auth-Type":        {"2"},
+		"X-Apple-Client-App-Name":    {"Apple Configurator"},
+		"X-Apple-I-Client-Bundle-Id": {"com.apple.configurator.ui"},
+	}
 	for _, key := range []string{"X-Apple-I-MD", "X-Apple-I-MD-M", "X-Apple-I-MD-LU", "X-Apple-I-MD-RINFO", "X-Mme-Device-Id"} {
 		value, _ := cpd[key].(string)
 		if !valid(value) {
 			return nil, fmt.Errorf("grandslam: missing or invalid device field %s", key)
 		}
-		headers.Set(key, value)
-	}
-	// AuthKit headers must use the same device snapshot as CPD.
-	for key, value := range map[string]string{
-		"User-Agent": userAgent, "Accept": "*/*",
-		"Accept-Encoding": "gzip, deflate, br", "Accept-Language": s.Metadata.Language,
-		"Content-Type": "text/x-xml-plist", "Connection": "keep-alive",
-		"X-MMe-Client-Info":       s.Metadata.ClientInfo,
-		"X-Apple-AK-Context-Type": "itunesstore", "X-Apple-I-Auth-Type": "2",
-		"X-Apple-Client-App-Name":    "Apple Configurator",
-		"X-Apple-I-Client-Bundle-Id": "com.apple.configurator.ui",
-	} {
-		headers.Set(key, value)
+		httpx.SetHeader(headers, key, value)
 	}
 	return headers, nil
 }

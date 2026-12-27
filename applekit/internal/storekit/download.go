@@ -153,7 +153,7 @@ func (s *Session) fetchToFileWithOptions(ctx context.Context, url, path, expecte
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", httpx.UserAgentFor(reqCtx))
+	httpx.SetHeader(req.Header, "User-Agent", httpx.UserAgentFor(reqCtx))
 	// A redirect-following client (the session client suppresses redirects for login).
 	client := &http.Client{Transport: s.Client.Transport, Jar: s.Client.Jar}
 	resp, err := client.Do(req)

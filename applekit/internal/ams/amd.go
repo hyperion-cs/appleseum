@@ -193,7 +193,7 @@ func postAmd(ctx context.Context, client *http.Client, metadata RequestContext, 
 		return err
 	}
 	request.Header = headers
-	request.Header.Set("Content-Type", "application/x-apple-plist")
+	httpx.SetHeader(request.Header, "Content-Type", "application/x-apple-plist")
 	response, err := httpx.NoRedirect(client).Do(request)
 	if err != nil {
 		return fmt.Errorf("AMS AMD exchange: %w", err)

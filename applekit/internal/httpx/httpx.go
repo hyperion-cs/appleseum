@@ -100,9 +100,9 @@ func (rt *roundTripper) roundTrip(req *http.Request) (*http.Response, error) {
 	if int(profile) >= len(rt.transports) {
 		return nil, fmt.Errorf("httpx: unknown client profile %d", profile)
 	}
-	if req.Header.Get("User-Agent") == "" {
+	if GetHeader(req.Header, "User-Agent") == "" {
 		req = req.Clone(req.Context())
-		req.Header.Set("User-Agent", UserAgentFor(req.Context()))
+		SetHeader(req.Header, "User-Agent", UserAgentFor(req.Context()))
 	}
 	return rt.transports[profile].RoundTrip(req)
 }

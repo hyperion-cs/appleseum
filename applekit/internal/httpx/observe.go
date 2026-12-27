@@ -131,8 +131,8 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			copy := req.Clone(req.Context())
 			copy.Body = nil
 			copy.RequestURI = req.URL.String() // Preserve the exact absolute URL for HAR export.
-			if copy.Header.Get("User-Agent") == "" {
-				copy.Header.Set("User-Agent", profileFor(req).UserAgent())
+			if GetHeader(copy.Header, "User-Agent") == "" {
+				SetHeader(copy.Header, "User-Agent", profileFor(req).UserAgent())
 			}
 			header, _ := httputil.DumpRequest(copy, false)
 			capture.Write(header)

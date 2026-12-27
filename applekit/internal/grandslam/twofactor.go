@@ -123,7 +123,7 @@ func (s Service) trustedDevice(ctx context.Context, session SessionData, cpd map
 	endpoint := trustedDeviceEndpoint
 	if code != "" {
 		endpoint = trustedValidateEndpoint
-		headers.Set("Security-Code", code)
+		httpx.SetHeader(headers, "Security-Code", code)
 	}
 	statusCode, respHeader, raw, err := s.doTwoFactorRequest(reqCtx, headers, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -180,9 +180,9 @@ func (s Service) twoFactorHeaders(reqCtx context.Context, session SessionData, c
 	if _, err := time.Parse(time.RFC3339, clientTime); err != nil {
 		return nil, errors.New("grandslam: device snapshot time required")
 	}
-	headers.Set("X-Apple-I-Client-Time", clientTime)
-	headers.Set("Accept", "text/x-xml-plist")
-	headers.Set("X-Apple-Identity-Token", base64.StdEncoding.EncodeToString([]byte(session.Adsid+":"+session.Idms)))
+	httpx.SetHeader(headers, "X-Apple-I-Client-Time", clientTime)
+	httpx.SetHeader(headers, "Accept", "text/x-xml-plist")
+	httpx.SetHeader(headers, "X-Apple-Identity-Token", base64.StdEncoding.EncodeToString([]byte(session.Adsid+":"+session.Idms)))
 	for _, key := range []string{"X-Apple-Locale", "X-Apple-I-TimeZone"} {
 		if value, present := cpd[key]; present {
 			text, ok := value.(string)
@@ -194,7 +194,7 @@ func (s Service) twoFactorHeaders(reqCtx context.Context, session SessionData, c
 					return nil, errors.New("grandslam: invalid device locale or timezone")
 				}
 			}
-			headers.Set(key, text)
+			httpx.SetHeader(headers, key, text)
 		}
 	}
 	return headers, nil
@@ -206,8 +206,8 @@ func (s Service) doPhoneRequest(ctx context.Context, session SessionData, cpd ma
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	headers.Set("Accept", "application/json")
-	headers.Set("Content-Type", "application/json")
+	httpx.SetHeader(headers, "Accept", "application/json")
+	httpx.SetHeader(headers, "Content-Type", "application/json")
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return 0, nil, nil, err

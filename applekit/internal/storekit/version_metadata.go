@@ -71,9 +71,11 @@ func (r *ipaRangeReader) fetch(start, end int64) ([]byte, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Range", rangeHeader)
-	req.Header.Set("Accept-Encoding", "identity")
-	req.Header.Set("User-Agent", httpx.UserAgentFor(r.ctx))
+	req.Header = http.Header{
+		"Range":           {rangeHeader},
+		"Accept-Encoding": {"identity"},
+		"User-Agent":      {httpx.UserAgentFor(r.ctx)},
+	}
 	res, err := r.client.Do(req)
 	if err != nil {
 		return nil, 0, err
