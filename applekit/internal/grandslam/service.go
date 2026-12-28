@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"howett.net/plist"
 
@@ -260,6 +261,34 @@ func (s Service) headers(ctx context.Context, cpd map[string]any) (http.Header, 
 			return nil, fmt.Errorf("grandslam: missing or invalid device field %s", key)
 		}
 		httpx.SetHeader(headers, key, value)
+	}
+	return headers, nil
+}
+
+func (s Service) authKitHeaders(reqCtx context.Context, cpd map[string]any) (http.Header, error) {
+	headers, err := s.headers(reqCtx, cpd)
+	if err != nil {
+		return nil, err
+	}
+	clientTime, _ := cpd["X-Apple-I-Client-Time"].(string)
+	if _, err := time.Parse(time.RFC3339, clientTime); err != nil {
+		return nil, errors.New("grandslam: device snapshot time required")
+	}
+	httpx.SetHeader(headers, "X-Apple-I-Client-Time", clientTime)
+	httpx.SetHeader(headers, "Accept", "text/x-xml-plist")
+	for _, key := range []string{"X-Apple-Locale", "X-Apple-I-TimeZone"} {
+		if value, present := cpd[key]; present {
+			text, ok := value.(string)
+			if !ok || len(text) == 0 || len(text) > 100 {
+				return nil, errors.New("grandslam: invalid device locale or timezone")
+			}
+			for _, c := range text {
+				if c < ' ' || c > '~' {
+					return nil, errors.New("grandslam: invalid device locale or timezone")
+				}
+			}
+			httpx.SetHeader(headers, key, text)
+		}
 	}
 	return headers, nil
 }

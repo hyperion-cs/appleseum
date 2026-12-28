@@ -45,7 +45,12 @@ const loading = ref(false)
 const loadError = ref('')
 const showAcquireKey = ref(false)
 const showVersionModal = ref(false)
-const listModal = ref<{ title: string; items: DetailsListItem[]; asTags: boolean } | null>(null)
+const listModal = ref<{
+  title: string
+  columnLabel: string
+  items: DetailsListItem[]
+  asTags: boolean
+} | null>(null)
 const sinfOpen = ref(false)
 const refreshedCurrentKeyForId = ref('')
 const editingName = ref(false)
@@ -444,6 +449,7 @@ function openListModal(kind: 'categories' | 'tags' | 'bundleTags') {
   if (kind === 'categories') {
     listModal.value = {
       title: t.value.detailsCategories,
+      columnLabel: t.value.detailsCategory,
       asTags: false,
       items: (d.categories ?? []).map((cat) => ({
         id: cat.id,
@@ -456,6 +462,7 @@ function openListModal(kind: 'categories' | 'tags' | 'bundleTags') {
   const src = (kind === 'bundleTags' ? d.bundleTags : d.tags) ?? []
   listModal.value = {
     title: t.value.detailsTags,
+    columnLabel: t.value.detailsTag,
     asTags: true,
     items: src.map((tag) => ({
       id: tag.id,
@@ -836,6 +843,7 @@ const canAddBindKey = computed(() =>
     <DetailsListModal
       v-if="listModal"
       :title="listModal.title"
+      :column-label="listModal.columnLabel"
       :items="listModal.items"
       :as-tags="listModal.asTags"
       @close="listModal = null"

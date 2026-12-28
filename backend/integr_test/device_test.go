@@ -283,8 +283,11 @@ func TestProfileSummaryIsLocalAndScopedToAccount(t *testing.T) {
 	}
 	var doc map[string]any
 	json.Unmarshal(raw, &doc)
-	if len(doc) != 5 {
+	if len(doc) != 6 {
 		t.Fatal("unexpected profile fields", len(doc), doc)
+	}
+	if len(result.Logins) != 2 {
+		t.Fatal("unexpected profile logins", result.Logins)
 	}
 }
 

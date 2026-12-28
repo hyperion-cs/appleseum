@@ -52,7 +52,10 @@ type Account struct {
 	Country    string
 }
 
-type Client struct{ s *storekit.Session }
+type Client struct {
+	s  *storekit.Session
+	hb *UserInfoFetcher
+}
 
 func SignIn(ctx context.Context, appleId, password string) (*Client, error) {
 	return SignInWithCode(ctx, appleId, password, "")

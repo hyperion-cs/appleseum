@@ -110,3 +110,15 @@ export function formatVersionBuild(version: string, build?: string): string {
 export function formatVersion(version: string, minimumOs: string, fallback = t.value.noValue) {
   return version && minimumOs ? `${version} (${minimumOs}+)` : version || fallback
 }
+
+export function formatLogin(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.includes('@') || !/^\d{7,}$/.test(trimmed)) return value
+  if (/^7\d{10}$/.test(trimmed)) {
+    return `+7 (${trimmed.slice(1, 4)}) ${trimmed.slice(4, 7)}-${trimmed.slice(7, 9)}-${trimmed.slice(9, 11)}`
+  }
+  if (/^1\d{10}$/.test(trimmed)) {
+    return `+1 (${trimmed.slice(1, 4)}) ${trimmed.slice(4, 7)}-${trimmed.slice(7, 11)}`
+  }
+  return `+${trimmed}`
+}

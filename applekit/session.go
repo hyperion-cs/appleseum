@@ -47,7 +47,11 @@ func (c *Client) SessionParameters() SessionParameters { return c.s.Parameters()
 func (c *Client) SessionSecrets() (SessionSecrets, error) { return c.s.Secrets() }
 
 // Finish all client operations before dropping credentials and cookies.
-func (c *Client) ForgetSecrets() { c.s.ForgetSecrets() }
+func (c *Client) ForgetSecrets() {
+	c.hb.Clear()
+	c.hb = nil
+	c.s.ForgetSecrets()
+}
 
 func (c *Client) HttpClient() *http.Client { return c.s.Client }
 

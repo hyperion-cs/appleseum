@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
@@ -542,12 +543,25 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
 		clear(secrets.Cookies)
 	}()
 
+	var handlesFetcher account.LoginHandlesFetcher
+	if !automatic {
+		if source, ok := w.r.cfg.Apple.(account.LoginHandlesSource); ok {
+			handlesFetcher = source.TakeLoginHandlesFetcher(session)
+		}
+	}
+	defer func() {
+		if handlesFetcher != nil {
+			handlesFetcher.Clear()
+		}
+	}()
+
 	dsid := session.OwnerId()
 	acct := session.Account()
+	canonEmail := vault.NormalizeLogin(acct.Email)
 	data := loginCommitData{
 		sessionKey: sessionKey,
 		password:   password,
-		loginName:  cmp.Or(acct.Email, st.login),
+		loginName:  cmp.Or(canonEmail, st.login),
 		secrets:    secrets,
 	}
 	if !automatic {
@@ -558,7 +572,6 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
 		}
 		defer clear(data.dsidOuterKey)
 		// Derive the secondary email envelope before taking any lock so Argon2id never holds dsidLock/acctLock/sessionVaultMu.
-		canonEmail := vault.NormalizeLogin(acct.Email)
 		if canonEmail != "" && canonEmail != st.login {
 			data.emailHash, data.emailOuterKey, err = vault.DeriveLogin(ctx, vault.DomainLogin, canonEmail, salt, kdfParams)
 			if err != nil {
@@ -571,6 +584,10 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
 		return err
 	}
 	if !automatic {
+		if handlesFetcher != nil {
+			w.startUserInfoSync(handlesFetcher, st.login, canonEmail)
+			handlesFetcher = nil
+		}
 		label := cmp.Or(data.loginName, acct.Name)
 		w.mu.Lock()
 		w.drm.autoCheckedDsid = dsid
@@ -799,6 +816,10 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 		storedInner = append([]byte(nil), actualInnerKey...)
 	}
 	ephemeral := !automatic && !st.remember && data.password == ""
+	initialLogins := mergeLogins(acct.Email, st.login)
+	if sv.Auth != nil && sv.Auth.AccountAnch == actualAnch && len(sv.Auth.Logins) > 0 {
+		initialLogins = mergeLogins(append([]string{acct.Email, st.login}, sv.Auth.Logins...)...)
+	}
 	if automatic {
 		w.mu.Lock()
 		if w.identity != nil {
@@ -816,6 +837,7 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 		Cookies:       data.secrets.Cookies,
 		Parameters:    params,
 		Login:         data.loginName,
+		Logins:        slices.Clone(initialLogins),
 		Name:          acct.Name,
 		Dsid:          dsid,
 		AccountAnch:   actualAnch,
@@ -847,6 +869,7 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 		Anch:          actualAnch,
 		Dsid:          dsid,
 		Login:         data.loginName,
+		Logins:        slices.Clone(initialLogins),
 		Name:          acct.Name,
 		Parameters:    params,
 		DeviceId:      activeDeviceId,
@@ -861,6 +884,7 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 		w.accountCtx, w.accountCancel = context.WithCancel(w.ctx)
 		w.catalog = catalogState{status: catalogIdle}
 		w.login.retryAfter = time.Time{}
+		w.userInfoRunning = false
 	}
 	if w.identity != nil {
 		w.identity.Clear()

@@ -15,6 +15,7 @@ type Identity struct {
 	Anch          string
 	Dsid          string
 	Login         string
+	Logins        []string
 	Name          string
 	Parameters    applekit.SessionParameters
 	DeviceId      string
@@ -30,6 +31,7 @@ func (id *Identity) Clear() {
 	}
 	clear(id.AvInnerKey)
 	id.AvInnerKey = nil
+	id.Logins = nil
 }
 
 // Session is a signed-in Apple session; *applekit.Client implements it.
@@ -58,6 +60,19 @@ type Apple interface {
 // FairPlayFetcher is optionally implemented by Apple backends that support FairPlay machine authorization.
 type FairPlayFetcher interface {
 	FetchFairPlayKeys(ctx context.Context, device *applekit.Authenticator, session Session) (applekit.FairPlayAccountKeys, error)
+}
+
+// LoginHandlesFetcher fetches all sign-in handles for an account once,
+// wiping its credentials on Fetch or Clear.
+type LoginHandlesFetcher interface {
+	Fetch(ctx context.Context, device *applekit.Authenticator) ([]string, error)
+	Clear()
+}
+
+// LoginHandlesSource is optionally implemented by Apple backends that can
+// extract a one-shot LoginHandlesFetcher from a newly signed-in session.
+type LoginHandlesSource interface {
+	TakeLoginHandlesFetcher(session Session) LoginHandlesFetcher
 }
 
 // AppleKit talks to Apple.
@@ -91,6 +106,18 @@ func (AppleKit) FetchFairPlayKeys(ctx context.Context, device *applekit.Authenti
 		return applekit.FairPlayAccountKeys{}, applekit.ErrSessionExpired
 	}
 	return device.FetchFairPlayKeys(ctx, client, "")
+}
+
+func (AppleKit) TakeLoginHandlesFetcher(session Session) LoginHandlesFetcher {
+	client, ok := session.(*applekit.Client)
+	if !ok {
+		return nil
+	}
+	f := client.TakeUserInfoFetcher()
+	if f == nil {
+		return nil
+	}
+	return f
 }
 
 // Register saves what a live session changed in its device's registration.

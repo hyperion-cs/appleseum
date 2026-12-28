@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit"
@@ -219,6 +220,18 @@ func (w *Workspace) Profile(ctx context.Context) (wire.ProfileSummary, error) {
 	}
 	result.SignedInAt = account.SignedInAt(now)
 	result.PasswordSaved = w.passwordSaved()
+	w.mu.Lock()
+	if w.identity != nil && w.identity.Anch == identity.Anch {
+		result.Logins = slices.Clone(w.identity.Logins)
+		result.LoginsPending = w.userInfoRunning
+	}
+	w.mu.Unlock()
+	if len(result.Logins) == 0 {
+		result.Logins = mergeLogins(now.Login)
+	}
+	if result.Logins == nil {
+		result.Logins = []string{}
+	}
 	result.Drm, err = w.DrmStatus(ctx, identity.Dsid)
 	return result, err
 }

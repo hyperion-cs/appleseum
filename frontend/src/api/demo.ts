@@ -148,6 +148,8 @@ export function createDemo(now: () => number = Date.now) {
     delistedApps: catalog.filter((app) => app.delisted).length,
     signedInAt: state.account!.signedInAt,
     passwordSaved: true,
+    logins: [state.account!.email],
+    loginsPending: false,
     drm: {
       status: 'ready',
       error: '',

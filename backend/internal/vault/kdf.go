@@ -139,6 +139,12 @@ func DeriveLogin(ctx context.Context, domain LoginDomain, value string, salt []b
 // NormalizeLogin folds an email to lower case and a phone number to its digits,
 // so every spelling of one login produces the same loginHash.
 func NormalizeLogin(login string) string {
+	login = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, login)
 	login = strings.TrimSpace(login)
 	if strings.Contains(login, "@") {
 		return strings.ToLower(login)

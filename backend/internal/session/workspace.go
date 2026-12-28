@@ -50,9 +50,10 @@ type Workspace struct {
 	login         loginState
 	stage         *loginStage
 	pendingNew    *pendingNewDevice
-	catalog       catalogState
-	drm           drmState
-	oneTime       oneTimeDrmState
+	catalog         catalogState
+	drm             drmState
+	userInfoRunning bool
+	oneTime         oneTimeDrmState
 	oneTimeEpoch  uint64
 	oneTimeCancel context.CancelFunc
 	// key holds sessionKey (or local.key) while requests or background work lease it.
@@ -224,6 +225,7 @@ func (w *Workspace) clearAccountStateLocked() {
 	w.drm.autoCheckedDsid = ""
 	w.drm.lastStatus = ""
 	w.drm.lastError = ""
+	w.userInfoRunning = false
 	w.clearLoginStageLocked()
 	w.clearPendingNewLocked()
 	w.cancelOneTimeLocked()
@@ -492,6 +494,7 @@ func (w *Workspace) Acquire(ctx context.Context, key []byte) (release func(), lo
 					Anch:          sv.Auth.AccountAnch,
 					Dsid:          sv.Auth.Dsid,
 					Login:         sv.Auth.Login,
+					Logins:        mergeLogins(append([]string{sv.Auth.Login}, sv.Auth.Logins...)...),
 					Name:          sv.Auth.Name,
 					Parameters:    sv.Auth.Parameters,
 					DeviceId:      sv.DeviceId,

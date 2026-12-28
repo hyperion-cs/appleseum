@@ -76,6 +76,7 @@ type AuthState struct {
 	Cookies       []applekit.SessionCookie
 	Parameters    applekit.SessionParameters
 	Login         string
+	Logins        []string
 	Name          string
 	Dsid          string
 	AccountAnch   string
@@ -93,6 +94,7 @@ func (a *AuthState) Clear() {
 	clear(a.Cookies)
 	a.Cookies = nil
 	a.Login = ""
+	a.Logins = nil
 	a.Name = ""
 	a.Dsid = ""
 	a.AccountAnch = ""

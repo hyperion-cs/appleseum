@@ -69,12 +69,18 @@ const visibleCategories = computed(() => (app.value?.categories ?? []).slice(0, 
 const extraCategoriesCount = computed(() =>
   Math.max(0, (app.value?.categories.length ?? 0) - metaPreviewLimit),
 )
-const listModal = ref<{ title: string; items: DetailsListItem[]; asTags: boolean } | null>(null)
+const listModal = ref<{
+  title: string
+  columnLabel: string
+  items: DetailsListItem[]
+  asTags: boolean
+} | null>(null)
 
 function openCategoriesModal() {
   if (!app.value) return
   listModal.value = {
     title: t.value.detailsCategories,
+    columnLabel: t.value.detailsCategory,
     asTags: false,
     items: app.value.categories.map((cat) => ({
       id: cat.id,
@@ -87,6 +93,7 @@ function openCategoriesModal() {
 function openTagsModal(tags: readonly StoreTag[]) {
   listModal.value = {
     title: t.value.detailsTags,
+    columnLabel: t.value.detailsTag,
     asTags: true,
     items: tags.map((tag) => ({
       id: tag.id,
@@ -329,6 +336,7 @@ watch(
     <DetailsListModal
       v-if="listModal"
       :title="listModal.title"
+      :column-label="listModal.columnLabel"
       :items="listModal.items"
       :as-tags="listModal.asTags"
       @close="listModal = null"

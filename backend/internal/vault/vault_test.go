@@ -58,9 +58,11 @@ func TestDeriveLoginAndDomainSeparation(t *testing.T) {
 
 func TestNormalizeLogin(t *testing.T) {
 	cases := map[string]string{
-		"  User@Example.COM ": "user@example.com",
-		"+7 (999) 123-45-67":  "79991234567",
-		"8 999 123 45 67":     "79991234567",
+		"  User@Example.COM ":          "user@example.com",
+		"+7 (999) 123-45-67":           "79991234567",
+		"8 999 123 45 67":              "79991234567",
+		"\u202a+7 (901) 754-32-67\u202c": "79017543267",
+		"\u200eUser@Example.com\u200f": "user@example.com",
 	}
 	for in, want := range cases {
 		if got := NormalizeLogin(in); got != want {

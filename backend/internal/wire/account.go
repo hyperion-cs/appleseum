@@ -94,5 +94,7 @@ type ProfileSummary struct {
 	DelistedApps  int64            `json:"delistedApps"`
 	SignedInAt    string           `json:"signedInAt"`
 	PasswordSaved bool             `json:"passwordSaved"`
+	Logins        []string         `json:"logins"`
+	LoginsPending bool             `json:"loginsPending,omitempty"`
 	Drm           DrmAccountStatus `json:"drm"`
 }

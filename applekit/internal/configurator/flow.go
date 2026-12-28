@@ -60,6 +60,14 @@ type Identity struct {
 	session grandslam.SessionData
 }
 
+// HeartbeatCredentials returns the account's adsid and com.apple.gs.idms.hb token.
+func (i *Identity) HeartbeatCredentials() (adsid, hbToken string) {
+	if i == nil {
+		return "", ""
+	}
+	return i.session.Adsid, i.session.Tokens["com.apple.gs.idms.hb"].Token
+}
+
 // A pending 2FA identity is bound to its originating Flow.
 type Verification struct {
 	mu      sync.Mutex

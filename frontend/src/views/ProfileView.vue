@@ -6,8 +6,9 @@ import { api } from '../api/http.ts'
 import type { State, ProfileSummary } from '../api/types.ts'
 import { useLatest } from '../composables/lifetime.ts'
 import { useAction } from '../composables/useAction.ts'
-import { date, region } from '../i18n/format.ts'
+import { date, formatLogin, region } from '../i18n/format.ts'
 import { errorText, t, useErrorMessage } from '../i18n/index.ts'
+import DetailsListModal, { type DetailsListItem } from '../components/DetailsListModal.vue'
 import Icon from '../components/Icon.vue'
 import MessageDialog from '../components/MessageDialog.vue'
 
@@ -19,6 +20,7 @@ const emit = defineEmits<{ logout: [] }>()
 const latest = useLatest()
 const profile = ref<ProfileSummary | null>(null)
 const loading = ref(false)
+const loginsModalOpen = ref(false)
 const { code: errorCode } = useErrorMessage()
 const { busy, run } = useAction(errorCode)
 let quietPollErrors = 0
@@ -33,16 +35,26 @@ const { start: startPollTimer, stop: stopPolling } = useTimeoutFn(
 
 function schedulePoll() {
   stopPolling()
-  if (profile.value?.drm.status !== 'pending') return
+  if (profile.value?.drm.status !== 'pending' && !profile.value?.loginsPending) return
   startPollTimer()
 }
+
+const loginItems = computed<DetailsListItem[]>(() => {
+  const src = profile.value?.logins?.length
+    ? profile.value.logins
+    : props.state.account?.email
+      ? [props.state.account.email]
+      : []
+  return src.map((v) => {
+    const label = formatLogin(v)
+    return { id: v, label, searchTerms: label === v ? [label] : [label, v] }
+  })
+})
 
 const fields = computed(() => {
   const { account } = props.state
   const signedInAt = account?.signedInAt
   return [
-    { label: t.value.profileName, value: account?.name },
-    { label: t.value.email, value: account?.email },
     { label: t.value.accountId, value: account?.id },
     { label: t.value.country, value: account?.country && region(account.country) },
     {
@@ -136,6 +148,28 @@ onMounted(() => load())
     <div class="panel">
       <p v-if="loading && !profile" class="muted" role="status">{{ t.profileLoading }}</p>
       <dl class="profile-details">
+        <div v-if="props.state.account?.name" class="profile-field">
+          <dt>{{ t.profileName }}</dt>
+          <dd>{{ props.state.account.name }}</dd>
+        </div>
+        <div v-if="loginItems.length > 0" class="profile-field">
+          <dt>{{ t.profileLogin }}</dt>
+          <dd>
+            <div class="profile-login-row">
+              <span>{{ loginItems[0].label }}</span>
+              <button
+                v-if="loginItems.length > 1"
+                type="button"
+                class="profile-login-more"
+                :aria-label="t.profileLoginsTitle"
+                :title="t.profileLoginsTitle"
+                @click="loginsModalOpen = true"
+              >
+                {{ t.profileLoginsMore(loginItems.length - 1) }}
+              </button>
+            </div>
+          </dd>
+        </div>
         <div v-for="field in fields" :key="field.label" class="profile-field">
           <dt>{{ field.label }}</dt>
           <dd>{{ field.value }}</dd>
@@ -192,12 +226,40 @@ onMounted(() => load())
     </div>
   </section>
 
+  <DetailsListModal
+    v-if="loginsModalOpen"
+    :title="t.profileLoginsTitle"
+    :column-label="t.profileLogin"
+    :items="loginItems"
+    @close="loginsModalOpen = false"
+  />
   <MessageDialog v-if="errorCode" :code="errorCode" @close="errorCode = ''" />
 </template>
 
 <style>
 .profile-section .panel {
   padding: var(--s4);
+}
+.profile-login-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  max-width: 100%;
+}
+button.profile-login-more {
+  height: var(--s6);
+  min-height: 0;
+  padding: 0 var(--s2);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--xs);
+  flex-shrink: 0;
+}
+button.profile-login-more:not(:disabled):hover {
+  background: var(--soft);
+  color: var(--text);
 }
 .profile-drm-row {
   display: flex;
@@ -210,6 +272,7 @@ onMounted(() => load())
 }
 .profile-drm-hint {
   font-size: var(--xs);
+  color: var(--muted);
   margin-top: var(--s1);
 }
 .profile-actions {

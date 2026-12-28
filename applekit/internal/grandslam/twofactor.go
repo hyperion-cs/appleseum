@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 	"github.com/hyperion-cs/appleseum/applekit/internal/plistutil"
@@ -172,31 +171,11 @@ func (s Service) twoFactorHeaders(reqCtx context.Context, session SessionData, c
 		strings.TrimSpace(session.Idms) == "" || len(session.Idms) > 16_384 {
 		return nil, errors.New("grandslam: shared HTTP client and verified identity session required")
 	}
-	headers, err := s.headers(reqCtx, cpd)
+	headers, err := s.authKitHeaders(reqCtx, cpd)
 	if err != nil {
 		return nil, err
 	}
-	clientTime, _ := cpd["X-Apple-I-Client-Time"].(string)
-	if _, err := time.Parse(time.RFC3339, clientTime); err != nil {
-		return nil, errors.New("grandslam: device snapshot time required")
-	}
-	httpx.SetHeader(headers, "X-Apple-I-Client-Time", clientTime)
-	httpx.SetHeader(headers, "Accept", "text/x-xml-plist")
 	httpx.SetHeader(headers, "X-Apple-Identity-Token", base64.StdEncoding.EncodeToString([]byte(session.Adsid+":"+session.Idms)))
-	for _, key := range []string{"X-Apple-Locale", "X-Apple-I-TimeZone"} {
-		if value, present := cpd[key]; present {
-			text, ok := value.(string)
-			if !ok || len(text) == 0 || len(text) > 100 {
-				return nil, errors.New("grandslam: invalid device locale or timezone")
-			}
-			for _, c := range text {
-				if c < ' ' || c > '~' {
-					return nil, errors.New("grandslam: invalid device locale or timezone")
-				}
-			}
-			httpx.SetHeader(headers, key, text)
-		}
-	}
 	return headers, nil
 }
 

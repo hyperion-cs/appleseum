@@ -170,6 +170,34 @@ func (d *Db) WriteSessionVault(ctx context.Context, sessionId string, sealed []b
 	return err
 }
 
+// ReplaceAccountLogins atomically replaces account_logins rows for anch with envelopes.
+func (d *Db) ReplaceAccountLogins(ctx context.Context, anch string, envelopes []LoginEnvelope) error {
+	if anch == "" || len(envelopes) == 0 {
+		return errors.New("account anchor and login envelopes required")
+	}
+	for _, env := range envelopes {
+		if len(env.Hash) == 0 || len(env.SealedAvInnerKey) == 0 {
+			return errors.New("invalid login envelope")
+		}
+		if env.Anch != "" && env.Anch != anch {
+			return errors.New("login envelope anchor mismatch")
+		}
+	}
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM account_logins WHERE anch=?", anch); err != nil {
+			return err
+		}
+		for _, env := range envelopes {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO account_logins(hash,anch,sealed_av_inner_key) VALUES(?,?,?)
+ ON CONFLICT(hash) DO UPDATE SET anch=excluded.anch,sealed_av_inner_key=excluded.sealed_av_inner_key`,
+				env.Hash, anch, env.SealedAvInnerKey); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // UpdateSessionVaultAndCancel updates sessions.vault and cancels active downloads atomically.
 func (d *Db) UpdateSessionVaultAndCancel(ctx context.Context, sessionId string, sealed []byte) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {

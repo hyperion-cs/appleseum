@@ -152,6 +152,8 @@ export interface ProfileSummary {
   delistedApps: number
   signedInAt: string
   passwordSaved: boolean
+  logins: string[]
+  loginsPending: boolean
   drm: DrmAccountStatus
 }
 export interface CatalogItem {

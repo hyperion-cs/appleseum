@@ -354,7 +354,8 @@ func (a *Authenticator) SignIn(ctx context.Context, appleId, password, code stri
 		return nil, errors.New("native returned no store session")
 	}
 	a.state.Storefront = session.Account.StoreFront
-	return &Client{s: session}, nil
+	adsid, hbToken := identity.HeartbeatCredentials()
+	return &Client{s: session, hb: newUserInfoFetcher(adsid, hbToken)}, nil
 }
 
 func (a *Authenticator) VerificationPending() bool {

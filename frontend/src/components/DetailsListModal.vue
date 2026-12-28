@@ -26,6 +26,7 @@ import type { TableColumn } from './table.ts'
 const props = withDefaults(
   defineProps<{
     title: string
+    columnLabel: string
     items: readonly DetailsListItem[]
     asTags?: boolean
     pageSizeKey?: PageSizeResource
@@ -63,7 +64,12 @@ watch([() => props.title, search], () => {
 })
 
 const columns = computed<TableColumn[]>(() => [
-  { key: 'name', label: props.title, class: 'details-list-col-name', sortable: false },
+  {
+    key: 'name',
+    label: props.columnLabel,
+    class: 'details-list-col-name',
+    sortable: false,
+  },
 ])
 </script>
 
