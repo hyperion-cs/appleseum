@@ -63,6 +63,12 @@ func (m *memoryDeviceStore) Save(d applekit.DeviceRecord) error {
 	return nil
 }
 
+func (m *memoryDeviceStore) idmsMatches(d applekit.DeviceRecord) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.has && bytes.Equal(m.record.Idms, d.Idms) && m.record.IdmsGeneration == d.IdmsGeneration && m.record.Routing == d.Routing
+}
+
 func (m *memoryDeviceStore) Clear() {
 	if m == nil {
 		return

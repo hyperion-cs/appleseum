@@ -89,14 +89,17 @@ func ValidateDeviceRecord(d DeviceRecord) error {
 	return err
 }
 
-// MergeIdmsProvisioning copies newly provisioned IdMS state onto dst when the device
-// identity matches and dst does not already hold an equal or newer generation.
+// MergeIdmsProvisioning copies newly provisioned or refreshed IdMS state onto dst when
+// the device identity matches, avoiding downgrades and unchanged writes.
 func MergeIdmsProvisioning(dst *DeviceRecord, src DeviceRecord) bool {
 	if dst == nil || dst.Uuid == [16]byte{} || dst.Uuid != src.Uuid ||
 		len(src.Idms) == 0 || src.IdmsGeneration < idmsProvisioningGeneration {
 		return false
 	}
-	if len(dst.Idms) > 0 && dst.IdmsGeneration >= src.IdmsGeneration {
+	if dst.IdmsGeneration > src.IdmsGeneration {
+		return false
+	}
+	if bytes.Equal(dst.Idms, src.Idms) && dst.IdmsGeneration == src.IdmsGeneration && dst.Routing == src.Routing {
 		return false
 	}
 	dst.Idms = bytes.Clone(src.Idms)

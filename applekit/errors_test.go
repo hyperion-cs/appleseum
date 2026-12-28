@@ -32,6 +32,7 @@ func TestClassifyLoginError(t *testing.T) {
 		{"device challenge", &LoginError{Reason: "device_verification_required"}, LoginDeviceVerificationRequired},
 		{"device provisioning", &LoginError{Stage: "idms_provisioning", Reason: "device_provisioning_rejected", Status: 433, Failure: "-29002"}, LoginDeviceVerificationRequired},
 		{"device rejected", &LoginError{Stage: "grandslam", Reason: "device_rejected", Status: 200, Failure: "-29004", Message: "hsc_433"}, LoginDeviceRejected},
+		{"sign in not completed", &LoginError{Stage: "grandslam", Reason: "sign_in_not_completed", Status: 200, Failure: "-22410", Message: "hsc_200"}, LoginSignInNotCompleted},
 		{"account locked", ErrAccountLocked, LoginAccountLocked},
 		{"account locked diagnostic", &LoginError{Stage: "grandslam", Reason: "account_locked", Status: 200, Failure: "-20209", Message: "hsc_409"}, LoginAccountLocked},
 		{"account locked scoped to stage", errors.Join(&LoginError{Stage: "verification", Reason: "unrecognized_result"}, ErrAccountLocked), LoginResponseUnexpected},

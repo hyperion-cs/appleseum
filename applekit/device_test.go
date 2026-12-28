@@ -428,8 +428,21 @@ func TestMergeIdmsProvisioningUpdatesFreshMatchingDeviceOnly(t *testing.T) {
 	if p, err := reloaded.Device(); err != nil || !p.IdmsProvisioned {
 		t.Fatalf("merged IdMS was not recognized as provisioned: %+v, err=%v", p, err)
 	}
+	src.Idms = bytes.Clone(base.Idms)
 	if MergeIdmsProvisioning(&base, src) {
-		t.Fatal("overwrote equal IdmsGeneration")
+		t.Fatal("overwrote unchanged Idms state")
+	}
+	src.Idms[4] ^= 0xff
+	src.Routing++
+	if !MergeIdmsProvisioning(&base, src) {
+		t.Fatal("rejected reprovisioned equal-generation Idms")
+	}
+	if !bytes.Equal(base.Idms, src.Idms) || base.Routing != src.Routing {
+		t.Fatal("reprovisioned Idms or Routing was not copied")
+	}
+	base.IdmsGeneration = idmsProvisioningGeneration + 1
+	if MergeIdmsProvisioning(&base, src) {
+		t.Fatal("downgraded newer IdmsGeneration")
 	}
 }
 

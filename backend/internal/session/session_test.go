@@ -384,8 +384,8 @@ func TestAppleOperationUsesAuthenticatedDeviceAfterUnsuccessfulNewLogin(t *testi
 		t.Fatal(err)
 	}
 	sv := vault.SessionVault{
-		DeviceId:     devId,
-		Devices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
+		DeviceId: devId,
+		Devices:  []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
 		Auth: &vault.AuthState{
 			PasswordToken: "synthetic-token",
 			Login:         "alice@example.com",
@@ -750,12 +750,13 @@ func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
 		}
 	})
 
-	t.Run("stageAccount public merges fresh idms once without overwriting provisioned device", func(t *testing.T) {
+	t.Run("stageAccount public persists fresh and reprovisioned idms without downgrading", func(t *testing.T) {
 		var active *Workspace
 		var lastSource stageSource
 		wantIdms := syntheticIdmsForTest(0x33)
 		otherIdms := syntheticIdmsForTest(0x99)
 		nextIdms := wantIdms
+		nextGen := 2
 		apple := &provisioningApple{}
 		apple.signIn = func(login, password string) (account.Session, error) {
 			active.mu.Lock()
@@ -767,7 +768,7 @@ func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
 				if err != nil {
 					return nil, err
 				}
-				rec.IdmsGeneration = 2
+				rec.IdmsGeneration = nextGen
 				rec.Idms = append([]byte(nil), nextIdms...)
 				if err := st.store.Save(rec); err != nil {
 					return nil, err
@@ -838,7 +839,7 @@ func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
 			t.Fatalf("expected unprovisioned device in accountVault to receive fresh Idms, got: %+v", av.Devices)
 		}
 
-		// Subsequent failed password attempt must NEVER overwrite an already-provisioned device.
+		// Subsequent attempt with a newly accepted equal-generation Idms updates the accountVault device.
 		nextIdms = otherIdms
 		if _, err = w2.Login(ctx, wire.LoginRequest{Email: "existing@example.test", Password: "wrong"}); !fault.Is(err, fault.PasswordRejected) {
 			t.Fatalf("second wrong password login = %v, want password_rejected", err)
@@ -847,8 +848,22 @@ func TestLoginPersistsAcceptedIdmsViaStoreSave(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(av2.Devices) != 1 || string(av2.Devices[0].Record.Idms) != string(wantIdms) {
-			t.Fatalf("second wrong password overwrote already-provisioned Idms: got len=%d", len(av2.Devices[0].Record.Idms))
+		if len(av2.Devices) != 1 || string(av2.Devices[0].Record.Idms) != string(otherIdms) {
+			t.Fatalf("second wrong password did not persist reprovisioned Idms: got len=%d", len(av2.Devices[0].Record.Idms))
+		}
+
+		// Obsolete generation must never downgrade stored Idms.
+		nextGen = 1
+		nextIdms = wantIdms
+		if _, err = w2.Login(ctx, wire.LoginRequest{Email: "existing@example.test", Password: "wrong"}); !fault.Is(err, fault.PasswordRejected) {
+			t.Fatalf("third wrong password login = %v, want password_rejected", err)
+		}
+		av3, err := w2.openAccountVault(ctx, anch, innerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(av3.Devices) != 1 || string(av3.Devices[0].Record.Idms) != string(otherIdms) {
+			t.Fatalf("obsolete Idms generation downgraded stored Idms: got len=%d", len(av3.Devices[0].Record.Idms))
 		}
 	})
 
@@ -1139,8 +1154,8 @@ func TestMigrateLocalDevicePoolStartup(t *testing.T) {
 	}
 	// Signed-out session pointing to a stale account device.
 	sealedSv, err := vault.SealSessionVault(f.r.localKey, db.LocalSessionId, vault.SessionVault{
-		DeviceId:     "dev-a",
-		Devices: []vault.DeviceEntry{{Id: "dev-guest", Record: recGuest, UpdatedAt: nowText}},
+		DeviceId: "dev-a",
+		Devices:  []vault.DeviceEntry{{Id: "dev-guest", Record: recGuest, UpdatedAt: nowText}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1215,8 +1230,8 @@ func TestMigrateLocalDevicePoolStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealedSv2, err := vault.SealSessionVault(f2.r.localKey, db.LocalSessionId, vault.SessionVault{
-		DeviceId:     "dev-guest-old",
-		Devices: []vault.DeviceEntry{{Id: "dev-guest-old", Record: recCollideOld, UpdatedAt: "2026-12-25T10:00:00Z"}},
+		DeviceId: "dev-guest-old",
+		Devices:  []vault.DeviceEntry{{Id: "dev-guest-old", Record: recCollideOld, UpdatedAt: "2026-12-25T10:00:00Z"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1529,8 +1544,8 @@ func seedLocalSession(t *testing.T, s *db.Db, w *Workspace, localKey []byte, coo
 		t.Fatal(err)
 	}
 	sealedSv, err := vault.SealSessionVault(localKey, w.Id, vault.SessionVault{
-		DeviceId:     devId,
-		Devices: []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
+		DeviceId: devId,
+		Devices:  []vault.DeviceEntry{{Id: devId, Record: rec, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}},
 		Auth: &vault.AuthState{
 			PasswordToken: "synthetic-token",
 			Login:         "alice@example.com",

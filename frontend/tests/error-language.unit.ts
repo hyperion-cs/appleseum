@@ -120,6 +120,17 @@ test('rejected virtual device points users to Settings in both languages', () =>
       message.value,
       'Apple rejected the sign-in device (possibly due to too many attempts or the virtual profile settings). Try again later and/or use another profile in "Settings".',
     )
+    code.value = 'apple_sign_in_not_completed'
+    assert.equal(
+      message.value,
+      'Apple refused the sign-in attempt. Try again later or use another virtual device in "Settings".',
+    )
+    language.value = 'ru'
+    assert.equal(
+      message.value,
+      'Apple отклонила попытку входа. Попробуйте позже или используйте другое виртуальное устройство в "Настройках".',
+    )
+    language.value = 'en'
     code.value = 'apple_account_locked'
     assert.equal(
       message.value,

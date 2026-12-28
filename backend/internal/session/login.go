@@ -32,8 +32,6 @@ type loginStage struct {
 	deviceId          string
 	candidateAnch     string
 	candidateInnerKey []byte
-	baseHasIdms       bool
-	baseIdmsGen       int
 	login             string
 	loginHash         []byte
 	avOuterKey        []byte
@@ -340,8 +338,6 @@ func (w *Workspace) prepareStage(ctx context.Context, login string, remember boo
 		return nil, err
 	}
 
-	st.baseHasIdms = len(baseRec.Idms) > 0
-	st.baseIdmsGen = baseRec.IdmsGeneration
 	onSave := func(rec applekit.DeviceRecord) error {
 		return w.saveStagedDevice(st, rec)
 	}
@@ -394,7 +390,7 @@ func (w *Workspace) saveStagedDevice(st *loginStage, rec applekit.DeviceRecord) 
 		w.mu.Unlock()
 		return nil
 	case stageAccount:
-		if len(rec.Idms) == 0 || (st.baseHasIdms && st.baseIdmsGen >= rec.IdmsGeneration) {
+		if len(rec.Idms) == 0 || st.store.idmsMatches(rec) {
 			return nil
 		}
 		bgCtx := context.WithoutCancel(w.ctx)
@@ -413,30 +409,18 @@ func (w *Workspace) saveStagedDevice(st *loginStage, rec applekit.DeviceRecord) 
 			}
 			defer av.Clear()
 			if !mergeStagedDeviceIdms(av.Devices, st.deviceId, rec) {
-				st.baseHasIdms = true
-				st.baseIdmsGen = rec.IdmsGeneration
 				return nil
 			}
-			if err := w.saveAccountVault(bgCtx, st.candidateAnch, st.candidateInnerKey, av); err != nil {
-				return err
-			}
-			st.baseHasIdms = true
-			st.baseIdmsGen = rec.IdmsGeneration
-			return nil
+			return w.saveAccountVault(bgCtx, st.candidateAnch, st.candidateInnerKey, av)
 		}
 		sessionKey := w.sessionKey()
 		defer clear(sessionKey)
 		if len(sessionKey) != vault.KeySize {
 			return fault.SessionKeyRequired
 		}
-		if err := w.editSessionVault(bgCtx, sessionKey, func(sv *vault.SessionVault) (bool, error) {
+		return w.editSessionVault(bgCtx, sessionKey, func(sv *vault.SessionVault) (bool, error) {
 			return mergeStagedDeviceIdms(sv.Devices, st.deviceId, rec), nil
-		}); err != nil {
-			return err
-		}
-		st.baseHasIdms = true
-		st.baseIdmsGen = rec.IdmsGeneration
-		return nil
+		})
 	case stageGuest:
 		sessionKey := w.sessionKey()
 		defer clear(sessionKey)

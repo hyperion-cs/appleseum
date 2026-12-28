@@ -101,6 +101,8 @@ func NewLoginError(stage string, err error) *LoginError {
 			result.Reason = "device_provisioning_rejected"
 		case stage == "grandslam" && (status.Code == -29_004 || status.ServerStatus == deviceRejectedStatus):
 			result.Reason = "device_rejected"
+		case stage == "grandslam" && errors.Is(err, grandslam.ErrSignInNotCompleted):
+			result.Reason = "sign_in_not_completed"
 		case stage == "grandslam" && (status.Code == -20_970 || status.Code == -20_101):
 			result.Reason = "account_credentials_rejected"
 		case stage == "grandslam" && errors.Is(err, grandslam.ErrPasswordRejected):

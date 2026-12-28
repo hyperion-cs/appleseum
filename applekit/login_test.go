@@ -813,6 +813,93 @@ func TestAuthenticatorInitialProvisioningRetriesAndSavesOnlyAcceptedIdms(t *test
 	})
 }
 
+func TestAuthenticatorReprovisionsStaleIdmsOn22410(t *testing.T) {
+	fixture := testfixture.Load(t)
+	oldIdms := append([]byte("IDM1"), fixture.Idms.Record...)
+	reject22410 := &configurator.StageError{
+		Stage: "grandslam",
+		Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: -22_410, ServerStatus: 200}},
+	}
+	reject29004 := &configurator.StageError{
+		Stage: "grandslam",
+		Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: -29_004, ServerStatus: 433}},
+	}
+	preprovisionedStore := func() *recordingDeviceStore {
+		return &recordingDeviceStore{
+			has: true,
+			record: DeviceRecord{
+				Uuid:           fixture.Uuid,
+				LocalUser:      strings.Repeat("A", 64),
+				IdmsGeneration: idmsProvisioningGeneration,
+				Idms:           bytes.Clone(oldIdms),
+				Routing:        7,
+				Settings:       DefDeviceSettings(),
+			},
+		}
+	}
+
+	t.Run("reprovisions once and persists new Idms", func(t *testing.T) {
+		store := preprovisionedStore()
+		a, flowCalls, slept := newInitialProvisioningTestAuth(t, store, fixture, []error{reject22410}, true)
+		_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		if !errors.Is(err, ErrTwoFactorRequired) {
+			t.Fatalf("expected ErrTwoFactorRequired, got %v", err)
+		}
+		if *flowCalls != 2 || len(*slept) != 0 {
+			t.Fatalf("flowCalls=%d slept=%d, want 2 and 0", *flowCalls, len(*slept))
+		}
+		wantIdms := syntheticProvisionedIdms(t, fixture, 2)
+		if len(store.saves) != 1 || !bytes.Equal(store.record.Idms, wantIdms) || store.record.IdmsGeneration != idmsProvisioningGeneration || store.record.Routing != 1_002 {
+			t.Fatalf("unexpected persisted Idms: saves=%d gen=%d routing=%d equal=%v", len(store.saves), store.record.IdmsGeneration, store.record.Routing, bytes.Equal(store.record.Idms, wantIdms))
+		}
+	})
+
+	t.Run("does not loop on repeated 22410 and leaves stale Idms cleared", func(t *testing.T) {
+		store := preprovisionedStore()
+		a, flowCalls, _ := newInitialProvisioningTestAuth(t, store, fixture, []error{reject22410, reject22410, reject22410, reject22410, reject22410}, false)
+		_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		var diagnostic *LoginError
+		if !errors.As(err, &diagnostic) || diagnostic.Failure != "-22410" || ClassifyLoginError(err) != LoginSignInNotCompleted {
+			t.Fatalf("expected LoginSignInNotCompleted -22410, got %v (class=%v)", err, ClassifyLoginError(err))
+		}
+		if *flowCalls != 2 || len(store.saves) != 0 {
+			t.Fatalf("flowCalls=%d saves=%d, want 2 and 0", *flowCalls, len(store.saves))
+		}
+		if len(a.state.Idms) != 0 || a.state.IdmsGeneration != 0 {
+			t.Fatalf("stale Idms not cleared: len=%d gen=%d", len(a.state.Idms), a.state.IdmsGeneration)
+		}
+	})
+
+	t.Run("allows standard 29004 retries during reprovisioning", func(t *testing.T) {
+		store := preprovisionedStore()
+		a, flowCalls, slept := newInitialProvisioningTestAuth(t, store, fixture, []error{reject22410, reject29004}, true)
+		_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		if !errors.Is(err, ErrTwoFactorRequired) {
+			t.Fatalf("expected ErrTwoFactorRequired, got %v", err)
+		}
+		if *flowCalls != 3 || len(*slept) != 1 {
+			t.Fatalf("flowCalls=%d slept=%d, want 3 and 1", *flowCalls, len(*slept))
+		}
+		wantIdms := syntheticProvisionedIdms(t, fixture, 3)
+		if !bytes.Equal(store.record.Idms, wantIdms) || store.record.Routing != 1_003 {
+			t.Fatalf("unexpected persisted Idms: routing=%d equal=%v", store.record.Routing, bytes.Equal(store.record.Idms, wantIdms))
+		}
+	})
+
+	t.Run("fresh unprovisioned device does not retry on 22410", func(t *testing.T) {
+		store := &recordingDeviceStore{}
+		a, flowCalls, _ := newInitialProvisioningTestAuth(t, store, fixture, []error{reject22410, reject22410, reject22410}, false)
+		_, err := a.SignIn(context.Background(), "person@example.invalid", "pw", "")
+		var diagnostic *LoginError
+		if !errors.As(err, &diagnostic) || diagnostic.Failure != "-22410" || ClassifyLoginError(err) != LoginSignInNotCompleted {
+			t.Fatalf("expected LoginSignInNotCompleted -22410, got %v (class=%v)", err, ClassifyLoginError(err))
+		}
+		if *flowCalls != 1 || len(store.record.Idms) != 0 || len(a.state.Idms) != 0 {
+			t.Fatalf("flowCalls=%d savedIdmsLen=%d idmsLen=%d, want 1, 0, 0", *flowCalls, len(store.record.Idms), len(a.state.Idms))
+		}
+	})
+}
+
 type closeIdleSpyTransport struct {
 	closed int
 }

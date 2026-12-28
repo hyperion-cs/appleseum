@@ -20,6 +20,7 @@ const (
 	LoginResponseUnexpected
 	LoginDenied
 	LoginDeviceRejected
+	LoginSignInNotCompleted
 	LoginAccountLocked
 	LoginAccountSetupRequired
 )
@@ -77,6 +78,8 @@ func ClassifyLoginError(err error) LoginFailure {
 		return LoginDeviceVerificationRequired
 	case "device_rejected":
 		return LoginDeviceRejected
+	case "sign_in_not_completed":
+		return LoginSignInNotCompleted
 	case "account_locked":
 		return LoginAccountLocked
 	case "account_setup_required":

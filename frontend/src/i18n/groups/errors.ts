@@ -45,6 +45,8 @@ export const ru = {
       'Apple не удалось проверить устройство для входа. Это не означает, что пароль неверный. Повторите попытку позже.',
     apple_device_rejected:
       'Apple отклонила устройство для входа (возможно, из-за частых попыток или параметров виртуального профиля). Попробуйте позже и/или используйте другой профиль в "Настройках".',
+    apple_sign_in_not_completed:
+      'Apple отклонила попытку входа. Попробуйте позже или используйте другое виртуальное устройство в "Настройках".',
     apple_account_locked:
       'Apple временно ограничила вход в этот аккаунт. Разблокируйте его на iforgot.apple.com и попробуйте снова.',
     apple_account_setup_required:
@@ -170,6 +172,8 @@ export const en: typeof ru = {
       'Apple could not verify the device for sign-in. This does not mean the password is incorrect. Try again later.',
     apple_device_rejected:
       'Apple rejected the sign-in device (possibly due to too many attempts or the virtual profile settings). Try again later and/or use another profile in "Settings".',
+    apple_sign_in_not_completed:
+      'Apple refused the sign-in attempt. Try again later or use another virtual device in "Settings".',
     apple_account_locked:
       'Apple temporarily locked sign-in for this account. Unlock it at iforgot.apple.com and try again.',
     apple_account_setup_required:

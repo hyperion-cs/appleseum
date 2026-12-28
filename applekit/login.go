@@ -141,7 +141,7 @@ func (a *Authenticator) isProvisioned() bool {
 	return a.state != nil && len(a.state.Idms) > 0 && a.state.IdmsGeneration == idmsProvisioningGeneration
 }
 
-func (a *Authenticator) clearFreshIdms() {
+func (a *Authenticator) clearIdms() {
 	if a.state == nil {
 		return
 	}
@@ -186,16 +186,36 @@ func (a *Authenticator) prepareFlow(ctx context.Context, client *http.Client) (l
 }
 
 func (a *Authenticator) authenticatePassword(ctx context.Context, appleId, password string) (loginFlow, configurator.Authentication, string, error) {
-	alreadyProvisioned := a.isProvisioned()
-	maxAttempts := 1
-	if !alreadyProvisioned {
-		maxAttempts = maxInitialProvisioningAttempts
+	if a.isProvisioned() {
+		flow, result, stage, err := a.authenticateWithIdms(ctx, appleId, password)
+		if err == nil || ctx.Err() != nil || stage != "grandslam" || !errors.Is(err, grandslam.ErrSignInNotCompleted) {
+			return flow, result, stage, err
+		}
+		a.clearIdms()
 	}
+	return a.provisionAndAuthenticate(ctx, appleId, password)
+}
+
+func (a *Authenticator) authenticateWithIdms(ctx context.Context, appleId, password string) (loginFlow, configurator.Authentication, string, error) {
+	httpClient := storekit.NewSessionHttpClientWithTransport(a.transport)
+	a.transport = httpClient.Transport
+	flow, err := a.newFlow(ctx, httpClient)
+	if err != nil {
+		return nil, configurator.Authentication{}, "idms_provisioning", err
+	}
+	result, authErr := flow.AuthenticatePassword(ctx, appleId, password)
+	if authErr != nil {
+		return nil, configurator.Authentication{}, "grandslam", authErr
+	}
+	return flow, result, "grandslam", nil
+}
+
+func (a *Authenticator) provisionAndAuthenticate(ctx context.Context, appleId, password string) (loginFlow, configurator.Authentication, string, error) {
 	sleep := a.sleep
 	if sleep == nil {
 		sleep = sleepContext
 	}
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := 0; attempt < maxInitialProvisioningAttempts; attempt++ {
 		if attempt > 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, configurator.Authentication{}, "idms_provisioning", err
@@ -203,15 +223,11 @@ func (a *Authenticator) authenticatePassword(ctx context.Context, appleId, passw
 		}
 		httpClient := storekit.NewSessionHttpClientWithTransport(a.transport)
 		a.transport = httpClient.Transport
-		if !alreadyProvisioned {
-			httpClient.CloseIdleConnections()
-		}
+		httpClient.CloseIdleConnections()
 		flow, err := a.newFlow(ctx, httpClient)
 		if err != nil {
-			if !alreadyProvisioned {
-				a.clearFreshIdms()
-			}
-			if !alreadyProvisioned && isTransientProvisioningStatus(err) && attempt+1 < maxAttempts {
+			a.clearIdms()
+			if isTransientProvisioningStatus(err) && attempt+1 < maxInitialProvisioningAttempts {
 				if sleepErr := sleep(ctx, randomBackoff(initialProvisioning503Min, initialProvisioning503Max)); sleepErr != nil {
 					return nil, configurator.Authentication{}, "idms_provisioning", sleepErr
 				}
@@ -220,9 +236,9 @@ func (a *Authenticator) authenticatePassword(ctx context.Context, appleId, passw
 			return nil, configurator.Authentication{}, "idms_provisioning", err
 		}
 		result, authErr := flow.AuthenticatePassword(ctx, appleId, password)
-		if !alreadyProvisioned && isInitialProvisioningRejection(authErr) {
-			a.clearFreshIdms()
-			if attempt+1 < maxAttempts {
+		if isInitialProvisioningRejection(authErr) {
+			a.clearIdms()
+			if attempt+1 < maxInitialProvisioningAttempts {
 				if sleepErr := sleep(ctx, randomBackoff(initialProvisioningRetryMin, initialProvisioningRetryMax)); sleepErr != nil {
 					return nil, configurator.Authentication{}, "grandslam", sleepErr
 				}
@@ -230,17 +246,15 @@ func (a *Authenticator) authenticatePassword(ctx context.Context, appleId, passw
 			}
 			return nil, configurator.Authentication{}, "grandslam", authErr
 		}
-		if !alreadyProvisioned {
-			if authErr == nil || errors.Is(authErr, ErrPasswordRejected) || errors.Is(authErr, ErrCredentialsRejected) || errors.Is(authErr, ErrAccountLocked) {
-				if a.isProvisioned() {
-					if saveErr := saveInstallation(a.options.Store, a.state); saveErr != nil {
-						a.clearFreshIdms()
-						return nil, configurator.Authentication{}, "device_storage", storekit.NewLoginError("device_storage", saveErr)
-					}
+		if authErr == nil || errors.Is(authErr, ErrPasswordRejected) || errors.Is(authErr, ErrCredentialsRejected) || errors.Is(authErr, ErrAccountLocked) {
+			if a.isProvisioned() {
+				if saveErr := saveInstallation(a.options.Store, a.state); saveErr != nil {
+					a.clearIdms()
+					return nil, configurator.Authentication{}, "device_storage", storekit.NewLoginError("device_storage", saveErr)
 				}
-			} else {
-				a.clearFreshIdms()
 			}
+		} else {
+			a.clearIdms()
 		}
 		if authErr != nil {
 			return nil, configurator.Authentication{}, "grandslam", authErr
