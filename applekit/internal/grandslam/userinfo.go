@@ -2,8 +2,6 @@ package grandslam
 
 import (
 	"context"
-	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -19,10 +17,8 @@ const (
 // FetchUserInfo queries GrandSlam fetchUserInfo using the account's heartbeat token
 // and returns deduplicated sign-in identifiers (excluding recovery/2FA phones and forwardTo).
 func (s Service) FetchUserInfo(ctx context.Context, adsid, hbToken string, cpd map[string]any) ([]string, error) {
-	if s.Http == nil ||
-		strings.TrimSpace(adsid) == "" || len(adsid) > 1_024 || strings.Contains(adsid, ":") ||
-		strings.TrimSpace(hbToken) == "" || len(hbToken) > 16_384 {
-		return nil, errors.New("grandslam: HTTP client, adsid and heartbeat token required")
+	if err := s.validateHeartbeat(adsid, hbToken); err != nil {
+		return nil, err
 	}
 	reqCtx := httpx.WithOperation(httpx.WithProfile(ctx, httpx.AuthKit), "grandslam_userinfo")
 	headers, err := s.authKitHeaders(reqCtx, cpd)
@@ -30,47 +26,29 @@ func (s Service) FetchUserInfo(ctx context.Context, adsid, hbToken string, cpd m
 		return nil, err
 	}
 	httpx.DelHeader(headers, "Content-Type")
-	httpx.SetHeader(headers, "X-Apple-HB-Token", base64.StdEncoding.EncodeToString([]byte(adsid+":"+hbToken)))
-	httpx.SetHeader(headers, "X-Apple-I-UrlSwitch-Info", base64.StdEncoding.EncodeToString([]byte(adsid+":fetchUserInfo")))
-
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fetchUserInfoEndpoint, nil)
+	statusCode, raw, err := s.doHeartbeatRequest(reqCtx, http.MethodGet, fetchUserInfoEndpoint, "fetchUserInfo", adsid, hbToken, headers, nil, "fetchUserInfo")
 	if err != nil {
 		return nil, err
-	}
-	req.Header = headers
-	resp, err := httpx.NoRedirect(s.Http).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("grandslam: fetchUserInfo: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, err := httpx.ReadResponseBody(resp, maxServiceBody)
-	if err != nil {
-		return nil, fmt.Errorf("grandslam: read userinfo response: %w", err)
 	}
 	defer clear(raw)
 
 	var doc struct {
-		Ec     *int64 `plist:"ec"`
-		Status *struct {
-			Ec *int64 `plist:"ec"`
-		} `plist:"Status"`
-		PrimaryEmail    string   `plist:"primaryEmail"`
-		AccountName     string   `plist:"accountName"`
-		ReachableEmails []string `plist:"reachableEmails"`
-		AccountAliases  []string `plist:"accountAliases"`
-		LoginHandles    []string `plist:"loginHandles"`
+		Ec              *int64         `plist:"ec"`
+		Status          *gsErrorStatus `plist:"Status"`
+		PrimaryEmail    string         `plist:"primaryEmail"`
+		AccountName     string         `plist:"accountName"`
+		ReachableEmails []string       `plist:"reachableEmails"`
+		AccountAliases  []string       `plist:"accountAliases"`
+		LoginHandles    []string       `plist:"loginHandles"`
 	}
 	_, decodeErr := plistutil.Unmarshal(raw, &doc)
 	if decodeErr == nil {
-		if doc.Status != nil && doc.Status.Ec != nil && *doc.Status.Ec != 0 {
-			return nil, &StatusError{HttpStatus: resp.StatusCode, Status: Status{Code: *doc.Status.Ec}}
-		}
-		if doc.Ec != nil && *doc.Ec != 0 {
-			return nil, &StatusError{HttpStatus: resp.StatusCode, Status: Status{Code: *doc.Ec}}
+		if code := gsErrorCode(doc.Status, doc.Ec); code != 0 {
+			return nil, &StatusError{HttpStatus: statusCode, Status: Status{Code: code}}
 		}
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &HttpError{StatusCode: resp.StatusCode}
+	if statusCode != http.StatusOK {
+		return nil, &HttpError{StatusCode: statusCode}
 	}
 	if decodeErr != nil {
 		return nil, &httpx.DiagnosticError{

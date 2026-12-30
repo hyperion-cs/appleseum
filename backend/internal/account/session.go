@@ -75,6 +75,18 @@ type LoginHandlesSource interface {
 	TakeLoginHandlesFetcher(session Session) LoginHandlesFetcher
 }
 
+// HeartbeatSource is optionally implemented by Apple backends that expose
+// GrandSlam heartbeat credentials captured during sign-in.
+type HeartbeatSource interface {
+	HeartbeatCredentials(session Session) applekit.HeartbeatCredentials
+}
+
+// DeviceNameReporter is optionally implemented by Apple backends that support
+// reporting or renaming a virtual device via GrandSlam postdata.
+type DeviceNameReporter interface {
+	ReportDeviceName(ctx context.Context, device *applekit.Authenticator, creds applekit.HeartbeatCredentials, machineName string) (string, int64, error)
+}
+
 // AppleKit talks to Apple.
 type AppleKit struct{}
 
@@ -118,6 +130,18 @@ func (AppleKit) TakeLoginHandlesFetcher(session Session) LoginHandlesFetcher {
 		return nil
 	}
 	return f
+}
+
+func (AppleKit) HeartbeatCredentials(session Session) applekit.HeartbeatCredentials {
+	client, ok := session.(*applekit.Client)
+	if !ok {
+		return applekit.HeartbeatCredentials{}
+	}
+	return client.HeartbeatCredentials()
+}
+
+func (AppleKit) ReportDeviceName(ctx context.Context, device *applekit.Authenticator, creds applekit.HeartbeatCredentials, machineName string) (string, int64, error) {
+	return device.ReportDeviceName(ctx, creds, machineName)
 }
 
 // Register saves what a live session changed in its device's registration.

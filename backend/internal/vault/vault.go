@@ -79,6 +79,8 @@ type AuthState struct {
 	Logins        []string
 	Name          string
 	Dsid          string
+	Adsid         string
+	HbToken       string
 	AccountAnch   string
 	AvInnerKey    []byte
 	Ephemeral     bool
@@ -97,6 +99,8 @@ func (a *AuthState) Clear() {
 	a.Logins = nil
 	a.Name = ""
 	a.Dsid = ""
+	a.Adsid = ""
+	a.HbToken = ""
 	a.AccountAnch = ""
 	clear(a.AvInnerKey)
 	a.AvInnerKey = nil

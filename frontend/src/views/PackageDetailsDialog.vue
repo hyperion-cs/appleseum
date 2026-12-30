@@ -531,7 +531,7 @@ const canAddBindKey = computed(() =>
         <p class="muted mimicry-note mimicry-note-tight">{{ t.storeProductMimicryNote }}</p>
       </template>
       <ModalAppHeader v-else :icon="currentBundleIcon">
-        <form v-if="editingName" class="details-name-form" @submit.prevent="saveRename">
+        <form v-if="editingName" class="inline-rename-form" @submit.prevent="saveRename">
           <input
             ref="nameInputRef"
             v-model="nameDraft"
@@ -568,7 +568,7 @@ const canAddBindKey = computed(() =>
             <button
               v-if="details.canRename"
               type="button"
-              class="icon-button details-rename-btn"
+              class="icon-button inline-rename-btn"
               :disabled="actionBusy || loading"
               :aria-label="t.detailsRenameApp"
               :title="t.detailsRenameApp"
@@ -877,26 +877,6 @@ const canAddBindKey = computed(() =>
 .details-app-title-row strong {
   font-size: var(--sm);
   overflow-wrap: anywhere;
-}
-.details-rename-btn {
-  min-height: 28px;
-  min-width: 28px;
-  padding: 4px;
-}
-.details-name-form {
-  display: flex;
-  align-items: center;
-  gap: var(--s1);
-  margin-top: 0;
-  min-width: 0;
-}
-.details-name-form input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: var(--control);
-  margin-top: 0;
-  padding: var(--s2) var(--s3);
-  border-radius: var(--r2);
 }
 .details-original-name {
   font-size: var(--xs);

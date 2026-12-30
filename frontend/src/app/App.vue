@@ -143,6 +143,20 @@ watch(rawLogAllowed, (allowed) => {
   }
 })
 
+const loginDialogError = computed(
+  () => session.actionError || (route.name === 'login' ? session.authError : ''),
+)
+
+function closeLoginDialogError() {
+  if (session.actionError) session.actionError = ''
+  else session.dismissAuthError()
+}
+
+async function requireSignIn() {
+  await session.refresh()
+  if (!session.authenticated) await router.replace({ name: 'login' })
+}
+
 function requestLogout() {
   session.actionError = ''
   confirmingLogout.value = !session.busy && session.signedIn
@@ -260,6 +274,7 @@ onScopeDispose(
           },
         }"
         @changed="session.deviceChanged"
+        @reauth="requireSignIn"
       />
       <DebugView
         v-else-if="session.current.mode.debug && route.name === 'debug'"
@@ -322,9 +337,9 @@ onScopeDispose(
       <a :href="repositoryUrl" target="_blank" rel="noopener noreferrer">GitHub</a>
     </footer>
     <MessageDialog
-      v-if="session.actionError && !confirmingLogout"
-      :code="session.actionError"
-      @close="session.actionError = ''"
+      v-if="loginDialogError && !confirmingLogout"
+      :code="loginDialogError"
+      @close="closeLoginDialogError"
     />
     <ConfirmDialog
       v-if="confirmingLogout"

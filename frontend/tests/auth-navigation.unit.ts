@@ -247,3 +247,50 @@ test('store-admin is accessible before and after login only when enabled and not
     stop()
   }
 })
+
+test('redirecting from settings to login returns to settings once, then resets to catalog', async () => {
+  const { router, authenticated, stop } = await setup('/settings', false, true)
+  try {
+    authenticated.value = false
+    await router.replace('/login')
+    assert.equal(router.currentRoute.value.name, 'login')
+    let arrived = nextNavigation(router)
+    authenticated.value = true
+    assert.equal(await arrived, 'settings')
+
+    authenticated.value = false
+    await router.replace('/login')
+    assert.equal(router.currentRoute.value.name, 'login')
+    // Second redirect from settings still returns to settings.
+    arrived = nextNavigation(router)
+    authenticated.value = true
+    assert.equal(await arrived, 'settings')
+
+    // A later direct /login visit (not from settings) falls back to catalog.
+    await router.push('/downloads')
+    arrived = nextNavigation(router)
+    authenticated.value = false
+    assert.equal(await arrived, 'login')
+    arrived = nextNavigation(router)
+    authenticated.value = true
+    assert.equal(await arrived, 'library')
+
+    // After signing in from settings, a direct /login when signed out goes to catalog.
+    await router.push('/settings')
+    authenticated.value = false
+    await router.replace('/login')
+    assert.equal(router.currentRoute.value.name, 'login')
+    arrived = nextNavigation(router)
+    authenticated.value = true
+    assert.equal(await arrived, 'settings')
+    authenticated.value = false
+    await router.push('/available')
+    await router.replace('/login')
+    assert.equal(router.currentRoute.value.name, 'login')
+    arrived = nextNavigation(router)
+    authenticated.value = true
+    assert.equal(await arrived, 'catalog')
+  } finally {
+    stop()
+  }
+})

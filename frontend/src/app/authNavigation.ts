@@ -11,7 +11,7 @@ type NavigationAccess = {
 }
 
 export function installAuthNavigation(router: Router, access: () => NavigationAccess | null) {
-  let destination: 'catalog' | 'library' | 'profile' = 'catalog'
+  let destination: 'catalog' | 'library' | 'profile' | 'settings' = 'catalog'
 
   function redirect(name: RouteRecordName | null | undefined) {
     const user = access()
@@ -33,10 +33,19 @@ export function installAuthNavigation(router: Router, access: () => NavigationAc
       if (name === 'catalog' || name === 'library' || name === 'profile') destination = name
       return { name: user.public ? 'login' : 'catalog' }
     }
-    if (signedIn && name === 'login') return { name: destination }
+    if (signedIn && name === 'login') {
+      const target = destination === 'settings' && !admin ? home : destination
+      if (destination === 'settings') destination = 'catalog'
+      return { name: target }
+    }
   }
 
-  const removeGuard = router.beforeEach((to) => redirect(to.name))
+  const removeGuard = router.beforeEach((to, from) => {
+    if (to.name === 'login' && !to.redirectedFrom && from.name === 'settings' && access()?.admin) {
+      destination = 'settings'
+    }
+    return redirect(to.name)
+  })
   const stopWatching = watch(
     access,
     () => {

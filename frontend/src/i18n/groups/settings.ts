@@ -18,8 +18,14 @@ export const ru = {
   deviceSerialNumberHelp:
     'Серийный номер виртуального устройства для запросов к Apple. Вычисляется из ID устройства и не меняется.',
   deviceName: 'Имя устройства',
-  deviceNameHelp:
-    'Имя виртуального устройства при авторизации машины. Генерируется автоматически из ID устройства.',
+  deviceSettingsHeading: 'Параметры устройства',
+  deviceRename: 'Переименовать устройство',
+  deviceRenameHint: 'Переименование доступно после входа с этим устройством',
+  deviceRenameSave: 'Сохранить имя',
+  deviceRenameFailedTitle: 'Не удалось переименовать устройство',
+  deviceRenameReauthTitle: 'Требуется повторный вход',
+  deviceRenameReauthMessage:
+    'Имя не изменилось: нужно заново войти в аккаунт. После этого вернитесь сюда и попробуйте ещё раз.',
   deviceModelHelp:
     'Аппаратная модель виртуального устройства. Выбирается случайно при создании; можно изменить только до первого входа с этим устройством.',
   deviceProvisioning: 'Активация в Apple',
@@ -120,8 +126,14 @@ export const en: typeof ru = {
   deviceSerialNumberHelp:
     'Serial number of the virtual device used in Apple requests. Derived from the device ID and does not change.',
   deviceName: 'Device name',
-  deviceNameHelp:
-    'Name of the virtual device used during machine authorization. Generated automatically from the device ID.',
+  deviceSettingsHeading: 'Device settings',
+  deviceRename: 'Rename device',
+  deviceRenameHint: 'Renaming is available after signing in with this device',
+  deviceRenameSave: 'Save name',
+  deviceRenameFailedTitle: 'Could not rename device',
+  deviceRenameReauthTitle: 'Sign-in required',
+  deviceRenameReauthMessage:
+    'The name was not changed: you need to sign in to your account again. Afterward, return here and try again.',
   deviceModelHelp:
     'Hardware model of the virtual device. Chosen randomly on creation; editable only before the first sign-in with this device.',
   deviceProvisioning: 'Apple provisioning',

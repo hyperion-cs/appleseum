@@ -150,20 +150,20 @@ func TestDeviceSummaryProvisioning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := DeviceSummary(vault.DeviceEntry{Id: "d1", Record: base}, false, false).Provisioning; got != wire.DeviceProvisioningNone {
+	if got := DeviceSummary(vault.DeviceEntry{Id: "d1", Record: base}, false, false, false).Provisioning; got != wire.DeviceProvisioningNone {
 		t.Fatalf("unprovisioned = %q, want %q", got, wire.DeviceProvisioningNone)
 	}
 
 	idmsOnly := base
 	idmsOnly.IdmsGeneration = 2
 	idmsOnly.Idms = syntheticIdmsRecord()
-	if got := DeviceSummary(vault.DeviceEntry{Id: "d2", Record: idmsOnly}, false, false).Provisioning; got != wire.DeviceProvisioningIdms {
+	if got := DeviceSummary(vault.DeviceEntry{Id: "d2", Record: idmsOnly}, false, false, false).Provisioning; got != wire.DeviceProvisioningIdms {
 		t.Fatalf("idms only = %q, want %q", got, wire.DeviceProvisioningIdms)
 	}
 
 	full := idmsOnly
 	full.Amd = make([]byte, 64)
-	if got := DeviceSummary(vault.DeviceEntry{Id: "d3", Record: full}, false, false).Provisioning; got != wire.DeviceProvisioningFull {
+	if got := DeviceSummary(vault.DeviceEntry{Id: "d3", Record: full}, false, false, false).Provisioning; got != wire.DeviceProvisioningFull {
 		t.Fatalf("idms+amd = %q, want %q", got, wire.DeviceProvisioningFull)
 	}
 }

@@ -144,11 +144,13 @@ export async function fakeApi(
       guid: '000000000000',
       serialNumber: 'G8W9K2M4P7',
       machineName: 'Orpheseum',
+      defMachineName: 'Orpheseum',
       modelName: modelNameOf(devicePlatform.model),
       settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
       updatedAt: '2026-10-25T10:00:00Z',
       current: true,
       modelLocked: signed,
+      canRename: signed,
       provisioning: signed ? 'full' : 'none',
     },
   ]
@@ -306,11 +308,13 @@ export async function fakeApi(
         guid: id.replaceAll('-', '').slice(0, 12).toUpperCase(),
         serialNumber: 'H2K4M6P8R9',
         machineName: 'Aureseum',
+        defMachineName: 'Aureseum',
         modelName: modelNameOf(devicePlatform.model),
         settings: { ...devicePlatform, locale: 'en-US', timeZone: 'UTC' },
         updatedAt: '2026-10-25T10:05:00Z',
         current: false,
         modelLocked: false,
+        canRename: false,
         provisioning: 'none',
       }
       virtualDevices = [created, ...virtualDevices]
@@ -362,11 +366,13 @@ export async function fakeApi(
             guid: uuid.replaceAll('-', '').slice(0, 12).toUpperCase(),
             serialNumber: 'J3L5N7Q9S2',
             machineName: 'Imported Mac',
+            defMachineName: 'Imported Mac',
             modelName: modelNameOf(entry.settings.model),
             settings: { ...entry.settings },
             updatedAt: '2026-10-25T10:06:00Z',
             current: false,
             modelLocked: false,
+            canRename: false,
             provisioning: 'none',
           }
           virtualDevices = [item, ...virtualDevices]

@@ -2,6 +2,7 @@ package applekit
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -54,6 +55,7 @@ type DeviceRecord struct {
 	Routing        uint64
 	Amd            []byte
 	Storefront     string
+	SyncedName     string
 	Settings       DeviceSettings
 }
 
@@ -77,11 +79,11 @@ func (s *installation) record() DeviceRecord {
 		settings = *s.Settings
 	}
 	settings = settings.withPlatformDefaults()
-	return DeviceRecord{s.Uuid, s.LocalUser, s.IdmsGeneration, s.Idms, s.Routing, s.Amd, s.Storefront, settings}
+	return DeviceRecord{s.Uuid, s.LocalUser, s.IdmsGeneration, s.Idms, s.Routing, s.Amd, s.Storefront, s.SyncedName, settings}
 }
 
 func installationFromRecord(d DeviceRecord) (*installation, error) {
-	return validateInstallation(&installation{Version: 1, Uuid: d.Uuid, LocalUser: d.LocalUser, IdmsGeneration: d.IdmsGeneration, Idms: d.Idms, Routing: d.Routing, Amd: d.Amd, Storefront: d.Storefront, Settings: &d.Settings})
+	return validateInstallation(&installation{Version: 1, Uuid: d.Uuid, LocalUser: d.LocalUser, IdmsGeneration: d.IdmsGeneration, Idms: d.Idms, Routing: d.Routing, Amd: d.Amd, Storefront: d.Storefront, SyncedName: d.SyncedName, Settings: &d.Settings})
 }
 
 func ValidateDeviceRecord(d DeviceRecord) error {
@@ -117,6 +119,7 @@ type installation struct {
 	Routing        uint64
 	Amd            []byte `json:"AMD"`
 	Storefront     string
+	SyncedName     string          `json:"SyncedName,omitempty"`
 	Settings       *DeviceSettings `json:",omitempty"`
 	idms           *adi.Idms       // immutable parsed state; never serialized
 }
@@ -163,6 +166,9 @@ func validateInstallation(s *installation) (*installation, error) {
 	}
 	if _, err := hex.DecodeString(s.LocalUser); err != nil {
 		return nil, errors.New("invalid Apple installation local user")
+	}
+	if s.SyncedName != "" && !ValidDeviceName(s.SyncedName) {
+		return nil, errors.New("invalid Apple device name")
 	}
 	if s.Settings != nil {
 		if err := s.Settings.validate(); err != nil {
@@ -214,6 +220,16 @@ func (s *installation) deviceId() string {
 func (s *installation) guid() string { return strings.ToUpper(hex.EncodeToString(s.Uuid[:6])) }
 
 func (s *installation) serialNumber() string { return storekit.DeviceSerialNumber(s.guid()) }
+
+func (s *installation) machineName() string { return cmp.Or(s.SyncedName, deviceMachineName(s.Uuid)) }
+
+func (s *installation) pushToken() string {
+	var input [len("ptkn:") + len(s.Uuid)]byte
+	copy(input[:], "ptkn:")
+	copy(input[len("ptkn:"):], s.Uuid[:])
+	digest := sha256.Sum256(input[:])
+	return strings.ToUpper(hex.EncodeToString(digest[:]))
+}
 
 func (s *installation) amdProvider() (*adi.Amd, error) {
 	if len(s.Amd) > 0 {

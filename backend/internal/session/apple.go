@@ -45,10 +45,32 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 	if !errors.Is(err, applekit.ErrSessionExpired) || ctx.Err() != nil {
 		return err
 	}
+	if reauthErr := w.trySilentReauth(ctx, err); reauthErr != nil {
+		return reauthErr
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err = w.performWithAuth(ctx, action); errors.Is(err, applekit.ErrSessionExpired) {
+		rawlog.Log("auth reauth code=%s still_expired=true error=%s", fault.ReauthenticationFailed, rawlog.Error(err))
+		w.mu.Lock()
+		w.login.required, w.login.err = true, fault.ReauthenticationFailed
+		w.mu.Unlock()
+		return fault.ReauthenticationFailed
+	}
+	if err == nil {
+		rawlog.Log("auth reauth code=none still_expired=false error=none")
+	} else {
+		rawlog.Log("auth reauth code=%s still_expired=false error=%s", fault.Of(err), rawlog.Error(err))
+	}
+	return err
+}
+
+func (w *Workspace) trySilentReauth(ctx context.Context, triggerErr error) error {
 	var known account.Identity
 	w.mu.Lock()
-	login = w.login
-	hasIdentity = w.identity != nil
+	login := w.login
+	hasIdentity := w.identity != nil
 	if hasIdentity {
 		known = *w.identity
 		known.AvInnerKey = w.innerKeyFor(w.identity.AvInnerKey)
@@ -59,7 +81,7 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		return context.Canceled
 	}
 	if login.required || login.busy || time.Now().Before(login.retryAfter) {
-		rawlog.Log("auth reauth skipped required=%t busy=%t throttled=%t error=%s", login.required, login.busy, time.Now().Before(login.retryAfter), rawlog.Error(err))
+		rawlog.Log("auth reauth skipped required=%t busy=%t throttled=%t error=%s", login.required, login.busy, time.Now().Before(login.retryAfter), rawlog.Error(triggerErr))
 		return cmp.Or(login.err, fault.AppleUnavailable)
 	}
 	password, e := w.rememberedPassword(ctx)
@@ -68,10 +90,10 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		return fault.Of(e)
 	}
 	if password == "" {
-		rawlog.Log("auth reauth triggered has_password=false error=%s", rawlog.Error(err))
-		return err
+		rawlog.Log("auth reauth triggered has_password=false error=%s", rawlog.Error(triggerErr))
+		return triggerErr
 	}
-	rawlog.Log("auth reauth triggered has_password=true error=%s", rawlog.Error(err))
+	rawlog.Log("auth reauth triggered has_password=true error=%s", rawlog.Error(triggerErr))
 	endReauth := rawlog.Begin("auth reauth")
 	w.setReauth(true)
 	defer w.setReauth(false)
@@ -90,22 +112,7 @@ func (w *Workspace) callWithAuth(ctx context.Context, action func(*applekit.Auth
 		}
 		return code
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err = w.performWithAuth(ctx, action); errors.Is(err, applekit.ErrSessionExpired) {
-		rawlog.Log("auth reauth code=%s still_expired=true error=%s", fault.ReauthenticationFailed, rawlog.Error(err))
-		w.mu.Lock()
-		w.login.required, w.login.err = true, fault.ReauthenticationFailed
-		w.mu.Unlock()
-		return fault.ReauthenticationFailed
-	}
-	if err == nil {
-		rawlog.Log("auth reauth code=none still_expired=false error=none")
-	} else {
-		rawlog.Log("auth reauth code=%s still_expired=false error=%s", fault.Of(err), rawlog.Error(err))
-	}
-	return err
+	return nil
 }
 
 func (w *Workspace) setReauth(busy bool) {

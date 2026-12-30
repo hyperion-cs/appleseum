@@ -53,8 +53,9 @@ type Account struct {
 }
 
 type Client struct {
-	s  *storekit.Session
-	hb *UserInfoFetcher
+	s       *storekit.Session
+	hb      *UserInfoFetcher
+	hbCreds HeartbeatCredentials
 }
 
 func SignIn(ctx context.Context, appleId, password string) (*Client, error) {

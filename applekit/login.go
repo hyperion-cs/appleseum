@@ -369,7 +369,11 @@ func (a *Authenticator) SignIn(ctx context.Context, appleId, password, code stri
 	}
 	a.state.Storefront = session.Account.StoreFront
 	adsid, hbToken := identity.HeartbeatCredentials()
-	return &Client{s: session, hb: newUserInfoFetcher(adsid, hbToken)}, nil
+	var hbCreds HeartbeatCredentials
+	if strings.TrimSpace(adsid) != "" && strings.TrimSpace(hbToken) != "" {
+		hbCreds = HeartbeatCredentials{Adsid: adsid, HbToken: hbToken}
+	}
+	return &Client{s: session, hb: newUserInfoFetcher(adsid, hbToken), hbCreds: hbCreds}, nil
 }
 
 func (a *Authenticator) VerificationPending() bool {

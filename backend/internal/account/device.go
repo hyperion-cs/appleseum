@@ -49,19 +49,21 @@ func deviceProvisioning(prof applekit.DeviceProfile) wire.DeviceProvisioning {
 	return wire.DeviceProvisioningNone
 }
 
-func DeviceSummary(entry vault.DeviceEntry, current, inUse bool) wire.DeviceSummary {
+func DeviceSummary(entry vault.DeviceEntry, current, inUse, canRename bool) wire.DeviceSummary {
 	prof := applekit.DeviceProfileOf(entry.Record)
 	return wire.DeviceSummary{
-		Id:           entry.Id,
-		DeviceId:     prof.Id,
-		Guid:         prof.Guid,
-		SerialNumber: prof.SerialNumber,
-		MachineName:  prof.MachineName,
-		ModelName:    applekit.DeviceModelName(prof.Settings.Model),
-		Settings:     DeviceSettings(prof.Settings),
-		UpdatedAt:    entry.UpdatedAt,
-		Current:      current,
-		ModelLocked:  DeviceModelLocked(entry.Record, inUse),
-		Provisioning: deviceProvisioning(prof),
+		Id:             entry.Id,
+		DeviceId:       prof.Id,
+		Guid:           prof.Guid,
+		SerialNumber:   prof.SerialNumber,
+		MachineName:    prof.MachineName,
+		DefMachineName: prof.DefMachineName,
+		ModelName:      applekit.DeviceModelName(prof.Settings.Model),
+		Settings:       DeviceSettings(prof.Settings),
+		UpdatedAt:      entry.UpdatedAt,
+		Current:        current,
+		ModelLocked:    DeviceModelLocked(entry.Record, inUse),
+		CanRename:      canRename,
+		Provisioning:   deviceProvisioning(prof),
 	}
 }

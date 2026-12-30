@@ -126,6 +126,7 @@ func (a *Server) table() []route {
 			route{"POST /api/admin/devices", Action, administrator, out(http.StatusCreated, a.createDevice)},
 			route{"POST /api/admin/devices/import", Action, administrator, in(http.StatusOK, a.importDevices)},
 			route{"PUT /api/admin/devices/{id}", Action, administrator, in(http.StatusOK, a.updateDevice)},
+			route{"PUT /api/admin/devices/{id}/name", Action, administrator, in(http.StatusOK, a.renameDevice)},
 			route{"POST /api/admin/devices/{id}/activate", Action, administrator, out(http.StatusOK, a.activateDevice)},
 			route{"POST /api/admin/devices/export", Action, administrator, in(http.StatusOK, a.exportDevices)},
 			route{"POST /api/admin/devices/delete", Action, administrator, in(http.StatusNoContent, a.deleteDevices)},

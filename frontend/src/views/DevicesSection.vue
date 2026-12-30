@@ -25,7 +25,7 @@ import DataTable from '../components/DataTable.vue'
 import Icon from '../components/Icon.vue'
 import ListMenu from '../components/ListMenu.vue'
 import MenuButton from '../components/MenuButton.vue'
-import Modal from '../components/Modal.vue'
+import Modal, { waitModalClose } from '../components/Modal.vue'
 import TableRow from '../components/TableRow.vue'
 import TableToolbar from '../components/TableToolbar.vue'
 import type { TableColumn } from '../components/table.ts'
@@ -35,7 +35,7 @@ import DeviceDetailsDialog from './DeviceDetailsDialog.vue'
 const copyConfirmMs = 2_000
 
 const props = defineProps<{ state: State }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; reauth: [] }>()
 const alive = useAlive()
 const latest = useLatest()
 const items = ref<DeviceSummary[]>([])
@@ -240,6 +240,20 @@ function onUpdated(updated: DeviceSummary) {
   detailTarget.value = null
   void load()
   if (updated.current) emit('changed')
+}
+
+function onRenamed(updated: DeviceSummary) {
+  detailTarget.value = updated
+  void load()
+  if (updated.current) emit('changed')
+}
+
+async function onReauth() {
+  const closed = waitModalClose()
+  dialog.value = null
+  detailTarget.value = null
+  await closed
+  if (alive()) emit('reauth')
 }
 
 function requestActivateSelected() {
@@ -526,6 +540,8 @@ onMounted(() => {
       :os-versions="osVersions"
       :state="state"
       @updated="onUpdated"
+      @renamed="onRenamed"
+      @reauth="onReauth"
       @close="closeDialog"
     />
 
@@ -652,15 +668,6 @@ onMounted(() => {
   align-items: center;
   gap: var(--s2);
   overflow-wrap: anywhere;
-}
-.device-badge {
-  display: inline-block;
-  padding: 2px var(--s2);
-  border-radius: var(--r1);
-  background: var(--success-bg);
-  color: var(--success);
-  font-size: var(--xs);
-  font-weight: var(--bold);
 }
 .device-modal-export {
   display: flex;

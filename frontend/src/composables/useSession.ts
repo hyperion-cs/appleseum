@@ -24,6 +24,7 @@ export function useSession() {
   const codeDeliveryFailed = ref(false)
   const connectionError = ref(false)
   const actionError = ref('')
+  const authError = ref('')
   const form = reactive({
     email: '',
     password: '',
@@ -32,6 +33,7 @@ export function useSession() {
   } satisfies LoginRequest)
   const { code: errorCode, message: error } = useErrorMessage()
   let lastLoginFailure = ''
+  let dismissedAuthError = ''
 
   const signedIn = computed(() => Boolean(current.value?.account || current.value?.mode.service))
   const authenticated = computed(() => signedIn.value && current.value?.auth.state === 'ready')
@@ -72,11 +74,19 @@ export function useSession() {
       if (
         (next.auth.state !== 'code' || deliveryUnavailable) &&
         next.auth.error &&
-        next.auth.error !== lastLoginFailure
-      )
-        errorCode.value = next.auth.error
-    } else if (next.account || next.mode.service) {
-      codeDeliveryFailed.value = false
+        next.auth.error !== lastLoginFailure &&
+        next.auth.error !== dismissedAuthError
+      ) {
+        authError.value = next.auth.error
+      } else if (!next.auth.error) {
+        authError.value = ''
+        dismissedAuthError = ''
+      }
+    } else {
+      authError.value = ''
+      dismissedAuthError = ''
+      lastLoginFailure = ''
+      if (next.account || next.mode.service) codeDeliveryFailed.value = false
     }
     if (!next.account && next.catalog.error === 'session_expired')
       errorCode.value = 'session_expired'
@@ -111,6 +121,7 @@ export function useSession() {
     busy.value = true
     polled.cancel()
     errorCode.value = ''
+    authError.value = ''
     try {
       await api.post('/login', form)
       const next = await fetchState()
@@ -127,6 +138,7 @@ export function useSession() {
       twoFactor.value = failure.twoFactor
       codeDeliveryFailed.value = failure.codeDeliveryFailed
       lastLoginFailure = failure.errorCode
+      dismissedAuthError = failure.errorCode
       if (failure.errorCode) actionError.value = failure.errorCode
       form.code = ''
       if (!failure.keepPassword) form.password = ''
@@ -152,9 +164,15 @@ export function useSession() {
     }
   }
 
+  function dismissAuthError() {
+    if (authError.value) dismissedAuthError = authError.value
+    authError.value = ''
+  }
+
   function resetLogin() {
     polled.cancel()
-    actionError.value = errorCode.value = ''
+    actionError.value = errorCode.value = authError.value = ''
+    dismissedAuthError = ''
     twoFactor.value = false
     codeDeliveryFailed.value = false
     clearSecrets()
@@ -189,6 +207,7 @@ export function useSession() {
     error,
     connectionError,
     actionError,
+    authError,
     signedIn,
     authenticated,
     savedVerification,
@@ -199,6 +218,7 @@ export function useSession() {
     logout,
     restartLogin,
     deviceChanged,
+    dismissAuthError,
     toggleLanguage: preferences.toggleLanguage,
     toggleTheme: preferences.toggleTheme,
   })

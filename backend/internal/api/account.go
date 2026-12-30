@@ -132,6 +132,14 @@ func (a *Server) updateDevice(r *http.Request, v visit, input wire.DeviceSetting
 	return v.space.UpdateDevice(r.Context(), id, input)
 }
 
+func (a *Server) renameDevice(r *http.Request, v visit, input wire.RenameDeviceRequest) (wire.DeviceSummary, error) {
+	id := r.PathValue("id")
+	if !wire.Uuid(id) {
+		return wire.DeviceSummary{}, fault.NotFound
+	}
+	return v.space.RenameDevice(r.Context(), id, input)
+}
+
 func (a *Server) activateDevice(r *http.Request, v visit) (wire.DeviceSummary, error) {
 	id := r.PathValue("id")
 	if !wire.Uuid(id) {

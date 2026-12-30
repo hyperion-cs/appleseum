@@ -212,6 +212,33 @@ test('virtual hostings, profile, account and device operations stay inside the m
   const afterLoginList: DeviceList = await request('/admin/devices').json()
   const activeAfterLogin = afterLoginList.items.find((item) => item.id === created.id)!
   assert.equal(activeAfterLogin.modelLocked, true)
+  assert.equal(activeAfterLogin.canRename, true)
+  const renamed: DeviceSummary = await request('/admin/devices/' + created.id + '/name', 'PUT', {
+    name: 'Studio Mac',
+  }).json()
+  assert.equal(renamed.machineName, 'Studio Mac')
+  assert.equal(renamed.defMachineName, created.machineName)
+  const renamedExport: DeviceExport = await request('/admin/devices/export', 'POST', {
+    ids: [created.id],
+  }).json()
+  const reimportedRenamed = await request('/admin/devices/import', 'POST', {
+    data: renamedExport.token,
+  }).json()
+  assert.equal(reimportedRenamed.items[0].machineName, 'Studio Mac')
+  assert.equal(reimportedRenamed.items[0].defMachineName, created.machineName)
+  assert.equal(reimportedRenamed.items[0].canRename, false)
+  request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
+  const resetName: DeviceSummary = await request('/admin/devices/' + created.id + '/name', 'PUT', {
+    name: '   ',
+  }).json()
+  assert.equal(resetName.machineName, created.machineName)
+  request('/logout', 'POST')
+  const afterLogoutList: DeviceList = await request('/admin/devices').json()
+  assert.equal(
+    afterLogoutList.items.every((item) => !item.canRename),
+    true,
+  )
+  request('/login', 'POST', { email: 'synthetic@example.test', password: 'synthetic-only' })
   const lockedModelChange = request('/admin/devices/' + created.id, 'PUT', {
     ...activeAfterLogin.settings,
     model: 'MacBookPro18,1',

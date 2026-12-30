@@ -27,6 +27,7 @@ type portableDeviceFields struct {
 	Routing        string                  `json:"routing,omitempty"`
 	Amd            []byte                  `json:"amd,omitempty"`
 	Storefront     string                  `json:"storefront,omitempty"`
+	SyncedName     string                  `json:"syncedName,omitempty"`
 }
 
 type portableDeviceItem struct {
@@ -58,6 +59,7 @@ func toPortableDeviceItem(rec applekit.DeviceRecord, includeVersion bool) (porta
 			Routing:        routing,
 			Amd:            bytes.Clone(rec.Amd),
 			Storefront:     rec.Storefront,
+			SyncedName:     rec.SyncedName,
 		},
 	}
 	if includeVersion {
@@ -86,6 +88,7 @@ func fromPortableDeviceItem(item portableDeviceItem) (applekit.DeviceRecord, err
 		Routing:        routing,
 		Amd:            bytes.Clone(item.Amd),
 		Storefront:     strings.TrimSpace(item.Storefront),
+		SyncedName:     strings.TrimSpace(item.SyncedName),
 		Settings:       item.Settings,
 	}
 	if !applekit.ValidDeviceSettings(rec.Settings) {

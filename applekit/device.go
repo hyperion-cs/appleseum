@@ -39,6 +39,7 @@ type DeviceProfile struct {
 	Guid            string         `json:"guid"`
 	SerialNumber    string         `json:"serialNumber"`
 	MachineName     string         `json:"machineName"`
+	DefMachineName  string         `json:"defMachineName"`
 	Model           string         `json:"model"`
 	OsVersion       string         `json:"osVersion"`
 	ClientVersion   string         `json:"clientVersion"`
@@ -116,12 +117,13 @@ func (o AuthenticatorOptions) requestContext(storefront string, now time.Time) a
 func (a *Authenticator) profile() DeviceProfile {
 	s := a.state
 	return DeviceProfile{
-		Settings:     a.options.settings(),
-		Id:           s.deviceId(),
-		Guid:         s.guid(),
-		SerialNumber: s.serialNumber(),
-		MachineName:  deviceMachineName(s.Uuid),
-		Model:        a.options.Model, OsVersion: a.options.OsVersion + " / " + a.options.platform().Build,
+		Settings:       a.options.settings(),
+		Id:             s.deviceId(),
+		Guid:           s.guid(),
+		SerialNumber:   s.serialNumber(),
+		MachineName:    s.machineName(),
+		DefMachineName: deviceMachineName(s.Uuid),
+		Model:          a.options.Model, OsVersion: a.options.OsVersion + " / " + a.options.platform().Build,
 		ClientVersion:   "Configurator " + httpx.ConfiguratorVersion,
 		IdmsProvisioned: len(s.Idms) > 0 && s.IdmsGeneration == idmsProvisioningGeneration,
 		AmdProvisioned:  len(s.Amd) > adi.AmdStateHeaderSize,
@@ -240,7 +242,7 @@ func NewDeviceRecord() (DeviceRecord, error) {
 // DeviceProfileOf builds a display profile from a stored DeviceRecord without touching any store.
 func DeviceProfileOf(d DeviceRecord) DeviceProfile {
 	settings := d.Settings.withPlatformDefaults()
-	s := &installation{Version: 1, Uuid: d.Uuid, LocalUser: d.LocalUser, IdmsGeneration: d.IdmsGeneration, Idms: d.Idms, Routing: d.Routing, Amd: d.Amd, Storefront: d.Storefront, Settings: &settings}
+	s := &installation{Version: 1, Uuid: d.Uuid, LocalUser: d.LocalUser, IdmsGeneration: d.IdmsGeneration, Idms: d.Idms, Routing: d.Routing, Amd: d.Amd, Storefront: d.Storefront, SyncedName: d.SyncedName, Settings: &settings}
 	opts := AuthenticatorOptions{}
 	opts.applySettings(settings)
 	return (&Authenticator{options: opts, state: s}).profile()

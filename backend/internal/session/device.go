@@ -77,7 +77,7 @@ func (w *Workspace) summarizeDevices(entries []vault.DeviceEntry, currentId stri
 	sortDevices(sorted, currentId)
 	items := make([]wire.DeviceSummary, len(sorted))
 	for i, entry := range sorted {
-		items[i] = account.DeviceSummary(entry, entry.Id == currentId, w.deviceInUseNow(anch, entry.Id, currentId, signedIn))
+		items[i] = account.DeviceSummary(entry, entry.Id == currentId, w.deviceInUseNow(anch, entry.Id, currentId, signedIn), signedIn && entry.Id == currentId)
 	}
 	return items
 }
@@ -138,7 +138,7 @@ func (w *Workspace) updateAccountDevice(ctx context.Context, anch string, innerK
 		return none, true, err
 	}
 	rawlog.Log("device change error=none")
-	return account.DeviceSummary(av.Devices[idx], isActive, inUse), true, nil
+	return account.DeviceSummary(av.Devices[idx], isActive, inUse, isActive), true, nil
 }
 
 func (w *Workspace) checkActiveDeviceChangeBusy(ctx context.Context, active bool) error {
@@ -329,7 +329,7 @@ func (w *Workspace) CreateDevice(ctx context.Context) (wire.DeviceSummary, error
 		if err := w.saveAccountVault(ctx, anch, innerKey, av); err != nil {
 			return wire.DeviceSummary{}, err
 		}
-		return account.DeviceSummary(entry, false, false), nil
+		return account.DeviceSummary(entry, false, false, false), nil
 	}
 
 	activated := false
@@ -344,7 +344,7 @@ func (w *Workspace) CreateDevice(ctx context.Context) (wire.DeviceSummary, error
 	}); err != nil {
 		return wire.DeviceSummary{}, err
 	}
-	return account.DeviceSummary(entry, activated, false), nil
+	return account.DeviceSummary(entry, activated, false, false), nil
 }
 
 // ImportDevices decodes and saves one or more portable virtual devices.
@@ -547,7 +547,7 @@ func (w *Workspace) UpdateDevice(ctx context.Context, id string, input wire.Devi
 				rawlog.Log("device change error=%s", rawlog.Error(err))
 				return false, err
 			}
-			summary = account.DeviceSummary(sv.Devices[idx], id == sv.DeviceId, inUse)
+			summary = account.DeviceSummary(sv.Devices[idx], id == sv.DeviceId, inUse, inUse)
 			return true, nil
 		})
 		if err != nil {
@@ -649,7 +649,7 @@ func (w *Workspace) ActivateDevice(ctx context.Context, id string) (wire.DeviceS
 			anch = sv.Auth.AccountAnch
 		}
 		inUse := sv.Auth != nil || w.r.deviceInUse(anch, id, "")
-		return account.DeviceSummary(target, true, inUse), nil
+		return account.DeviceSummary(target, true, inUse, sv.Auth != nil), nil
 	}
 
 	signedIn := sv.Auth != nil
@@ -665,7 +665,7 @@ func (w *Workspace) ActivateDevice(ctx context.Context, id string) (wire.DeviceS
 		}
 	}
 	inUse := w.r.deviceInUse(signedInAnch, id, w.Id)
-	return account.DeviceSummary(target, true, inUse), nil
+	return account.DeviceSummary(target, true, inUse, false), nil
 }
 
 // ExportDevices exports one or more visible virtual devices into portable token/JSON form.

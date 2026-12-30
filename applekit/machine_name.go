@@ -1,6 +1,15 @@
 package applekit
 
-import "crypto/sha256"
+import (
+	"crypto/sha256"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	MaxDeviceNameRunes = 64
+)
 
 const (
 	machineNameSuffix = "eseum"
@@ -21,4 +30,16 @@ func deviceMachineName(uuid [16]byte) string {
 	digest := sha256.Sum256(uuid[:])
 	prefix := machineNamePrefixes[digest[0]%uint8(len(machineNamePrefixes))]
 	return prefix + machineNameSuffix
+}
+
+// ValidDeviceName reports whether name is empty (meaning default) or a trimmed,
+// valid UTF-8 device name without control characters within MaxDeviceNameRunes.
+func ValidDeviceName(name string) bool {
+	if name == "" {
+		return true
+	}
+	return utf8.ValidString(name) &&
+		name == strings.TrimSpace(name) &&
+		utf8.RuneCountInString(name) <= MaxDeviceNameRunes &&
+		!strings.ContainsFunc(name, unicode.IsControl)
 }

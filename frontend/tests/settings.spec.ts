@@ -66,11 +66,13 @@ for (const width of [375, 768, 1_280]) {
         guid: '000000000000',
         serialNumber: 'G8W9K2M4P7',
         machineName: 'Orpheseum',
+        defMachineName: 'Orpheseum',
         modelName: 'MacBook Pro (16″, M1 Pro, 2021)',
         settings: { ...devicePlatform, ...settings },
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
         modelLocked: false,
+        canRename: false,
         provisioning: 'none',
       }
       await route.fulfill({
@@ -159,11 +161,13 @@ for (const width of [375, 1_280]) {
         guid: `00000000000${identity}`,
         serialNumber: `G8W9K2M4P${identity}`,
         machineName: 'Orpheseum',
+        defMachineName: 'Orpheseum',
         modelName: model?.name ?? settings.model,
         settings,
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
         modelLocked: false,
+        canRename: false,
         provisioning: 'none',
       }
       return route.fulfill({
@@ -294,6 +298,7 @@ test('settings keep saved values outside the lists and help remains available wh
             guid: '000000000000',
             serialNumber: 'G8W9K2M4P7',
             machineName: 'Orpheseum',
+            defMachineName: 'Orpheseum',
             modelName: deviceModels.find(
               (model: { id: string }) => model.id === devicePlatform.model,
             ).name,
@@ -471,11 +476,13 @@ for (const width of [375, 1_280]) {
         guid: '000000000001',
         serialNumber: 'G8W9K2M4P1',
         machineName: 'Orpheseum',
+        defMachineName: 'Orpheseum',
         modelName: 'MacBook Pro (16″, M1 Pro, 2021)',
         settings,
         updatedAt: '2026-10-25T10:00:00Z',
         current: true,
         modelLocked: false,
+        canRename: false,
         provisioning: 'none',
       }
       return route.fulfill({
@@ -528,6 +535,7 @@ for (const width of [320, 375, 1_280]) {
               guid: '000000000001',
               serialNumber: 'G8W9K2M4P1',
               machineName: 'Orpheseum',
+              defMachineName: 'Orpheseum',
               modelName: model.name,
               settings: {
                 model: model.id,

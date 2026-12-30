@@ -503,6 +503,7 @@ type loginCommitData struct {
 	password      string
 	loginName     string
 	secrets       applekit.SessionSecrets
+	hbCreds       applekit.HeartbeatCredentials
 }
 
 func (w *Workspace) install(ctx context.Context, session account.Session, st *loginStage, input wire.LoginRequest, known *account.Identity) (err error) {
@@ -528,6 +529,10 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
 	}()
 
 	var handlesFetcher account.LoginHandlesFetcher
+	var hbCreds applekit.HeartbeatCredentials
+	if source, ok := w.r.cfg.Apple.(account.HeartbeatSource); ok {
+		hbCreds = source.HeartbeatCredentials(session)
+	}
 	if !automatic {
 		if source, ok := w.r.cfg.Apple.(account.LoginHandlesSource); ok {
 			handlesFetcher = source.TakeLoginHandlesFetcher(session)
@@ -537,6 +542,7 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
 		if handlesFetcher != nil {
 			handlesFetcher.Clear()
 		}
+		hbCreds = applekit.HeartbeatCredentials{}
 	}()
 
 	dsid := session.OwnerId()
@@ -547,7 +553,11 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
 		password:   password,
 		loginName:  cmp.Or(canonEmail, st.login),
 		secrets:    secrets,
+		hbCreds:    hbCreds,
 	}
+	defer func() {
+		data.hbCreds = applekit.HeartbeatCredentials{}
+	}()
 	if !automatic {
 		salt, kdfParams := w.r.db.Kdf()
 		data.dsidHash, data.dsidOuterKey, err = vault.DeriveLogin(ctx, vault.DomainDsid, dsid, salt, kdfParams)
@@ -571,6 +581,9 @@ func (w *Workspace) install(ctx context.Context, session account.Session, st *lo
 		if handlesFetcher != nil {
 			w.startUserInfoSync(handlesFetcher, st.login, canonEmail)
 			handlesFetcher = nil
+		}
+		if data.hbCreds.Adsid != "" && data.hbCreds.HbToken != "" {
+			w.startDeviceNameReport(data.hbCreds)
 		}
 		label := cmp.Or(data.loginName, acct.Name)
 		w.mu.Lock()
@@ -824,6 +837,8 @@ func (w *Workspace) commitLogin(ctx context.Context, session account.Session, st
 		Logins:        slices.Clone(initialLogins),
 		Name:          acct.Name,
 		Dsid:          dsid,
+		Adsid:         data.hbCreds.Adsid,
+		HbToken:       data.hbCreds.HbToken,
 		AccountAnch:   actualAnch,
 		AvInnerKey:    storedInner,
 		Ephemeral:     ephemeral,

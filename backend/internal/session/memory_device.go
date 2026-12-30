@@ -109,12 +109,16 @@ func (m *memoryDeviceStore) mergeInto(current applekit.DeviceRecord) (applekit.D
 		if next.Storefront == m.baseline.Storefront {
 			next.Storefront = current.Storefront
 		}
+		if next.SyncedName == m.baseline.SyncedName {
+			next.SyncedName = current.SyncedName
+		}
 	}
 	changed := next.Uuid != current.Uuid ||
 		next.LocalUser != current.LocalUser ||
 		next.IdmsGeneration != current.IdmsGeneration ||
 		next.Routing != current.Routing ||
 		next.Storefront != current.Storefront ||
+		next.SyncedName != current.SyncedName ||
 		next.Settings != current.Settings ||
 		!bytes.Equal(next.Idms, current.Idms) ||
 		!bytes.Equal(next.Amd, current.Amd)

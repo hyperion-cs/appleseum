@@ -180,6 +180,27 @@ button[aria-busy='true'] {
   width: var(--control);
   flex-shrink: 0;
 }
+.inline-rename-btn {
+  min-height: 28px;
+  min-width: 28px;
+  width: 28px;
+  padding: 4px;
+}
+.inline-rename-form {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-top: 0;
+  min-width: 0;
+}
+.inline-rename-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--control);
+  margin-top: 0;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r2);
+}
 .text-button {
   border-color: transparent;
   background: transparent;
@@ -505,6 +526,15 @@ th:nth-child(2) {
 .badge.latest-badge {
   background: var(--selected);
   color: var(--accent);
+}
+.device-badge {
+  display: inline-block;
+  padding: 2px var(--s2);
+  border-radius: var(--r1);
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: var(--xs);
+  font-weight: var(--bold);
 }
 .selected .badge.latest-badge,
 .selected .badge.downloaded-badge,

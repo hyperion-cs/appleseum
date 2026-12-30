@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -43,43 +44,13 @@ func mergeLogins(values ...string) []string {
 	return append(emails, others...)
 }
 
-func (w *Workspace) loadSyncDeviceRecord(ctx context.Context, sessionKey []byte, anch string, innerKey []byte, deviceId string) (applekit.DeviceRecord, error) {
-	if w.r.cfg.Public {
-		acctLock := w.r.accountLock(anch)
-		if err := acctLock.Lock(ctx); err != nil {
-			return applekit.DeviceRecord{}, err
-		}
-		defer acctLock.Unlock()
-		av, err := w.openAccountVault(ctx, anch, innerKey)
-		if err != nil {
-			return applekit.DeviceRecord{}, err
-		}
-		defer av.Clear()
-		if idx := findDeviceIndex(av.Devices, deviceId); idx >= 0 {
-			return cloneDeviceRecord(av.Devices[idx].Record), nil
-		}
-		return applekit.DeviceRecord{}, errors.New("device not found")
-	}
-	w.sessionVaultMu.Lock()
-	defer w.sessionVaultMu.Unlock()
-	sv, hasVault, err := w.openSessionVault(ctx, sessionKey)
-	if err != nil {
-		return applekit.DeviceRecord{}, err
-	}
-	if !hasVault {
-		return applekit.DeviceRecord{}, errors.New("device not found")
-	}
-	defer sv.Clear()
-	if idx := findDeviceIndex(sv.Devices, deviceId); idx >= 0 {
-		return cloneDeviceRecord(sv.Devices[idx].Record), nil
-	}
-	return applekit.DeviceRecord{}, errors.New("device not found")
-}
-
-func (w *Workspace) startUserInfoSync(fetcher account.LoginHandlesFetcher, enteredLogin, canonEmail string) {
-	if fetcher == nil {
-		return
-	}
+func (w *Workspace) startPostLoginSync(
+	tag string,
+	timeout time.Duration,
+	onStart func(context.Context) context.Context,
+	onDone func(context.Context),
+	run func(ctx, epoch context.Context, sessionKey []byte, anch, dsid, deviceId string, innerKey []byte, auth *applekit.Authenticator, deviceRec applekit.DeviceRecord) (string, error),
+) bool {
 	w.mu.Lock()
 	var innerKey []byte
 	if w.identity != nil {
@@ -88,137 +59,159 @@ func (w *Workspace) startUserInfoSync(fetcher account.LoginHandlesFetcher, enter
 	if w.identity == nil || w.accountCtx == nil || w.accountCtx.Err() != nil || len(innerKey) != vault.KeySize || !w.retainSecrets() {
 		w.mu.Unlock()
 		clear(innerKey)
-		fetcher.Clear()
-		return
+		return false
 	}
 	anch, dsid, deviceId := w.identity.Anch, w.identity.Dsid, w.identity.DeviceId
 	epoch, transport := w.accountCtx, w.transport
-	w.userInfoRunning = true
+	syncParent := epoch
+	if onStart != nil {
+		if ctx := onStart(epoch); ctx != nil {
+			syncParent = ctx
+		}
+	}
 	w.mu.Unlock()
 
 	w.wg.Go(func() {
-		defer rawlog.Begin("userinfo sync")()
+		defer rawlog.Begin(tag)()
 		defer w.releaseSecrets()
-		defer fetcher.Clear()
 		defer clear(innerKey)
-		defer func() {
+		if onDone != nil {
+			defer onDone(epoch)
+		}
+		ctx, cancel := context.WithTimeout(w.r.cfg.Trace(syncParent), timeout)
+		defer cancel()
+		sessionKey := w.sessionKey()
+		defer clear(sessionKey)
+		var detail string
+		var err error
+		if len(sessionKey) != vault.KeySize {
+			err = context.Canceled
+		} else if entry, loadErr := w.loadSyncDeviceEntry(ctx, sessionKey, anch, innerKey, deviceId); loadErr != nil {
+			err = loadErr
+		} else {
+			deviceRec := entry.Record
+			defer clear(deviceRec.Idms)
+			defer clear(deviceRec.Amd)
+			store := newMemoryDeviceStore(deviceRec, true)
+			defer store.Clear()
+			var rt http.RoundTripper
+			if transport != nil {
+				rt = transport.Transport
+			}
+			var auth *applekit.Authenticator
+			auth, err = applekit.NewAuthenticator(applekit.AuthenticatorOptions{Store: store, Transport: rt})
+			if err == nil {
+				detail, err = run(ctx, syncParent, sessionKey, anch, dsid, deviceId, innerKey, auth, deviceRec)
+			}
+		}
+		switch {
+		case epoch.Err() != nil || syncParent.Err() != nil || errors.Is(err, context.Canceled):
+			rawlog.Log("%s status=canceled", tag)
+		case err != nil && detail != "":
+			rawlog.Log("%s status=error %s error=%s", tag, detail, rawlog.Error(err))
+		case err != nil:
+			rawlog.Log("%s status=error error=%s", tag, rawlog.Error(err))
+		default:
+			rawlog.Log("%s %s", tag, detail)
+		}
+	})
+	return true
+}
+
+func (w *Workspace) startUserInfoSync(fetcher account.LoginHandlesFetcher, enteredLogin, canonEmail string) {
+	if fetcher == nil {
+		return
+	}
+	started := w.startPostLoginSync(
+		"userinfo sync",
+		userInfoSyncTimeout,
+		func(context.Context) context.Context { w.userInfoRunning = true; return nil },
+		func(epoch context.Context) {
+			fetcher.Clear()
 			w.mu.Lock()
 			if w.accountCtx == epoch {
 				w.userInfoRunning = false
 			}
 			w.mu.Unlock()
-		}()
-
-		found, total, err := w.runUserInfoSync(epoch, fetcher, anch, dsid, deviceId, innerKey, transport, enteredLogin, canonEmail)
-		switch {
-		case epoch.Err() != nil || errors.Is(err, context.Canceled):
-			rawlog.Log("userinfo sync status=canceled")
-		case err != nil:
-			rawlog.Log("userinfo sync status=error error=%s", rawlog.Error(err))
-		case found == 0:
-			rawlog.Log("userinfo sync status=empty")
-		default:
-			rawlog.Log("userinfo sync status=ok found=%d total=%d", found, total)
-		}
-	})
-}
-
-func (w *Workspace) runUserInfoSync(epoch context.Context, fetcher account.LoginHandlesFetcher, anch, dsid, deviceId string, innerKey []byte, transport *http.Client, enteredLogin, canonEmail string) (found, total int, err error) {
-	ctx, cancel := context.WithTimeout(w.r.cfg.Trace(epoch), userInfoSyncTimeout)
-	defer cancel()
-	sessionKey := w.sessionKey()
-	defer clear(sessionKey)
-	if len(sessionKey) != vault.KeySize {
-		return 0, 0, context.Canceled
+		},
+		func(ctx, epoch context.Context, sessionKey []byte, anch, dsid, _ string, innerKey []byte, auth *applekit.Authenticator, _ applekit.DeviceRecord) (string, error) {
+			fetched, err := fetcher.Fetch(ctx, auth)
+			if err != nil || epoch.Err() != nil {
+				return "", err
+			}
+			if len(fetched) == 0 {
+				return "status=empty", nil
+			}
+			allLogins := mergeLogins(append(slices.Clone(fetched), canonEmail, enteredLogin)...)
+			if len(allLogins) == 0 {
+				return "status=empty", nil
+			}
+			salt, kdfParams := w.r.db.Kdf()
+			envelopes := make([]db.LoginEnvelope, 0, len(allLogins)+1)
+			seal := func(domain vault.LoginDomain, value string) error {
+				hash, outerKey, err := vault.DeriveLogin(ctx, domain, value, salt, kdfParams)
+				if err != nil {
+					return err
+				}
+				defer clear(outerKey)
+				sealedInner, err := vault.SealInnerKey(outerKey, anch, innerKey)
+				if err != nil {
+					return err
+				}
+				envelopes = append(envelopes, db.LoginEnvelope{Hash: hash, Anch: anch, SealedAvInnerKey: sealedInner})
+				return nil
+			}
+			if err := seal(vault.DomainDsid, dsid); err != nil {
+				return "", err
+			}
+			for _, norm := range allLogins {
+				if err := seal(vault.DomainLogin, norm); err != nil {
+					return "", err
+				}
+			}
+			acctLock := w.r.accountLock(anch)
+			if err := acctLock.Lock(ctx); err != nil {
+				return "", err
+			}
+			if epoch.Err() != nil {
+				acctLock.Unlock()
+				return "", context.Canceled
+			}
+			err = w.r.db.ReplaceAccountLogins(ctx, anch, envelopes)
+			acctLock.Unlock()
+			if err != nil {
+				return "", err
+			}
+			saved := false
+			saveErr := w.editSessionVault(context.WithoutCancel(epoch), sessionKey, func(sv *vault.SessionVault) (bool, error) {
+				w.mu.Lock()
+				same := w.accountCtx == epoch && epoch.Err() == nil
+				w.mu.Unlock()
+				if !same || sv.Auth == nil || sv.Auth.AccountAnch != anch {
+					return false, nil
+				}
+				sv.Auth.Logins = slices.Clone(allLogins)
+				saved = true
+				return true, nil
+			})
+			if saveErr != nil {
+				if fault.Is(saveErr, fault.NotFound) {
+					return "", context.Canceled
+				}
+				w.r.cfg.Report("userinfo_save", saveErr)
+				return "", saveErr
+			}
+			if saved {
+				w.mu.Lock()
+				if w.accountCtx == epoch && w.identity != nil && w.identity.Anch == anch {
+					w.identity.Logins = slices.Clone(allLogins)
+				}
+				w.mu.Unlock()
+			}
+			return fmt.Sprintf("status=ok found=%d total=%d", len(fetched), len(allLogins)), nil
+		},
+	)
+	if !started {
+		fetcher.Clear()
 	}
-	deviceRec, err := w.loadSyncDeviceRecord(ctx, sessionKey, anch, innerKey, deviceId)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer clear(deviceRec.Idms)
-	defer clear(deviceRec.Amd)
-	store := newMemoryDeviceStore(deviceRec, true)
-	defer store.Clear()
-	var rt http.RoundTripper
-	if transport != nil {
-		rt = transport.Transport
-	}
-	auth, err := applekit.NewAuthenticator(applekit.AuthenticatorOptions{Store: store, Transport: rt})
-	if err != nil {
-		return 0, 0, err
-	}
-	fetched, err := fetcher.Fetch(ctx, auth)
-	if err != nil || epoch.Err() != nil || len(fetched) == 0 {
-		return 0, 0, err
-	}
-	allLogins := mergeLogins(append(slices.Clone(fetched), canonEmail, enteredLogin)...)
-	if len(allLogins) == 0 {
-		return 0, 0, nil
-	}
-
-	salt, kdfParams := w.r.db.Kdf()
-	envelopes := make([]db.LoginEnvelope, 0, len(allLogins)+1)
-	seal := func(domain vault.LoginDomain, value string) error {
-		hash, outerKey, err := vault.DeriveLogin(ctx, domain, value, salt, kdfParams)
-		if err != nil {
-			return err
-		}
-		defer clear(outerKey)
-		sealedInner, err := vault.SealInnerKey(outerKey, anch, innerKey)
-		if err != nil {
-			return err
-		}
-		envelopes = append(envelopes, db.LoginEnvelope{Hash: hash, Anch: anch, SealedAvInnerKey: sealedInner})
-		return nil
-	}
-	if err := seal(vault.DomainDsid, dsid); err != nil {
-		return 0, 0, err
-	}
-	for _, norm := range allLogins {
-		if err := seal(vault.DomainLogin, norm); err != nil {
-			return 0, 0, err
-		}
-	}
-
-	acctLock := w.r.accountLock(anch)
-	if err := acctLock.Lock(ctx); err != nil {
-		return 0, 0, err
-	}
-	if epoch.Err() != nil {
-		acctLock.Unlock()
-		return 0, 0, context.Canceled
-	}
-	err = w.r.db.ReplaceAccountLogins(ctx, anch, envelopes)
-	acctLock.Unlock()
-	if err != nil {
-		return 0, 0, err
-	}
-
-	saved := false
-	saveErr := w.editSessionVault(context.WithoutCancel(epoch), sessionKey, func(sv *vault.SessionVault) (bool, error) {
-		w.mu.Lock()
-		same := w.accountCtx == epoch && epoch.Err() == nil
-		w.mu.Unlock()
-		if !same || sv.Auth == nil || sv.Auth.AccountAnch != anch {
-			return false, nil
-		}
-		sv.Auth.Logins = slices.Clone(allLogins)
-		saved = true
-		return true, nil
-	})
-	if saveErr != nil {
-		if fault.Is(saveErr, fault.NotFound) {
-			return 0, 0, context.Canceled
-		}
-		w.r.cfg.Report("userinfo_save", saveErr)
-		return 0, 0, saveErr
-	}
-	if saved {
-		w.mu.Lock()
-		if w.accountCtx == epoch && w.identity != nil && w.identity.Anch == anch {
-			w.identity.Logins = slices.Clone(allLogins)
-		}
-		w.mu.Unlock()
-	}
-	return len(fetched), len(allLogins), nil
 }

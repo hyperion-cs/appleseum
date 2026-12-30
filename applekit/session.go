@@ -50,6 +50,7 @@ func (c *Client) SessionSecrets() (SessionSecrets, error) { return c.s.Secrets()
 func (c *Client) ForgetSecrets() {
 	c.hb.Clear()
 	c.hb = nil
+	c.hbCreds = HeartbeatCredentials{}
 	c.s.ForgetSecrets()
 }
 

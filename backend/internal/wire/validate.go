@@ -34,6 +34,7 @@ const (
 	maxDrmKeyLabelRunes    = 128
 	maxDeviceImportBytes   = 262_144
 	maxDeviceBatchSize     = 64
+	maxDeviceNameRunes     = 64
 	maxFilterValuesCount   = 64
 )
 
@@ -327,4 +328,9 @@ func (r DeviceImportRequest) Validate() error {
 
 func (r DeviceIdsRequest) Validate() error {
 	return invalid(len(r.Ids) >= 1 && len(r.Ids) <= maxDeviceBatchSize && distinctUuids(r.Ids))
+}
+
+func (r RenameDeviceRequest) Validate() error {
+	trimmed := strings.TrimSpace(r.Name)
+	return invalid(utf8.ValidString(trimmed) && utf8.RuneCountInString(trimmed) <= maxDeviceNameRunes && !strings.ContainsFunc(trimmed, unicode.IsControl))
 }

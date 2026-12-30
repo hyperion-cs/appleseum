@@ -27,7 +27,7 @@ func (a *Authenticator) prepareMachineAuthorizationWithPayload(ctx context.Conte
 		return nil, nil, emptyPayload, emptyHardware, 0, err
 	}
 	if strings.TrimSpace(machineName) == "" {
-		machineName = deviceMachineName(a.state.Uuid)
+		machineName = a.state.machineName()
 	}
 	if a.state.guid() != c.s.Account.Guid || len(a.state.Idms) == 0 {
 		return nil, nil, emptyPayload, emptyHardware, 0, errors.New("machine authorization device does not match the Store session")

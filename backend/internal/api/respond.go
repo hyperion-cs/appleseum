@@ -75,6 +75,7 @@ var statuses = map[fault.Code]int{
 	fault.VerificationCodeUnavailable:   http.StatusBadGateway,
 	fault.VerificationCodeLimit:         http.StatusBadGateway,
 	fault.DeliveryVerificationFailed:    http.StatusBadGateway,
+	fault.DeviceRenameFailed:            http.StatusBadGateway,
 	fault.DrmUnavailable:                http.StatusBadGateway,
 	fault.StoreGithubUnavailable:        http.StatusBadGateway,
 	fault.StoreUnavailable:              http.StatusBadGateway,

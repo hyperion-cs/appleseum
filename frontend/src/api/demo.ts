@@ -61,6 +61,8 @@ function empty(status = 204) {
 
 const { apps, files, colors, symbols } = fixtures
 
+const validDeviceName = (name: string) => [...name].length <= 64 && !/[\p{Cc}]/u.test(name)
+
 export function createDemo(now: () => number = Date.now) {
   const downloadSpeed = 6_250_000 // 50 Mbit/s.
   const preparationMs = 1_800
@@ -243,11 +245,13 @@ export function createDemo(now: () => number = Date.now) {
       guid,
       serialNumber: demoSerialNumber(guid),
       machineName: demoMachineName(deviceUuid),
+      defMachineName: demoMachineName(deviceUuid),
       modelName: deviceModelName(settingsValue.model),
       settings: { ...settingsValue },
       updatedAt: timestamp(),
       current,
       modelLocked,
+      canRename: current && modelLocked,
       provisioning,
     }
   }
@@ -1321,6 +1325,7 @@ export function createDemo(now: () => number = Date.now) {
       }
       case 'POST /logout': {
         state.account = null
+        for (const item of devices) item.canRename = false
         return empty()
       }
       case 'POST /login': {
@@ -1332,6 +1337,7 @@ export function createDemo(now: () => number = Date.now) {
         const currentDevice = devices.find((item) => item.current)
         if (currentDevice) {
           currentDevice.modelLocked = true
+          currentDevice.canRename = true
           currentDevice.provisioning = 'full'
         }
         return json(account)
@@ -1349,6 +1355,7 @@ export function createDemo(now: () => number = Date.now) {
           v?: number
           uuid?: string
           localUser?: string
+          syncedName?: string
           settings?: DeviceSettings
           devices?: PortableItem[]
         }
@@ -1372,10 +1379,16 @@ export function createDemo(now: () => number = Date.now) {
         }
         const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
         const seen = new Set<string>()
-        const parsed: Array<{ uuid: string; localUser: string; settings: DeviceSettings }> = []
+        const parsed: Array<{
+          uuid: string
+          localUser: string
+          syncedName: string
+          settings: DeviceSettings
+        }> = []
         for (const item of entries) {
           const uid = (item.uuid ?? '').trim().toUpperCase()
           const localUser = (item.localUser ?? '').trim()
+          const syncedName = typeof item.syncedName === 'string' ? item.syncedName.trim() : ''
           const normalized = item.settings
             ? { ...item.settings, osVersion: defaultDeviceSettings.osVersion }
             : undefined
@@ -1383,28 +1396,36 @@ export function createDemo(now: () => number = Date.now) {
           if (
             !uuidPattern.test(uid) ||
             !localUser ||
+            !validDeviceName(syncedName) ||
             !validDeviceSettings(settings) ||
             seen.has(uid)
           ) {
             return failure('invalid_device_data', 400)
           }
           seen.add(uid)
-          parsed.push({ uuid: uid, localUser, settings: { ...settings } })
+          parsed.push({ uuid: uid, localUser, syncedName, settings: { ...settings } })
         }
         const imported: DeviceSummary[] = []
         for (const entry of parsed) {
+          const defName = demoMachineName(entry.uuid)
           const existing = devices.find((item) => item.deviceId.toUpperCase() === entry.uuid)
           if (existing) {
             existing.settings = { ...entry.settings }
             existing.modelName = deviceModelName(entry.settings.model)
-            existing.machineName = demoMachineName(entry.uuid)
+            existing.defMachineName = defName
+            existing.machineName = entry.syncedName || defName
             existing.serialNumber = demoSerialNumber(guidOf(entry.uuid))
             existing.updatedAt = timestamp()
             deviceLocalUsers.set(existing.id, entry.localUser)
-            if (existing.current) state.account = null
+            if (existing.current) {
+              existing.canRename = false
+              state.account = null
+            }
             imported.push(existing)
           } else {
             const added = createDemoDevice(entry.settings, false, entry.uuid, entry.localUser)
+            added.defMachineName = defName
+            added.machineName = entry.syncedName || defName
             devices = [added, ...devices]
             imported.push(added)
           }
@@ -1430,6 +1451,7 @@ export function createDemo(now: () => number = Date.now) {
           ...(includeVersion ? { v: 1 } : {}),
           uuid: item.deviceId,
           localUser: deviceLocalUsers.get(item.id) || 'appleseum',
+          ...(item.machineName !== item.defMachineName ? { syncedName: item.machineName } : {}),
           settings: { ...item.settings },
         })
         if (matched.length === 1) {
@@ -1487,11 +1509,30 @@ export function createDemo(now: () => number = Date.now) {
       target.updatedAt = timestamp()
       return json(target)
     }
+    if (method === 'PUT' && /^\/admin\/devices\/[^/]+\/name$/.test(route!)) {
+      const id = route!.split('/')[3]!
+      if (!state.account) return failure('sign_in_required', 401)
+      const target = devices.find((item) => item.id === id)
+      if (!target) return failure('not_found', 404)
+      if (!target.current) return failure('action_unavailable', 409)
+      const rawName =
+        typeof (body as { name?: unknown })?.name === 'string'
+          ? (body as { name: string }).name
+          : ''
+      const trimmed = rawName.trim()
+      if (!validDeviceName(trimmed)) return failure('invalid_request', 400)
+      target.machineName = trimmed || target.defMachineName
+      target.updatedAt = timestamp()
+      return json(target)
+    }
     if (method === 'POST' && /^\/admin\/devices\/[^/]+\/activate$/.test(route!)) {
       const id = route!.split('/')[3]!
       const target = devices.find((item) => item.id === id)
       if (!target) return failure('not_found', 404)
-      for (const item of devices) item.current = item.id === target.id
+      for (const item of devices) {
+        item.current = item.id === target.id
+        item.canRename = false
+      }
       target.updatedAt = timestamp()
       state.account = null
       return json(target)

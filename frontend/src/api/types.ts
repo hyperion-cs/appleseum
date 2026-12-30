@@ -676,11 +676,13 @@ export interface DeviceSummary {
   guid: string
   serialNumber: string
   machineName: string
+  defMachineName: string
   modelName: string
   settings: DeviceSettings
   updatedAt: string
   current: boolean
   modelLocked: boolean
+  canRename: boolean
   provisioning: DeviceProvisioning
 }
 export interface DeviceModel {
@@ -702,6 +704,9 @@ export interface DeviceImportRequest {
 }
 export interface DeviceImportResult {
   items: DeviceSummary[]
+}
+export interface RenameDeviceRequest {
+  name: string
 }
 export interface DeviceIdsRequest {
   ids: string[]

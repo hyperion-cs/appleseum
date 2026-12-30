@@ -29,17 +29,19 @@ type DeviceSettings struct {
 
 // DeviceSummary describes one virtual device and its status in the current session.
 type DeviceSummary struct {
-	Id           string             `json:"id"`
-	DeviceId     string             `json:"deviceId"`
-	Guid         string             `json:"guid"`
-	SerialNumber string             `json:"serialNumber"`
-	MachineName  string             `json:"machineName"`
-	ModelName    string             `json:"modelName"`
-	Settings     DeviceSettings     `json:"settings"`
-	UpdatedAt    string             `json:"updatedAt"`
-	Current      bool               `json:"current"`
-	ModelLocked  bool               `json:"modelLocked"`
-	Provisioning DeviceProvisioning `json:"provisioning"`
+	Id             string             `json:"id"`
+	DeviceId       string             `json:"deviceId"`
+	Guid           string             `json:"guid"`
+	SerialNumber   string             `json:"serialNumber"`
+	MachineName    string             `json:"machineName"`
+	DefMachineName string             `json:"defMachineName"`
+	ModelName      string             `json:"modelName"`
+	Settings       DeviceSettings     `json:"settings"`
+	UpdatedAt      string             `json:"updatedAt"`
+	Current        bool               `json:"current"`
+	ModelLocked    bool               `json:"modelLocked"`
+	CanRename      bool               `json:"canRename"`
+	Provisioning   DeviceProvisioning `json:"provisioning"`
 }
 
 // DeviceList returns the session's virtual devices and valid hardware choices.
@@ -59,6 +61,10 @@ type DeviceImportResult struct {
 
 type DeviceIdsRequest struct {
 	Ids []string `json:"ids"`
+}
+
+type RenameDeviceRequest struct {
+	Name string `json:"name"`
 }
 
 type DeviceExport struct {

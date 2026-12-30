@@ -42,28 +42,30 @@ type Workspace struct {
 	wake           chan struct{}
 	Exports        library.Exports
 
-	mu            sync.Mutex
-	service       bool
-	identity      *account.Identity
-	accountCtx    context.Context
-	accountCancel context.CancelFunc
-	login         loginState
-	stage         *loginStage
-	pendingNew    *pendingNewDevice
-	catalog         catalogState
-	drm             drmState
-	userInfoRunning bool
-	oneTime         oneTimeDrmState
-	oneTimeEpoch  uint64
-	oneTimeCancel context.CancelFunc
+	mu               sync.Mutex
+	service          bool
+	identity         *account.Identity
+	accountCtx       context.Context
+	accountCancel    context.CancelFunc
+	login            loginState
+	stage            *loginStage
+	pendingNew       *pendingNewDevice
+	catalog          catalogState
+	drm              drmState
+	userInfoRunning  bool
+	deviceNameCancel context.CancelFunc
+	deviceNameGen    uint64
+	oneTime          oneTimeDrmState
+	oneTimeEpoch     uint64
+	oneTimeCancel    context.CancelFunc
 	// key holds sessionKey (or local.key) while requests or background work lease it.
 	key          []byte
 	leases       int
 	vaultChecked bool
 	workerLease  bool
-	transport   *http.Client
-	requests    int
-	lastRequest time.Time
+	transport    *http.Client
+	requests     int
+	lastRequest  time.Time
 }
 
 type pendingNewDevice struct {
@@ -199,7 +201,17 @@ func (w *Workspace) release() {
 	}
 	w.clearLoginStageLocked()
 	w.clearPendingNewLocked()
+	w.cancelDeviceNameSyncLocked()
 	w.cancelOneTimeLocked()
+}
+
+// Requires mu.
+func (w *Workspace) cancelDeviceNameSyncLocked() {
+	if w.deviceNameCancel != nil {
+		w.deviceNameCancel()
+		w.deviceNameCancel = nil
+	}
+	w.deviceNameGen++
 }
 
 // Requires mu.
@@ -228,6 +240,7 @@ func (w *Workspace) clearAccountStateLocked() {
 	w.userInfoRunning = false
 	w.clearLoginStageLocked()
 	w.clearPendingNewLocked()
+	w.cancelDeviceNameSyncLocked()
 	w.cancelOneTimeLocked()
 }
 

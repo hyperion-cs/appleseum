@@ -70,6 +70,7 @@ export const ru = {
     invalid_device_data:
       'Некорректные или неподдерживаемые данные устройства. Проверьте их и попробуйте ещё раз.',
     device_in_use: 'Текущее устройство нельзя удалить. Сначала переключитесь на другое.',
+    device_rename_failed: 'Не удалось изменить имя устройства в Apple. Попробуйте ещё раз.',
     drm_slot_limit:
       'Заняты все 5 слотов DRM-авторизации Apple. Освободите один слот на другом Mac (App Store / iTunes) и попробуйте снова — или импортируйте готовый DRM-ключ в Настройках.',
     drm_no_account_keys:
@@ -195,6 +196,7 @@ export const en: typeof ru = {
     invalid_drm_key: 'Invalid DRM key. Check it and try again.',
     invalid_device_data: 'Invalid or unsupported device data. Check the data and try again.',
     device_in_use: 'The current device cannot be deleted. Switch to another device first.',
+    device_rename_failed: 'Could not update the device name with Apple. Please try again.',
     drm_slot_limit:
       'All 5 Apple DRM authorization slots are in use. Deauthorize another Mac (App Store / iTunes) and try again — or import an existing DRM key in Settings.',
     drm_no_account_keys:
